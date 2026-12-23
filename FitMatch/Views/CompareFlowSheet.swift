@@ -1549,7 +1549,11 @@ private extension CompareFlowSheet {
 
         prepareForProductLoad()
         viewModel.productURL = productURL
-        let didLoad = await viewModel.loadProductInfoFromURL()
+        let owner = authSession.authenticatedUserID
+        let didLoad = await viewModel.loadProductInfoFromURL { product in
+            guard let owner, authSession.authenticatedUserID == owner else { return }
+            FitMatchDiscoveryRecentStore.shared.record(product, owner: owner)
+        }
         guard !Task.isCancelled else { return }
         handleProductLoadCompletion(didLoad)
     }

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftData
 import Testing
@@ -5,11 +6,31 @@ import Testing
 
 @MainActor
 struct FitMatchComparisonSyncCoordinatorTests {
-    /// BF1012-05 investigation probe: exercise real immutable hydration, then
-    /// measure the count-only invalidation used by RecommendationHistoryView.
-    /// This records cache invalidation evidence; it does not mount the view
-    /// or change History behavior.
-    @Test func investigationSameCountHistoryReplacementLeavesCountOnlyCacheStale() async throws {
+    @Test func favoriteChangesPropagateAcrossVisibleViewsAndAccountCleanup() throws {
+        let suite = "FitMatchTests.favorites.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = "https://example.invalid/garments/42"
+        let detail = FavoriteProductStore(defaults: defaults)
+        let list = FavoriteProductStore(defaults: defaults)
+        var states: [Set<String>] = []
+        let observer = list.$urls.sink { states.append($0) }
+        defer { observer.cancel() }
+
+        #expect(!detail.toggle("  "))
+        #expect(detail.toggle(" \(url)\n"))
+        #expect(list.isFavorite(url))
+        #expect(FavoriteProductStore(defaults: defaults).isFavorite(url))
+        #expect(!list.toggle(url))
+        #expect(!detail.isFavorite(url))
+        #expect(detail.toggle(url))
+        FavoriteProductStore(defaults: defaults).removeAll()
+        #expect(detail.urls.isEmpty)
+        #expect(list.urls.isEmpty)
+        #expect(states == [[], [url], [], [url], []])
+    }
+
+    @Test func sameCountHistoryReplacementDisplaysOnlyTheNewComparison() async throws {
         let original = try ComparisonHistoryFixture(
             classificationSource: "USER_EXPLICIT", snapshotSchemaVersion: 4
         )
@@ -34,7 +55,7 @@ struct FitMatchComparisonSyncCoordinatorTests {
         #expect(RecommendationHistoryStore.targetProductID(for: existing) == original.targetProductID)
         #expect(replacement.completed.targetProductID == original.targetProductID)
         let previousCount = before.count
-        let cachedIDs = FitMatchHistoryPresentation.displayedHistories(
+        let previousIDs = FitMatchHistoryPresentation.displayedHistories(
             from: before, searchText: "", scope: .all, category: nil,
             favoriteURLs: [], sort: .latest
         ).map(\.id)
@@ -45,15 +66,16 @@ struct FitMatchComparisonSyncCoordinatorTests {
         )
         try context.save()
         let after = try context.fetch(FetchDescriptor<RecommendationHistory>())
-        let currentIDs = after.map(\.id)
+        let currentIDs = FitMatchHistoryPresentation.displayedHistories(
+            from: after, searchText: "", scope: .all, category: nil,
+            favoriteURLs: [], sort: .latest
+        ).map(\.id)
 
         #expect(previousCount == 1)
         #expect(after.count == previousCount)
-        #expect(cachedIDs == [original.clientComparisonID])
+        #expect(previousIDs == [original.clientComparisonID])
         #expect(currentIDs == [replacement.clientComparisonID])
-        #expect(cachedIDs != currentIDs)
-        // The view's histories.count onChange receives no changed value.
-        #expect(!(after.count != previousCount))
+        #expect(FitMatchHistoryPresentation.recentHistories(from: after).map(\.id) == currentIDs)
     }
 
     @Test func savedHistoryCanRecoverOnlyItsVerifiedServerSizeAnalysis() async throws {

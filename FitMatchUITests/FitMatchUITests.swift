@@ -34,8 +34,8 @@ final class FitMatchUITests: XCTestCase {
 
         app.buttons["추천"].tap()
         XCTAssertTrue(
-            app.staticTexts["추천 서비스 준비 중"].waitForExistence(timeout: 3),
-            "추천 탭의 현재 서비스 상태가 표시되어야 합니다."
+            app.staticTexts["먼저 둘러볼 옷"].waitForExistence(timeout: 3),
+            "비교 기록이 없는 첫 사용자는 일반 상품을 탐색할 수 있어야 합니다."
         )
 
         app.buttons["내 옷장"].tap()

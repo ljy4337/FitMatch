@@ -1,5 +1,13 @@
 import Foundation
 
+extension RecommendationHistory {
+    var recommendedSizeForDisplay: String {
+        let raw = recommendedSize.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = raw.split(separator: "/").last.map(String.init) ?? raw
+        return SizeTokenNormalizer.displayName(for: last)
+    }
+}
+
 /// Non-authoritative presentation rules shared by Home, History, and the
 /// headless release checks. This never decides comparison eligibility or
 /// alters immutable comparison evidence.
@@ -63,8 +71,10 @@ enum FitMatchHistoryPresentation {
             let matchesCategory = category == nil || history.product.category == category
             guard matchesCategory else { return false }
 
-            let isFavorite = history.product.sourceURLString.map(favoriteURLs.contains) ?? false
-            guard scope == .all || isFavorite else { return false }
+            if scope == .favorite {
+                guard let url = FavoriteProductStore.normalizedURLString(history.product.sourceURLString),
+                      favoriteURLs.contains(url) else { return false }
+            }
 
             guard !normalizedQuery.isEmpty else { return true }
             let searchableValues = [

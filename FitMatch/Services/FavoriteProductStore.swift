@@ -1,50 +1,64 @@
+import Combine
 import Foundation
 
-struct FavoriteProductStore {
+@MainActor
+final class FavoriteProductStore: ObservableObject {
+    static let shared = FavoriteProductStore()
+    private static let didChange = Notification.Name("FitMatch.favoriteProductURLs.changed")
+    private static let key = "FitMatch.favoriteProductURLs"
     private let defaults: UserDefaults
-    private let key = "FitMatch.favoriteProductURLs"
+    @Published private(set) var urls: Set<String>
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        urls = Self.read(from: defaults)
+        // Account cleanup also writes through a store bound to the same defaults.
+        NotificationCenter.default.publisher(for: Self.didChange, object: defaults)
+            .map { _ in Self.read(from: defaults) }
+            .filter { [weak self] in self?.urls != $0 }
+            .assign(to: &$urls)
+    }
+
+    private static func read(from defaults: UserDefaults) -> Set<String> {
+        Set((defaults.stringArray(forKey: key) ?? []).compactMap { normalizedURLString($0) })
     }
 
     func favoriteURLs() -> Set<String> {
-        Set(defaults.stringArray(forKey: key) ?? [])
+        Self.read(from: defaults)
     }
 
     func isFavorite(_ urlString: String?) -> Bool {
-        guard let normalizedURL = normalizedURLString(urlString) else {
+        guard let normalizedURL = Self.normalizedURLString(urlString) else {
             return false
         }
 
-        return favoriteURLs().contains(normalizedURL)
+        return urls.contains(normalizedURL)
     }
 
     func toggle(_ urlString: String?) -> Bool {
-        guard let normalizedURL = normalizedURLString(urlString) else {
+        guard let normalizedURL = Self.normalizedURLString(urlString) else {
             return false
         }
 
         var favorites = favoriteURLs()
-        if favorites.contains(normalizedURL) {
+        let added = favorites.insert(normalizedURL).inserted
+        if !added {
             favorites.remove(normalizedURL)
-            defaults.set(Array(favorites), forKey: key)
-            return false
-        } else {
-            favorites.insert(normalizedURL)
-            defaults.set(Array(favorites), forKey: key)
-            return true
         }
+        defaults.set(Array(favorites), forKey: Self.key)
+        NotificationCenter.default.post(name: Self.didChange, object: defaults)
+        return added
     }
 
     /// Account deletion removes local, user-owned preference state. Favorites
     /// are intentionally presentation-only, but must never survive into the
     /// next authenticated account on the same device.
     func removeAll() {
-        defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: Self.key)
+        NotificationCenter.default.post(name: Self.didChange, object: defaults)
     }
 
-    private func normalizedURLString(_ urlString: String?) -> String? {
+    nonisolated static func normalizedURLString(_ urlString: String?) -> String? {
         guard let value = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
               !value.isEmpty else {
             return nil

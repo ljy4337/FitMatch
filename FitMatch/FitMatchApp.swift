@@ -105,7 +105,7 @@ struct FitMatchApp: App {
     }
 
     @MainActor
-    private static func seedExistingUserData(in container: ModelContainer) throws {
+    static func seedExistingUserData(in container: ModelContainer) throws {
         let context = container.mainContext
         guard try context.fetchCount(FetchDescriptor<UserFit>()) == 0 else { return }
 
@@ -116,7 +116,10 @@ struct FitMatchApp: App {
             totalLength: 70,
             sleeveLength: 24
         )
-        let size = ProductSize(name: "M", measurements: measurements)
+        let scoped = ProcessInfo.processInfo.arguments.contains("-fitmatchScopedScoreFixture")
+        let reference = GarmentMeasurements(shoulder: 37, chest: 42.5, totalLength: 0, sleeveLength: 0)
+        let target = GarmentMeasurements(shoulder: 38.5, chest: 43, totalLength: 0, sleeveLength: 0)
+        let size = ProductSize(name: scoped ? "L (KR 77)" : "M", measurements: scoped ? target : measurements)
         let product = Product(
             name: "기존 비교상품",
             brand: brand,
@@ -132,25 +135,39 @@ struct FitMatchApp: App {
             productName: "기존 상의",
             category: .top,
             detailCategory: .shortSleeve,
-            sizeName: "M",
-            measurements: measurements,
+            sizeName: scoped ? "L" : "M",
+            measurements: scoped ? reference : measurements,
             fitMemo: "업데이트 보존 검증",
             satisfaction: 5,
             isRepresentative: true
         )
+        var comparison: MeasurementComparisonResult?
+        if scoped {
+            item.comparisonGroup = .tops
+            comparison = MeasurementComparisonEngine().compareAuthorizedEvidence([
+                .init(measurementCode: "chest_width", referenceValue: 42.5, targetValue: 43,
+                      difference: 0.5, absoluteDifference: 0.5, unitCode: "cm", basisCode: "verified",
+                      weight: 2, requirementMode: "OPTIONAL", priority: 1),
+                .init(measurementCode: "shoulder_width", referenceValue: 37, targetValue: 38.5,
+                      difference: 1.5, absoluteDifference: 1.5, unitCode: "cm", basisCode: "verified",
+                      weight: 1, requirementMode: "OPTIONAL", priority: 2)
+            ], minimumComparableCount: 2)
+            guard comparison != nil else { throw CocoaError(.coderInvalidValue) }
+        }
         let history = RecommendationHistory(
             product: product,
             recommendedSize: size,
             userFit: item,
-            totalDifference: 0,
+            totalDifference: scoped ? 2 : 0,
             measurementDifferences: GarmentMeasurements(
-                shoulder: 0,
-                chest: 0,
+                shoulder: scoped ? 1.5 : 0,
+                chest: scoped ? 0.5 : 0,
                 totalLength: 0,
                 sleeveLength: 0
             ),
-            recommendationScore: 100,
-            productDetailCategory: .shortSleeve
+            recommendationScore: comparison?.score ?? 100,
+            productDetailCategory: .shortSleeve,
+            comparisonResult: comparison
         )
 
         context.insert(brand)

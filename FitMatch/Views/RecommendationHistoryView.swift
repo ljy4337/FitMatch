@@ -11,7 +11,7 @@ struct RecommendationHistoryView: View {
     @State private var sortOption: FitMatchHistorySortOption = .latest
     @State private var selectedScope: FitMatchHistoryScope = .all
     @State private var selectedCategory: ClothingCategory?
-    @State private var favoriteURLs = FavoriteProductStore().favoriteURLs()
+    @ObservedObject private var favoriteStore = FavoriteProductStore.shared
     @State private var closetRegistrationPreparation: FitMatchResultClosetRegistrationPreparation?
     @State private var preparingHistoryClosetIDs = Set<UUID>()
     @State private var preparationTask: Task<Void, Never>?
@@ -20,11 +20,8 @@ struct RecommendationHistoryView: View {
     @State private var saveErrorMessage: String?
     @State private var isTopChromeVisible = true
     @State private var isShowingClosetSavedToast = false
-    @State private var cachedFilteredHistories: [RecommendationHistory] = []
-    @State private var cachedAvailableCategories: [ClothingCategory] = []
     @State private var hidingHistoryIDs = Set<UUID>()
     @State private var pendingDeleteHistory: RecommendationHistory?
-    private let favoriteStore = FavoriteProductStore()
     var onRecompare: ((FitMatchHistoryRecompareAction.StartRequest) -> Void)?
     var onStartCompare: (() -> Void)?
     var onLogout: (() -> Void)?
@@ -102,27 +99,12 @@ struct RecommendationHistoryView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .onAppear {
-            refreshFilteredHistories()
-        }
         .onDisappear {
             invalidateClosetPreparation()
         }
         .onChange(of: authSession.authenticatedUserID) {
             invalidateClosetPreparation()
             closetRegistrationPreparation = nil
-        }
-        .onChange(of: histories.count) {
-            refreshFilteredHistories()
-        }
-        .onChange(of: sortOption) {
-            refreshFilteredHistories()
-        }
-        .onChange(of: selectedScope) {
-            refreshFilteredHistories()
-        }
-        .onChange(of: selectedCategory) {
-            refreshFilteredHistories()
         }
     }
 
@@ -161,6 +143,7 @@ struct RecommendationHistoryView: View {
 
     private var historyList: some View {
         List {
+            let displayedHistories = makeFilteredHistories()
             historyControls
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
@@ -211,6 +194,7 @@ struct RecommendationHistoryView: View {
     private var historyGrid: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                let displayedHistories = makeFilteredHistories()
                 historyControls
 
                 if displayedHistories.isEmpty {
@@ -338,7 +322,8 @@ struct RecommendationHistoryView: View {
     }
 
     private var availableCategories: [ClothingCategory] {
-        cachedAvailableCategories
+        Array(Set(histories.map { $0.product.category }))
+            .sorted { $0.rawValue < $1.rawValue }
     }
 
     private var gridColumns: [GridItem] {
@@ -386,19 +371,17 @@ struct RecommendationHistoryView: View {
             return
         }
 
-        hidingHistoryIDs.insert(history.id)
+        let historyID = history.id
+        hidingHistoryIDs.insert(historyID)
         Task { @MainActor in
-            defer { hidingHistoryIDs.remove(history.id) }
+            defer { hidingHistoryIDs.remove(historyID) }
             let outcome = await FitMatchHistoryVisibilityAction.delete(
                 history,
                 in: modelContext,
                 comparisonSync: comparisonSync
             )
             if let message = outcome.userVisibleMessage {
-                refreshFilteredHistories()
                 saveErrorMessage = message
-            } else {
-                refreshFilteredHistories()
             }
         }
     }
@@ -413,48 +396,31 @@ struct RecommendationHistoryView: View {
             afterServerHide: false
         )
         if let message = outcome.userVisibleMessage {
-            refreshFilteredHistories()
             saveErrorMessage = outcome == .localPersistenceFailed
                 ? localSaveFailureMessage
                 : message
-            return
         }
-        refreshFilteredHistories()
     }
 
-    private var displayedHistories: [RecommendationHistory] {
-        cachedFilteredHistories
-    }
-
-    private func refreshFilteredHistories() {
-        cachedFilteredHistories = makeFilteredHistories()
-        cachedAvailableCategories = Array(Set(histories.map { $0.product.category }))
-            .sorted { $0.rawValue < $1.rawValue }
-    }
-
+    // A new completed comparison can replace a row without changing the count.
+    // Keep the query as the only owner of the current list and grid projections.
     private func makeFilteredHistories() -> [RecommendationHistory] {
         FitMatchHistoryPresentation.displayedHistories(
             from: histories,
             searchText: "",
             scope: selectedScope,
             category: selectedCategory,
-            favoriteURLs: favoriteURLs,
+            favoriteURLs: favoriteStore.urls,
             sort: sortOption
         )
     }
 
     private func isFavorite(_ history: RecommendationHistory) -> Bool {
-        guard let urlString = history.product.sourceURLString else {
-            return false
-        }
-
-        return favoriteURLs.contains(urlString)
+        favoriteStore.isFavorite(history.product.sourceURLString)
     }
 
     private func toggleFavorite(_ history: RecommendationHistory) {
         _ = favoriteStore.toggle(history.product.sourceURLString)
-        favoriteURLs = favoriteStore.favoriteURLs()
-        refreshFilteredHistories()
     }
 
     @ViewBuilder
@@ -619,37 +585,46 @@ private struct HistoryCard: View {
                 .accessibilityLabel(isFavorite ? "관심 해제" : "관심 등록")
             }
 
-            GeometryReader { geometry in
-                let dividerWidth: CGFloat = 1
-                let availableWidth = geometry.size.width - (dividerWidth * 2)
-                let primaryMetricWidth = availableWidth * 0.30
-                let reliabilityWidth = availableWidth * 0.40
-
+            let decision = history.sizeComparisonDecision
+            ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 0) {
                     RecommendationMetricColumn(
-                        title: history.sizeComparisonDecision.sizeTitle,
-                        value: history.recommendedSize.name.displaySizeName,
+                        title: decision.sizeTitle,
+                        value: history.recommendedSizeForDisplay,
                         detail: nil,
                         isPrimary: true,
                         style: .historyCompact,
                         leadingPadding: 0
                     )
-                        .frame(width: primaryMetricWidth)
-                    Divider().frame(width: dividerWidth, height: 88)
+                    .fixedSize(horizontal: true, vertical: false)
+                    Divider().frame(height: 88)
                     RecommendationMetricColumn(
-                        title: "치수 유사도",
-                        value: history.sizeComparisonDecision.scoreText,
-                        detail: fitMatchBadge,
-                        isPrimary: true,
+                        title: decision.scoreTitle,
+                        value: decision.scoreText,
+                        detail: decision.badge,
+                        isPrimary: decision.overallScore != nil,
                         style: .historyCompact
                     )
-                        .frame(width: primaryMetricWidth)
-                    Divider().frame(width: dividerWidth, height: 88)
+                    .fixedSize(horizontal: true, vertical: false)
+                    Divider().frame(height: 88)
                     reliabilityMetric(comparedKinds: comparedKinds)
-                        .frame(width: reliabilityWidth)
+                        .padding(.leading, 12)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HistoryResultRows(history: history)
+                    Text(decision.badge)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(.green.opacity(0.1), in: Capsule())
+                    Divider()
+                    reliabilityMetric(comparedKinds: comparedKinds)
                 }
             }
-            .frame(height: 100)
+            .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -688,14 +663,12 @@ private struct HistoryCard: View {
                 .foregroundStyle(.secondary)
             Text("사용한 실측 \(comparedKinds.count)개")
                 .font(.subheadline.weight(.bold))
-                .lineLimit(1)
             Text(measurementSummaryText(comparedKinds: comparedKinds))
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary.opacity(0.8))
-                .lineLimit(1)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 12)
     }
 
     // TODO: Legacy UI, 삭제 금지. currentCardContent 대신 연결하면 기존 목록 카드로 즉시 원복할 수 있습니다.
@@ -725,8 +698,8 @@ private struct HistoryCard: View {
                 }
             }
             HStack {
-                historyMetric(title: history.sizeComparisonDecision.sizeTitle, value: history.recommendedSize.name.displaySizeName)
-                historyMetric(title: "치수 유사도", value: history.sizeComparisonDecision.scoreText)
+                historyMetric(title: history.sizeComparisonDecision.sizeTitle, value: history.recommendedSizeForDisplay)
+                historyMetric(title: history.sizeComparisonDecision.scoreTitle, value: history.sizeComparisonDecision.scoreText)
             }
             .padding(14)
             .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -751,10 +724,6 @@ private struct HistoryCard: View {
                 history.recommendedSize.measurements.value(for: $0) > 0
                     && history.userFit.measurements.value(for: $0) > 0
             }
-    }
-
-    private var fitMatchBadge: String {
-        history.sizeComparisonDecision.badge
     }
 
     private var relativeDateText: String {
@@ -848,6 +817,35 @@ private struct HistoryPriceSnapshotView: View {
     }
 }
 
+private struct HistoryResultRows: View {
+    let history: RecommendationHistory
+
+    var body: some View {
+        let decision = history.sizeComparisonDecision
+        VStack(alignment: .leading, spacing: 6) {
+            row(decision.sizeTitle, history.recommendedSizeForDisplay)
+            row(decision.scoreTitle, decision.scoreText)
+        }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        let label = Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        let result = Text(value).font(.headline.weight(.black)).foregroundStyle(.primary).monospacedDigit()
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                label
+                Spacer(minLength: 6)
+                result
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                label
+                result
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct HistoryGridCard: View {
     let history: RecommendationHistory
     let isFavorite: Bool
@@ -913,26 +911,7 @@ private struct HistoryGridCard: View {
             Divider()
                 .overlay(.secondary.opacity(0.12))
 
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                gridResult(title: history.sizeComparisonDecision.sizeTitle, value: history.recommendedSize.name.displaySizeName)
-                Spacer(minLength: 4)
-                gridResult(title: "치수 유사도", value: history.sizeComparisonDecision.scoreText)
-            }
-        }
-    }
-
-    private func gridResult(title: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.headline.weight(.black))
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .allowsTightening(true)
+            HistoryResultRows(history: history)
         }
     }
 
@@ -964,20 +943,8 @@ private struct HistoryGridCard: View {
             Text(history.productNameForDisplay)
                 .font(.subheadline.weight(.bold))
                 .lineLimit(2)
-            Text("\(history.sizeComparisonDecision.sizeTitle) \(history.recommendedSize.name.displaySizeName) · \(history.sizeComparisonDecision.scoreText)")
+            Text("\(history.sizeComparisonDecision.sizeTitle) \(history.recommendedSizeForDisplay) · \(history.sizeComparisonDecision.scoreText)")
                 .font(.caption.weight(.bold))
         }
-    }
-}
-
-private extension String {
-    var displaySizeName: String {
-        let value = trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalComponent = value
-            .split(separator: "/")
-            .last
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            ?? value
-        return SizeTokenNormalizer.displayName(for: finalComponent)
     }
 }

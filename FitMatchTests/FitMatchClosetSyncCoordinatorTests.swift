@@ -5,6 +5,171 @@ import Testing
 
 @MainActor
 struct FitMatchClosetSyncCoordinatorTests {
+    @Test func syncWireRequiresAnExplicitOwnerAndDeletionList() throws {
+        // Same receipt as the disposable PostgreSQL fixture. Empty active
+        // lists are valid, but a missing receipt in the new RPC never is.
+        let json = """
+        {"items":[],"deletion_receipt":{
+          "owner_id":"30000000-0000-4000-8000-000000000001",
+          "tombstones":[{
+            "deleted_at":"2026-12-22T21:00:00+09:00",
+            "client_item_id":"20000000-0000-4000-8000-000000000001",
+            "closet_item_id":"10000000-0000-4000-8000-000000000001"
+          }]
+        }}
+        """
+        let decoder = JSONDecoder()
+        let receipt = try decoder.decode(VNextClosetSyncDTO.self, from: Data(json.utf8)).deletionReceipt
+        let tombstone = try #require(receipt.tombstones.first)
+        #expect(receipt.ownerID.uuidString == "30000000-0000-4000-8000-000000000001")
+        #expect(tombstone.clientItemID.uuidString == "20000000-0000-4000-8000-000000000001")
+        #expect(tombstone.closetItemID.uuidString == "10000000-0000-4000-8000-000000000001")
+        #expect(ISO8601DateFormatter().date(from: tombstone.deletedAt) != nil)
+        for malformed in [#"{"items":[]}"#, json.replacingOccurrences(of: "owner_id", with: "unknown"),
+                          json.replacingOccurrences(of: "tombstones", with: "unknown")] {
+            #expect(throws: DecodingError.self) {
+                _ = try decoder.decode(VNextClosetSyncDTO.self, from: Data(malformed.utf8))
+            }
+        }
+    }
+
+    @Test func crossDeviceDeletionDisablesUploadsAndPreservesSharedHistoryAndInput() async throws {
+        let container = try inMemoryContainer()
+        let context = ModelContext(container)
+        let defaultsName = "FitMatchClosetSyncCoordinatorTests.CrossDeviceDelete.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let ownerID = UUID()
+        let item = localRetailerItem(authority: .userExplicit)
+        let deletedAt = "2026-12-22T00:00:00Z"
+        let staleRecord = manualRemoteRecord(clientItemID: item.id)
+        let tombstone = FitMatchClosetTombstone(
+            clientItemID: item.id, closetItemID: staleRecord.closetItemID, deletedAt: deletedAt
+        )
+        let remote = ClosetSyncRemoteStub(
+            items: [],
+            tombstonedClientItemIDs: [item.id],
+            listResponses: [[], [staleRecord]],
+            deletionReceipts: [1: .init(ownerID: ownerID, tombstones: [tombstone])]
+        )
+        let coordinator = FitMatchClosetSyncCoordinator(remote: remote, defaults: defaults)
+        _ = try coordinator.prepareLocalCache(for: ownerID, modelContext: context)
+        let product = Product(name: "예시 상품", category: .bottom)
+        let selectedSize = ProductSize(name: "L", measurements: item.measurements, product: item.sourceProduct)
+        item.sourceProductSize = selectedSize
+        item.sizeName = "L"
+        item.fitMemo = "다른 기기 삭제 전에 입력한 메모"
+        let pendingEdit = FitMatchLinkedSizeEditIntent(
+            token: UUID(), userID: ownerID, clientItemID: item.id,
+            selectedDisplaySizeID: selectedSize.id,
+            productID: try #require(item.sourceProduct?.id),
+            variantID: UUID(), productSizeID: UUID(), localUpdatedAt: item.updatedAt
+        )
+        FitMatchLinkedSizeEditIntentStore.store(pendingEdit, defaults: defaults)
+
+        let recommendedSize = ProductSize(name: "M", measurements: item.measurements, product: product)
+        product.sizes = [recommendedSize]
+        let differences = GarmentMeasurements(shoulder: 0, chest: 0, totalLength: 0, sleeveLength: 0)
+        let history = RecommendationHistory(
+            product: product, recommendedSize: recommendedSize, userFit: item,
+            totalDifference: 0, measurementDifferences: differences
+        )
+        let otherHistory = RecommendationHistory(
+            product: product, recommendedSize: recommendedSize, userFit: item,
+            totalDifference: 0, measurementDifferences: differences
+        )
+        context.insert(item)
+        context.insert(history)
+        context.insert(otherHistory)
+        try context.save()
+
+        await coordinator.synchronize(userID: ownerID, modelContext: context)
+
+        #expect(coordinator.state == .synced)
+        #expect(await remote.capturedUpsertRequest() == nil)
+        #expect(await remote.hasTombstone(clientItemID: item.id))
+        #expect(item.isDeletedClosetItem)
+        #expect(!item.isActiveClosetItem)
+        #expect(!item.isHistoryOnlyReferenceSnapshot)
+        #expect(history.userFit === item)
+
+        RecommendationHistoryStore.deleteImmutableProjection(for: history, modelContext: context)
+        try context.save()
+        let reopenedContext = ModelContext(container)
+        let reopened = FitMatchClosetSyncCoordinator(remote: remote, defaults: defaults)
+        await reopened.synchronize(userID: ownerID, modelContext: reopenedContext)
+
+        let preserved = try #require(reopenedContext.fetch(FetchDescriptor<UserFit>()).first)
+        let remainingHistory = try #require(reopenedContext.fetch(FetchDescriptor<RecommendationHistory>()).first)
+        #expect(reopened.state == .synced)
+        #expect(!preserved.isActiveClosetItem)
+        #expect(preserved.fitMemo == "다른 기기 삭제 전에 입력한 메모")
+        #expect(preserved.sourceProductSize?.id == selectedSize.id)
+        #expect(preserved.sizeName == "L")
+        #expect(remainingHistory.userFit.id == preserved.id)
+        #expect(FitMatchLinkedSizeEditIntentStore.intent(
+            userID: ownerID, clientItemID: preserved.id, defaults: defaults
+        ) == pendingEdit)
+        #expect(await remote.capturedUpsertRequest() == nil)
+        #expect(await remote.updateCallCount() == 0)
+    }
+
+    @Test func missingItemWithoutDeletionReceiptKeepsExistingUploadBehavior() async throws {
+        let container = try inMemoryContainer()
+        let context = ModelContext(container)
+        let item = localReferenceItem(id: UUID(), isReference: false)
+        let defaultsName = "FitMatchClosetSyncCoordinatorTests.LegacyOmission.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let ownerID = UUID()
+        let remote = ClosetSyncRemoteStub(items: [], persistsManualUpserts: true)
+        let coordinator = FitMatchClosetSyncCoordinator(remote: remote, defaults: defaults)
+        _ = try coordinator.prepareLocalCache(for: ownerID, modelContext: context)
+        context.insert(item)
+        try context.save()
+
+        await coordinator.synchronize(userID: ownerID, modelContext: context)
+
+        #expect(coordinator.state == .synced)
+        #expect(item.isActiveClosetItem)
+        #expect(await remote.capturedUpsertRequest()?.clientItemID == item.id)
+    }
+
+    @Test(arguments: ["foreignOwner", "activeClientID", "activeServerID", "badDate", "duplicate"])
+    func malformedDeletionReceiptRejectsEntirePass(problem: String) async throws {
+        let container = try inMemoryContainer()
+        let context = ModelContext(container)
+        let defaultsName = "FitMatchClosetSyncCoordinatorTests.InvalidDeletion.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let ownerID = UUID()
+        let item = localReferenceItem(id: UUID(), isReference: false)
+        let activeRecord = manualRemoteRecord(clientItemID: problem == "activeClientID" ? item.id : UUID())
+        let tombstone = FitMatchClosetTombstone(
+            clientItemID: item.id,
+            closetItemID: problem == "activeServerID" ? activeRecord.closetItemID : UUID(),
+            deletedAt: problem == "badDate" ? "invalid" : "2026-12-22T00:00:00Z"
+        )
+        let receipt = FitMatchClosetDeletionReceipt(
+            ownerID: problem == "foreignOwner" ? UUID() : ownerID,
+            tombstones: problem == "duplicate" ? [tombstone, tombstone] : [tombstone]
+        )
+        let remote = ClosetSyncRemoteStub(items: [activeRecord], deletionReceipts: [1: receipt])
+        let coordinator = FitMatchClosetSyncCoordinator(remote: remote, defaults: defaults)
+        _ = try coordinator.prepareLocalCache(for: ownerID, modelContext: context)
+        context.insert(item)
+        try context.save()
+
+        await coordinator.synchronize(userID: ownerID, modelContext: context)
+
+        #expect(coordinator.state == .pendingRetry)
+        #expect(coordinator.failure == .list)
+        #expect(item.isActiveClosetItem)
+        #expect(try context.fetchCount(FetchDescriptor<UserFit>()) == 1)
+        #expect(await remote.capturedUpsertRequest() == nil)
+        #expect(await remote.updateCallCount() == 0)
+    }
+
     @Test func rejectedBackgroundUpdatePreservesLocalChangesForRetry() async throws {
         let container = try inMemoryContainer()
         let context = ModelContext(container)
@@ -2510,6 +2675,7 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
     private var currentItems: [FitMatchClosetItemRecord]
     private let listResponses: [[FitMatchClosetItemRecord]]?
     private let listGates: [Int: JourneyAsyncGate]
+    private let deletionReceipts: [Int: FitMatchClosetDeletionReceipt]
     private var listRequestCount = 0
     private var listFailureCount: Int
     let resolutionResponse: FitMatchProductResolutionResponse?
@@ -2543,6 +2709,7 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
         tombstonedClientItemIDs: Set<UUID> = [],
         listResponses: [[FitMatchClosetItemRecord]]? = nil,
         listGates: [Int: JourneyAsyncGate] = [:],
+        deletionReceipts: [Int: FitMatchClosetDeletionReceipt] = [:],
         listFailureCount: Int = 0,
         persistsManualUpserts: Bool = false,
         persistsManualUpdates: Bool = false,
@@ -2558,6 +2725,7 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
         self.localPayloadError = localPayloadError
         self.listResponses = listResponses
         self.listGates = listGates
+        self.deletionReceipts = deletionReceipts
         self.listFailureCount = listFailureCount
         self.resolutionResponse = resolution
         self.runtimeResponses = runtimes ?? runtime.map { [$0] } ?? []
@@ -2743,7 +2911,9 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
             let responseIndex = min(listRequestCount - 1, listResponses.count - 1)
             currentItems = listResponses[responseIndex]
         }
-        return FitMatchClosetItemsResponse(state: "ready", items: currentItems)
+        return FitMatchClosetItemsResponse(
+            state: "ready", items: currentItems, deletionReceipt: deletionReceipts[listRequestCount]
+        )
     }
 
     func setListFailureCount(_ value: Int) {

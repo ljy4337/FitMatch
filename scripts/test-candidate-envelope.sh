@@ -19,7 +19,7 @@ let package = Package(name: "CandidateContractAudit", platforms: [.macOS(.v14)],
     targets: [.target(name: "FitMatch"),
               .testTarget(name: "FitMatchTests", dependencies: ["FitMatch"])])
 ''')
-for name in ['FitMatchVNextDTOs.swift', 'FitMatchVNextContractValidator.swift',
+for name in ['FitMatchVNextDTOs.swift', 'FitMatchVNextContractValidator.swift', 'VNextCompletedReplayPolicy.swift',
              'FitMatchClosetDeletionTransaction.swift']:
     (source / name).write_bytes((repo / 'FitMatch/Services' / name).read_bytes())
 # Exact production copy constants; no replacement validator or DTO stub.

@@ -4,6 +4,43 @@ import Testing
 
 @MainActor
 struct SizeComparisonDecisionTests {
+    @Test func scopedScoreRequiresVerifiedIndependentRows() {
+        let chest = UsedMeasurementCalculationSnapshot(kind: .chest, measurementCode: .chestWidthPitToPit,
+            productValue: 43, referenceValue: 42.5, signedDifference: 0.5, absoluteDifference: 0.5,
+            itemScore: 98, effectiveWeight: 2)
+        let shoulder = UsedMeasurementCalculationSnapshot(kind: .shoulder, measurementCode: .shoulderWidthSeamToSeam,
+            productValue: 38.5, referenceValue: 37, signedDifference: 1.5, absoluteDifference: 1.5,
+            itemScore: 93, effectiveWeight: 1)
+        func decide(_ rows: [UsedMeasurementCalculationSnapshot], _ score: Int = 96) -> SizeComparisonDecision {
+            .make(group: .tops, score: score, status: .confirmed, measurements: rows)
+        }
+        let result = decide([chest, shoulder])
+        #expect(result.scoreText == "2항목 96점")
+        #expect(result.overallScore == nil)
+        #expect(result.explanation.contains("옷 길이"))
+        #expect(decide([shoulder, chest]) == result)
+        #expect(decide([chest, shoulder], 100).scopedScore == nil)
+        #expect(decide([chest, chest], 98).scopedScore == nil)
+        #expect(decide([chest], 98).scoreText.contains("+0.5cm"))
+        #expect(SizeComparisonDecision.make(group: .tops, score: 98, status: .confirmed,
+            measurements: [chest], additionalMeasurements: [shoulder]).scopedScore == nil)
+        #expect(SizeComparisonDecision.make(group: .tops, score: 96, status: .legacy,
+            measurements: [chest, shoulder]).scopedScore == nil)
+    }
+
+    @Test func invalidSnapshotCannotPublishScoreOrDifference() {
+        for (code, delta, weight) in [(MeasurementCode.shoulderWidthSeamToSeam, 1.0, 1.0),
+                                      (.chestWidthPitToPit, -1.0, 1.0),
+                                      (.chestWidthPitToPit, 1.0, .infinity)] {
+            let row = UsedMeasurementCalculationSnapshot(kind: .chest, measurementCode: code,
+                productValue: 51, referenceValue: 50, signedDifference: delta, absoluteDifference: 1,
+                itemScore: 95, effectiveWeight: weight)
+            let decision = SizeComparisonDecision.make(group: .tops, score: 95, status: .confirmed, measurements: [row])
+            #expect(decision.comparedCount == 0)
+            #expect(decision.scoreText == "부분 비교")
+        }
+    }
+
     @Test func singleChestNearMatchNeverBecomesAnOverallSimilarity() throws {
         let evidence = VNextAuthorizedMeasurementDTO(
             measurementCode: "chest_width", referenceValue: 43, targetValue: 42.5,

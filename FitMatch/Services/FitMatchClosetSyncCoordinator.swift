@@ -5,6 +5,7 @@ import SwiftUI
 import Supabase
 
 nonisolated protocol FitMatchClosetRemoteServicing: FitMatchServerAuthorityRemoteServicing {
+    func fetchClosetSynchronizationSnapshot() async throws -> FitMatchClosetItemsResponse
     func upsertClosetItem(_ request: FitMatchUpsertClosetItemRequest) async throws
         -> FitMatchUpsertClosetItemResponse
     func deleteClosetItem(closetItemID: UUID) async throws
@@ -23,6 +24,10 @@ nonisolated protocol FitMatchClosetRemoteServicing: FitMatchServerAuthorityRemot
 }
 
 extension FitMatchClosetRemoteServicing {
+    func fetchClosetSynchronizationSnapshot() async throws -> FitMatchClosetItemsResponse {
+        try await listClosetItems()
+    }
+
     func updateClosetItem(
         _ request: FitMatchUpsertClosetItemRequest,
         closetItemID: UUID
@@ -1169,46 +1174,54 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
     }
 
     private func synchronizeOnce(userID: UUID, modelContext: ModelContext) async {
-        guard isCurrentSyncUser(userID) else { return }
+        let generation = accountGeneration
+        func isCurrent() -> Bool {
+            isCurrentSyncUser(userID) && accountGeneration == generation
+        }
+        guard isCurrent() else { return }
         state = .syncing
         var failedOperation: FitMatchClosetSyncFailure = .unknown
 
         do {
             try prepareLocalCache(for: userID, modelContext: modelContext)
-            guard isCurrentSyncUser(userID) else { return }
+            guard isCurrent() else { return }
             failedOperation = .list
-            var remoteResponse = try await remote.listClosetItems()
-            guard isCurrentSyncUser(userID) else { return }
+            var tombstones: [UUID: FitMatchClosetTombstone] = [:]
+            var remoteResponse = try await remote.fetchClosetSynchronizationSnapshot()
+            guard isCurrent() else { return }
             guard remoteResponse.state == "ready" else {
                 throw FitMatchSupabaseProductResolverError.authenticationRequired
             }
 
-            remoteItemsByClientID = try validatedClosetIndex(remoteResponse)
+            remoteItemsByClientID = try validatedClosetSyncIndex(
+                remoteResponse, userID: userID, tombstones: &tombstones
+            )
             failedOperation = .unknown
             let deletedPendingRows = try await flushPendingDeletes(
                 userID: userID,
                 modelContext: modelContext
             )
-            guard isCurrentSyncUser(userID) else { return }
+            guard isCurrent() else { return }
             if deletedPendingRows {
                 // Deletion is the one mutation that happened before local
                 // reconciliation. Its current receipt is required; otherwise
                 // retain the first list response for this pass.
-                remoteResponse = try await remote.listClosetItems()
-                guard isCurrentSyncUser(userID) else { return }
-                remoteItemsByClientID = try validatedClosetIndex(remoteResponse)
+                remoteResponse = try await remote.fetchClosetSynchronizationSnapshot()
+                guard isCurrent() else { return }
+                remoteItemsByClientID = try validatedClosetSyncIndex(
+                    remoteResponse, userID: userID, tombstones: &tombstones
+                )
             }
 
             let localItems = try modelContext.fetch(FetchDescriptor<UserFit>())
                 .filter(\.isActiveClosetItem)
-            var failedUpsert = false
-            var blockedDeterministicMutation = false
             var failedMutationIDs = Set<UUID>()
             var editableRejectionReason: String?
             var didMutateCloset = false
             var failedAutomaticAuthorityValidationIDs = Set<UUID>()
             for localItem in localItems {
-                guard isCurrentSyncUser(userID) else { return }
+                guard isCurrent() else { return }
+                guard tombstones[localItem.id] == nil else { continue }
                 if let remoteItem = remoteItemsByClientID[localItem.id],
                    remoteDate(remoteItem) > localItem.updatedAt.addingTimeInterval(1) {
                     // A local M → L edit has an exact, user-scoped journal.
@@ -1246,8 +1259,6 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 ) else {
                     if blockedMutationFingerprints[localItem.id]
                         == mutationFingerprint(for: localItem) {
-                        failedUpsert = true
-                        blockedDeterministicMutation = true
                         failedMutationIDs.insert(localItem.id)
                     }
                     continue
@@ -1256,18 +1267,18 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 let fingerprint = mutationFingerprint(for: localItem)
                 do {
                     let request = try await makeUpsertRequest(for: localItem, userID: userID)
-                    guard isCurrentSyncUser(userID) else { return }
+                    guard isCurrent() else { return }
                     if let existing = remoteItemsByClientID[localItem.id] {
                         didMutateCloset = true
                         _ = try await remote.updateClosetItem(
                             request,
                             closetItemID: existing.closetItemID
                         )
-                        guard isCurrentSyncUser(userID) else { return }
+                        guard isCurrent() else { return }
                     } else {
                         didMutateCloset = true
                         _ = try await remote.upsertClosetItem(request)
-                        guard isCurrentSyncUser(userID) else { return }
+                        guard isCurrent() else { return }
                     }
                     blockedMutationFingerprints.removeValue(forKey: localItem.id)
                     // vNext upsert/update carries a nested
@@ -1277,12 +1288,10 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                     // not synthesize one. Dedicated explicit-edit flows keep
                     // their own server mutation call sites.
                 } catch {
-                    guard isCurrentSyncUser(userID) else { return }
-                    failedUpsert = true
+                    guard isCurrent() else { return }
                     failedMutationIDs.insert(localItem.id)
                     if isDeterministicMutationContractError(error) {
                         blockedMutationFingerprints[localItem.id] = fingerprint
-                        blockedDeterministicMutation = true
                         editableRejectionReason = editableSaveFailureMessage(for: error)
                     }
                     if localItem.sourceProduct != nil,
@@ -1301,20 +1310,26 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             let authoritative: FitMatchClosetItemsResponse
             if didMutateCloset {
                 failedOperation = .save
-                authoritative = try await remote.listClosetItems()
-                guard isCurrentSyncUser(userID) else { return }
+                authoritative = try await remote.fetchClosetSynchronizationSnapshot()
+                guard isCurrent() else { return }
                 guard authoritative.state == "ready" else {
                     throw FitMatchSupabaseProductResolverError.authenticationRequired
                 }
-                remoteItemsByClientID = try validatedClosetIndex(authoritative)
             } else {
                 authoritative = remoteResponse
             }
-            remoteItemsByClientID = try validatedClosetIndex(authoritative)
+            remoteItemsByClientID = try validatedClosetSyncIndex(
+                authoritative, userID: userID, tombstones: &tombstones
+            )
 
             let currentLocalItems = try modelContext.fetch(FetchDescriptor<UserFit>())
             let currentByID = Dictionary(uniqueKeysWithValues: currentLocalItems.map { ($0.id, $0) })
-            let pendingSizeEditClientIDs = Set(currentLocalItems.compactMap { item in
+            // Preserve the local row, including unsynced input and references
+            // held by older History entries. Only its Closet activity changes.
+            for (clientItemID, _) in tombstones {
+                currentByID[clientItemID]?.markAsDeletedClosetItem()
+            }
+            let pendingSizeEditClientIDs = Set(currentLocalItems.filter(\.isActiveClosetItem).compactMap { item in
                 validPendingSizeEdit(for: item, userID: userID) == nil ? nil : item.id
             })
             var acknowledgedSizeEdits: [(clientItemID: UUID, token: UUID)] = []
@@ -1322,8 +1337,11 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 of: Set(authoritative.items.map(\.clientItemID))
             )
             for remoteItem in authoritative.items {
-                guard isCurrentSyncUser(userID) else { return }
+                guard isCurrent() else { return }
                 if let localItem = currentByID[remoteItem.clientItemID] {
+                    // A local tombstone records a server-confirmed deletion.
+                    // A legacy or stale active list cannot reactivate the row.
+                    guard !localItem.isDeletedClosetItem else { continue }
                     // A rejected update leaves this server receipt older than
                     // the local input. Keep the exact local edit for retry.
                     guard !failedMutationIDs.contains(localItem.id) else { continue }
@@ -1362,7 +1380,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 }
             }
             try modelContext.save()
-            guard isCurrentSyncUser(userID) else { return }
+            guard isCurrent() else { return }
             for acknowledgement in acknowledgedSizeEdits {
                 FitMatchLinkedSizeEditIntentStore.remove(
                     userID: userID,
@@ -1372,10 +1390,16 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 )
             }
 
-            if failedUpsert || hasUnacknowledgedSizeEdit {
+            for clientItemID in tombstones.keys {
+                blockedMutationFingerprints.removeValue(forKey: clientItemID)
+                acceptedLinkedEditReceipts.removeValue(forKey: clientItemID)
+            }
+            let retryIDs = failedMutationIDs.subtracting(tombstones.keys)
+            if !retryIDs.isEmpty || hasUnacknowledgedSizeEdit {
                 state = .pendingRetry
                 failure = .save
-                rejectionReason = blockedDeterministicMutation
+                let hasContractRejection = retryIDs.contains { blockedMutationFingerprints[$0] != nil }
+                rejectionReason = hasContractRejection
                     ? editableRejectionReason ?? rejectionReason
                         ?? "입력한 내용을 확인한 뒤 다시 저장해 주세요."
                     : nil
@@ -1385,7 +1409,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 rejectionReason = nil
             }
         } catch {
-            guard isCurrentSyncUser(userID) else { return }
+            guard isCurrent() else { return }
             modelContext.rollback()
             state = .pendingRetry
             failure = failedOperation
@@ -1443,6 +1467,38 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         }
         _ = try FitMatchVNextContractValidator.uniqueIdentityIndex(response.items, id: { $0.closetItemID })
         return try FitMatchVNextContractValidator.uniqueIdentityIndex(response.items, id: { $0.clientItemID })
+    }
+
+    private func validatedClosetSyncIndex(
+        _ response: FitMatchClosetItemsResponse,
+        userID: UUID,
+        tombstones: inout [UUID: FitMatchClosetTombstone]
+    ) throws -> [UUID: FitMatchClosetItemRecord] {
+        let active = try validatedClosetIndex(response)
+        if let receipt = response.deletionReceipt {
+            guard receipt.ownerID == userID,
+                  receipt.tombstones.allSatisfy({ decodeDate($0.deletedAt) != nil }) else {
+                throw FitMatchSupabaseProductResolverError.invalidVNextResponse
+            }
+            let incoming = try FitMatchVNextContractValidator.uniqueIdentityIndex(
+                receipt.tombstones, id: { $0.clientItemID }
+            )
+            tombstones = try tombstones.merging(incoming) { previous, current in
+                guard previous.closetItemID == current.closetItemID else {
+                    throw FitMatchSupabaseProductResolverError.invalidVNextResponse
+                }
+                return current
+            }
+        }
+        let deletedByServerID = try FitMatchVNextContractValidator.uniqueIdentityIndex(
+            Array(tombstones.values), id: { $0.closetItemID }
+        )
+        guard active.values.allSatisfy({
+            tombstones[$0.clientItemID] == nil && deletedByServerID[$0.closetItemID] == nil
+        }) else {
+            throw FitMatchSupabaseProductResolverError.invalidVNextResponse
+        }
+        return active
     }
 
     private func flushPendingDeletes(userID: UUID, modelContext: ModelContext) async throws -> Bool {

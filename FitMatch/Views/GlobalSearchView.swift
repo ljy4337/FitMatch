@@ -6,7 +6,7 @@ struct GlobalSearchView: View {
 
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
     @State private var searchText = ""
-    @State private var favoriteURLs = FavoriteProductStore().favoriteURLs()
+    @ObservedObject private var favoriteStore = FavoriteProductStore.shared
 
     var body: some View {
         ScrollView {
@@ -72,9 +72,6 @@ struct GlobalSearchView: View {
         .navigationTitle("검색")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "상품명 또는 브랜드명을 입력해 주세요")
-        .onAppear {
-            favoriteURLs = FavoriteProductStore().favoriteURLs()
-        }
     }
 
     private var normalizedSearchText: String {
@@ -104,8 +101,7 @@ struct GlobalSearchView: View {
     }
 
     private func isFavorite(_ history: RecommendationHistory) -> Bool {
-        guard let url = history.product.sourceURLString else { return false }
-        return favoriteURLs.contains(url)
+        favoriteStore.isFavorite(history.product.sourceURLString)
     }
 
 }
@@ -288,9 +284,18 @@ private struct SearchHistoryResultRow: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
-                    HStack(spacing: 8) {
-                        metadataPill("추천 \(history.recommendedSize.name)")
-                        metadataPill("사이즈 유사도 \(history.recommendationScore)%")
+                    let decision = history.sizeComparisonDecision
+                    let size = "\(decision.sizeTitle) \(history.recommendedSizeForDisplay)"
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            metadataPill(size)
+                            metadataPill(decision.scoreText)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 5) {
+                            metadataPill(size)
+                            metadataPill(decision.scoreText)
+                        }
                     }
 
                     Text("\(history.product.category.rawValue) / \(history.productDetailCategory.rawValue)")

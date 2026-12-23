@@ -934,6 +934,17 @@ enum ZARAProductPageParser {
         )
     }
 
+    /// KR storefront analytics publishes the selected offer in whole won.
+    /// The storefront's ProductGroup JSON-LD can encode a different unit.
+    static func selectedKRWPrice(in html: String, identity: ZARAProductIdentity) -> Int? {
+        guard let analytics = analyticsObject(in: html),
+              firstMatch(in: analytics, pattern: #""currency"\s*:\s*"([^"]+)""#) == "KRW",
+              firstMatch(in: analytics, pattern: #""catentryId"\s*:\s*"?(\d+)"#) == identity.catentryID,
+              let raw = firstMatch(in: analytics, pattern: #""mainPrice"\s*:\s*(\d+)\s*[,}]"#),
+              let price = Int(raw), price > 0 else { return nil }
+        return price
+    }
+
     private static func analyticsObject(in html: String) -> String? {
         let source = html as NSString
         guard let regex = try? NSRegularExpression(

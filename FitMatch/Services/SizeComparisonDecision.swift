@@ -9,17 +9,32 @@ struct SizeComparisonDecision: Equatable {
     let differenceSummary: String
     var hasAdditionalMeasurements = false
 
+    var scopedScore: Int?
+    var singleDifference: String?
+    var scoreTitle: String { singleDifference == nil ? "치수 유사도" : "치수 차이" }
     var sizeTitle: String { overallScore == nil ? "참고 사이즈" : "가까운 사이즈" }
-    var scoreText: String { overallScore.map { "\($0)점" } ?? "부분 비교" }
+    var scoreText: String {
+        if let overallScore { return "\(overallScore)점" }
+        if let scopedScore { return "\(comparedCount)항목 \(scopedScore)점" }
+        return singleDifference ?? "부분 비교"
+    }
     var badge: String {
+        if scopedScore != nil { return "확인된 항목 한정" }
+        if singleDifference != nil { return "실측 1개" }
         guard let score = overallScore else { return "확인된 치수만 비교" }
         return Self.distanceDescription(score)
     }
     var explanation: String {
-        if comparedCount == 0 { return "저장된 비교 근거가 없어 전체 치수를 판단할 수 없어요." }
+        if comparedCount == 0 { return "비교 근거를 확인할 수 없어 점수를 표시하지 않아요." }
         let known = differenceSummary.isEmpty ? "실측 \(comparedCount)개를 비교했어요." : differenceSummary
         if overallScore != nil {
             return known + " 비교한 치수가 내 옷과 가까울수록 점수가 높아요."
+        }
+        if scopedScore != nil && hasAdditionalMeasurements {
+            return known + " 모든 사이즈에 공통인 실측 " + String(comparedCount) + "개만 채점했어요."
+        }
+        if scopedScore != nil {
+            return known + " " + missingCoreDimensions.joined(separator: "·") + " 제외. 비교한 항목만 채점했어요."
         }
         if hasAdditionalMeasurements {
             return known + " 모든 사이즈의 핵심 치수를 함께 확인할 수 없어 전체 점수는 표시하지 않아요."
@@ -36,6 +51,26 @@ struct SizeComparisonDecision: Equatable {
         case 75...: return "일부 치수 차이가 있어요"
         default: return "치수 차이가 커요"
         }
+    }
+
+    // Replay the approved arithmetic. Do not salvage a subset of malformed evidence.
+    private static func verifiesScore(_ rows: [UsedMeasurementCalculationSnapshot], score: Int) -> Bool {
+        guard !rows.isEmpty, Set(rows.map(\.kind)).count == rows.count,
+              Set(rows.map(\.measurementCode)).count == rows.count else { return false }
+        var sum = 0.0
+        var weights = 0.0
+        for row in rows {
+            let difference = row.productValue - row.referenceValue
+            guard row.measurementCode.presentationDisplayKind == MeasurementResolver.displayKind(for: row.kind),
+                  row.measurementCode != .standardBodyChestCircumference,
+                  abs(difference - row.signedDifference) < 0.000001,
+                  abs(abs(row.signedDifference) - row.absoluteDifference) < 0.000001,
+                  row.absoluteDifference >= 0,
+                  row.itemScore == MeasurementComparisonEngine.itemScore(absoluteDifference: row.absoluteDifference) else { return false }
+            sum += Double(row.itemScore) * row.effectiveWeight
+            weights += row.effectiveWeight
+        }
+        return weights.isFinite && sum.isFinite && weights > 0 && (sum / weights).rounded() == Double(score)
     }
 
     static func make(group: FitMatchComparisonGroup?, result: MeasurementComparisonResult?) -> Self {
@@ -57,6 +92,9 @@ struct SizeComparisonDecision: Equatable {
                 && $0.effectiveWeight > 0
                 && $0.measurementCode != .unknown && $0.measurementCode != .legacyUnknown
         } : []
+        guard used.count == measurements.count, verifiesScore(used, score: score) else {
+            return Self(overallScore: nil, comparedCount: 0, missingCoreDimensions: [], differenceSummary: "")
+        }
         let kinds = Set(used.map(\.kind))
         var missing: [String] = []
         func require(_ kind: MeasurementKind, _ name: String) {
@@ -95,10 +133,30 @@ struct SizeComparisonDecision: Equatable {
                 ? (delta > 0 ? "김" : "짧음") : (delta > 0 ? "큼" : "작음")
             return "\(title) \(String(format: "%.1f", abs(delta)))cm \(direction)"
         }.joined(separator: ", ")
-        return Self(overallScore: !used.isEmpty && missing.isEmpty ? score : nil,
+        let anchor: MeasurementKind?
+        switch group {
+        case .tops, .outerwear, .onePiece: anchor = .chest
+        case .pants, .skirts: anchor = .waist
+        default: anchor = nil
+        }
+        let scoped = !missing.isEmpty && used.count >= 2 && anchor.map(kinds.contains) == true
+        var single: String?
+        if used.count == 1, let row = used.first {
+            let delta = row.signedDifference
+            let change = abs(delta) < 0.05 ? "같음" : String(format: "%+.1fcm", delta)
+            let title: String
+            switch row.measurementCode {
+            case .chestCircumferenceGarment: title = "가슴둘레"
+            case .waistCircumferenceGarment: title = "허리둘레"
+            default: title = row.displayTitle ?? row.kind.title
+            }
+            single = "\(title) \(change)"
+        }
+        return Self(overallScore: missing.isEmpty ? score : nil,
                     comparedCount: used.count, missingCoreDimensions: missing,
                     differenceSummary: summary.isEmpty ? "" : "내 옷과 비교: \(summary).",
-                    hasAdditionalMeasurements: !additional.isEmpty)
+                    hasAdditionalMeasurements: !additional.isEmpty,
+                    scopedScore: scoped ? score : nil, singleDifference: single)
     }
 }
 

@@ -5,6 +5,7 @@ import SwiftData
 final class UserFit {
     static let historyReferenceSnapshotSourceIdentity =
         "fitmatch_vnext_history_reference_snapshot"
+    private static let deletedClosetItemSourceIdentity = "fitmatch_vnext_deleted_closet_item"
 
     @Attribute(.unique)
     var id: UUID
@@ -315,8 +316,22 @@ final class UserFit {
         canonicalSourceIdentity?.hasPrefix(Self.historyReferenceSnapshotSourceIdentity) == true
     }
 
+    var isDeletedClosetItem: Bool {
+        canonicalSourceIdentity?.hasPrefix(Self.deletedClosetItemSourceIdentity + "|") == true
+    }
+
     var isActiveClosetItem: Bool {
-        !isHistoryOnlyReferenceSnapshot
+        !isHistoryOnlyReferenceSnapshot && !isDeletedClosetItem
+    }
+
+    /// Keep the persisted row and its existing History relationships. The
+    /// History projection cleanup can still safely delete its own snapshots.
+    func markAsDeletedClosetItem() {
+        guard isActiveClosetItem else { return }
+        let originalSource = canonicalSourceIdentity ?? ""
+        canonicalSourceIdentity = Self.deletedClosetItemSourceIdentity + "|" + originalSource
+        isRepresentative = false
+        canonicalEligibility = false
     }
 
     func markAsHistoryOnlyReferenceSnapshot(

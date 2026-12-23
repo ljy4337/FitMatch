@@ -1,3 +1,111 @@
+## 2026-12-23 15:15 KST · QA 실측 비교 복구 및 TestFlight 1.2(18)
+
+- 서버 작업본 `/Users/jinyoung/Developer/FitMatchLocal/FitMatchQACompare18` · `fix/qa-retailer-comparison-20261223` · 최신 main `2d01ea4`. 개발 QA `hnkplvyegonlhumlejst`에 [마이그레이션](../../FitMatchQACompare18/supabase/migrations/20261223060907_qa_retailer_comparison_authority.sql) 적용. 기존 함수 11개의 일반 비교를 쇼핑몰 실측 기반 승인으로 복구했다. 시작 스냅샷에 저장된 옷의 승인 실측을 쓰고 비교 근거 조회에 소유자 및 활성 상태를 확인한다. 테이블·기존 행·접근 권한과 운영 환경은 보존했다.
+- PASS · PostgreSQL 17 격리 검증에서 기존 400 상당 오류 재현, AI 결과 0건으로 후보·비교 시작·v3 결과 저장·재시도 성공. 다른 계정·그룹·상품·색상 차단과 기존 실측 보완 적용을 확인했다. 이미 저장한 옷장 실측과 비교 스냅샷을 보존했다. [재현 SQL](../../FitMatchQACompare18/supabase/sql/tests/qa_retailer_comparison_20261223.sql) · 결과 `/private/tmp/FitMatchCompareAuthority18/qa-regression-packaged.log`.
+- PASS · 실제 QA의 유니클로 `E492561` 색상 19는 판매처 카테고리 미매핑이며 단일 의류 구조가 확인된다. 기존 아우터 선택으로 서버 비교 컨텍스트 READY, 7사이즈 모두 실측 4개 승인, 충돌 0. 개발 QA의 보완·저장·AI 전용 함수 등 22개 지문과 접근 권한 일치. 연결 옷장 11개와 각 스냅샷 확인. 직전 장애의 실기기 비교 저장은 배포 뒤 집계 0건이다.
+- PASS · `FitMatchCompletion` `045bee2` 미커밋 작업본으로 공유 iPhone 17e에서 서버 권한·치수 점수 51건. Release-QA 앱과 공유 확장 `1.2(18)` QA ID·개발 URL·서명·Apple 로그인·App Group·dSYM 확인. 아카이브 `~/Library/Developer/Xcode/Archives/2026-12-23/FitMatch QA 1.2 (18).xcarchive`. 15:13 내부 TestFlight 업로드 접수 성공, 증거 `/private/tmp/FitMatchStandardQA18/upload.log`.
+- BLOCKED · App Store Connect가 다시 로그인을 요구한다. 로그인 후 QA 앱 6850936615에서 Apple 처리 완료와 기존 FitMatch QA Internal 그룹 배정·테스트 상태를 확인한다. 운영 배포, 새 Git 커밋·승격 없음.
+
+## 2026-12-23 14:12 KST · 유니클로 QA 비교 후보 차단 진단
+
+- QA 1.2(17) `E492561`, 14:09 실기기 재시도. PASS · `product-observation`과 `fitmatch_vnext_get_product_runtime` HTTP 200. FAIL · `fitmatch_vnext_find_reference_candidates` HTTP 400. Postgres `P0001`은 `comparison_target_context`에서 `Target product structure is not comparable`를 반환했다.
+- 개발 DB 읽기 전용 결과는 그룹 `REVIEW` (`AI_RAW_EVIDENCE`)와 구조 `eligible=false` (`AI_ANALYSIS_REQUIRED`). `ai_current_analysis`는 최신 원본 fingerprint와 일치하는 완료 v3 분석만 읽는다. 이 상품의 AI 분석에 완료 건이 없으며 13:54 OpenAI HTTP 429가 저장돼 있다. 그룹을 직접 지정하는 기존 절차도 구조 승인 검증을 적용한다.
+- 앞선 v30 배포는 상품 원본 저장과 조회까지 복구했다. 기존 QA 분류 의존을 전 단계 검사에서 놓쳤으므로 전체 비교 복구로 해석할 수 없다. 이번에 확인한 건 실제 1.2(17)의 후보 실패까지다. 현재 비교 정책은 유지 중이다. AI 429 세부 응답·실기기 비교 결과 저장은 미확인. 이번 턴 앱·Edge·DB는 읽기 전용으로 조사했다.
+
+## 2026-12-23 14:04 KST · 유니클로 상품 불러오기 QA 복구
+
+- 사용자 링크 `E492561-000/00?colorDisplayCode=19&sizeDisplayCode=007&pldDisplayCode=000`. 13:54 QA 로그에서 실측 원본 저장 RPC 200 두 건, 상품 함수 502와 재시도 409를 확인했다. 상품 심리스다운재킷의 선택 색상에 7개 사이즈와 28개 실측이 저장됐다. 첫 요청에 실행된 별도 `fitmatch-raw-ai-v3`의 `gpt-5.4-mini` 결과는 `provider_limit`로 기록됐다. 이 코드는 OpenAI HTTP 429에서 발생한다. 크레딧 잔액과 세부 제한 유형은 미확인이다.
+- 별도 작업본 `/Users/jinyoung/Developer/FitMatchLocal/FitMatchQAObservationFix` · `fix/qa-product-observation-429-20261223` · 최신 main `2d01ea4` 기준. 배포 v29와 일치한 기존 QA 소스에서 일반 `payload` 요청의 자동 AI 호출을 제거했다. 확인한 원본 저장 영수증을 반환하고 앱은 비교 전에 기존 서버 런타임과 권한을 검증한다. 명시적인 옷장 AI와 `ai_primary` 비교 경로는 계속 해당 요청을 검증한다. 실습용 테스트 외에 Edge 원본 4개 중 `index.ts`만 바뀌었다.
+- PASS · 실제 v29 경로를 사용한 모의 요청에서 502와 409를 재현. 수정 후 요청 6건 통과, 기존 원본 AI 회귀 65건 통과, Deno 검사 통과. 개발 `hnkplvyegonlhumlejst`의 `product-observation` v30 ACTIVE, 업로드 파일 4개 일치, JWT 유지 및 무인증 401 확인. 운영·키·DB 스키마·TestFlight 변경 없음. 1.2(17)로 재시도 가능. 실기기 비교 시작부터 결과·기록 저장은 NOT RUN. 실행 중인 작업 없음.
+
+## 2026-12-23 13:37 KST · 취향 추천 QA 1.2(17)
+
+- 작업본 `/Users/jinyoung/Developer/FitMatchLocal/FitMatchCompletion` · `fix/fitmatch-completion-20261222` · HEAD `045bee2`와 기존 미커밋 QA 작업. 공통 Git 경계 `../FitMatch/.git`. 등록 작업본 `bugfix1012`의 미커밋 소스는 보존했다. [추천 동작과 공급 범위](Completion/DISCOVERY.md).
+- 최근 열람, 활성 옷장, 보이는 비교 기록으로 자라·무신사·유니클로의 실상품 11개를 정렬한다. 초기 비중은 50·32·18이다. 최근 기록은 계정·환경별로 기기에 저장한다. 열람한 옷에 따라 추천을 갱신한다. 구매 정보는 판매처 확인값을 사용하고, 상세의 사이즈 비교는 기존 사용자 선택과 서버 권한 확인을 사용한다.
+- 개발 `fitmatch-advice` v3 활성, 배포 소스 2개 일치, JWT 사용 및 인증 없는 POST 401. OpenAI 설정을 참조하는 `catalog_style`에는 공개 상품명만 전달한다. PASS · Node 18건, Deno 검사. 실제 로그인 후 AI 응답은 NOT RUN. 운영 배포, 키 수정, DB 스키마 및 데이터 변경 없음.
+- PASS · 공유 iPhone 17e iOS 26.3.1, FitMatch-QA Debug-QA 12건(단위 9, UI 3), 앱 조회와 추천 갱신·상세 흐름. 공식 응답을 받는 별도 검사 3건도 PASS. 유니클로 가격·해당 색상 재고, 무신사 공통 판매가, 자라 상세의 KRW·해당 선택 옵션 재고를 표본에서 확인했다. 무신사 크기별 재고 값은 제공되지 않았고 자라 이미지 주소 세 개의 직접 요청에서 403. 무자료·실패 시 앱에서 확인이 필요한 값으로 표시한다. 결과 `/private/tmp/FitMatchTasteQA17/FinalDiscovery.xcresult` 및 `RetailerLive.xcresult`.
+- PASS · Release-QA arm64, FitMatch QA 앱·공유 확장 ID와 1.2(17), 개발 Supabase 주소, 서명·Apple 로그인·QA 그룹·두 dSYM 일치. 보관 `~/Library/Developer/Xcode/Archives/2026-12-23/FitMatch QA 1.2 (17).xcarchive`. 13:34 KST 내부 TestFlight 업로드 성공. FitMatch QA Internal 배정과 [빌드 테스트 중 상태](https://appstoreconnect.apple.com/teams/1bec9f23-a741-4a71-88e1-e2c7ff177588/apps/6850936615/testflight/ios/a3a2d4d9-b09c-4396-b778-3dfbbd4b85c5) 확인. 사용자 실기기 QA 및 전체 출시 검증은 NOT RUN. 판매 목록 확대에는 공식 공급 경로가 필요하다. Git 승격·운영 배포 없음. 실행 중인 작업 없음.
+
+## 2026-12-23 12:23 KST · 추천 탭을 취향 중심으로 재설계
+
+- 사용자 최신 지시로 이전 추천 시안의 비교할 옷 영역과 사이즈 판정을 취향 추천의 전제에서 제거. 기존 비교 상세는 범위 밖. [시안](/Users/jinyoung/Developer/FitMatchLocal/FitMatch/outputs/TasteRecommendationPrototype/FitMatch-Taste.html) · [정렬 코드](/Users/jinyoung/Developer/FitMatchLocal/FitMatch/outputs/TasteRecommendationPrototype/taste-ranking.mjs) · [설계](/Users/jinyoung/Developer/FitMatchLocal/FitMatch/outputs/TasteRecommendationPrototype/Taste-Recommendation.md).
+- 최근 열람, 완료한 비교의 상품, 활성 보유 데이터를 가상 상품의 속성과 매칭한다. 최근 관심과 장기 취향을 두 구역으로 표시하고 가격·재고·판매처를 함께 보여준다. 초기 가중치는 열람 50·비교 32·보유 18이며 실제 성과 튜닝 전이다.
+- PASS · Node 7건 및 390px/320px 브라우저, 임베드 열람→추천 갱신·복귀, 쇼핑몰 이동 미리보기·필터. 실제 앱·서비스에는 적용하지 않았다. 다음은 시안 피드백과 앱 적용 시 인증된 조회 기록/판매 데이터 연결이다.
+
+## 2026-12-23 11:38 KST · 추천 쇼핑과 사이즈 비교 시안
+
+- QA 1.2(16) 피드백 반영 시안. [독립 시안](/Users/jinyoung/Developer/FitMatchLocal/FitMatch/outputs/ShoppingFitPrototype/FitMatch-Shopping.html)와 [대화 내 시안](/Users/jinyoung/Developer/FitMatchLocal/FitMatch/outputs/ShoppingFitPrototype/inline/fitmatch-shopping.html). 승인 전 초안. 앱 소스·서버·키·배포 변경 없음.
+- 추천 화면에서 선택해 둔 내 옷과 쇼핑몰별 실측을 미리 비교한 상품을 탐색. 가격·추천 사이즈별 재고·비교한 옷·실측 차이와 판매처 이동을 표시. 상세에서 추천 사이즈를 먼저 읽고, 실측 표·다른 사이즈·비교 기준 변경을 확인. 총장 미제공은 참고 사이즈 예시. 가격·재고·사이즈표·상품 사진은 시안 데이터. 동일 의미의 확인된 실측과 사용자가 선택한 옷을 실제 구현 때 사용해야 한다.
+- PASS · 브라우저 390px/320px, 추천 카드→비교 상세, 대체 사이즈→표·재고 변경, 비교할 옷 변경·취소·복귀, 브랜드 필터, 쇼핑몰 이동 미리보기, 임베드 상호작용. 실기기·실거래·실제 AI 및 판매처 데이터 연동은 NOT RUN. 다음은 시안 피드백 확인.
+
+## 2026-12-23 10:57 KST · 개발과 운영 TestFlight 분리
+
+- 개발 FitMatch QA 1.2(16) 내부 전용 업로드, Apple 처리 완료, FitMatch QA Internal 한 명 초대됨 및 빌드 한 개 확인. App Store Connect 앱 6850936615. 아카이브는 ~/Library/Developer/Xcode/Archives/2026-12-23/FitMatch QA 1.2 (16).xcarchive.
+- PASS 개발 URL hnkplvyegonlhumlejst, QA 앱과 공유 확장 ID, 서명, Apple 로그인 entitlement와 QA App Group, 앱 dSYM UUID 일치. 개발 Supabase Apple Client IDs에서 QA ID 확인. 운영 1.2(16) 기존 Fitmatch Internal 배정 재확인. 본체 Swift 127개와 확장 4개의 컴파일 목록이 일치했고 운영 아카이브 이후 앱 소스 변경을 발견하지 않았다. Apple iOS SDK 경고는 업로드를 막지 않았다.
+- 다음은 사용자 기기에서 개발 검증 후 운영 검증. 운영 후보에 출시 검증 및 App Review 적용. 실제 기기 설치·로그인·AI 응답과 전체 출시 검증은 NOT RUN. 운영 배포·심사 제출·Git 승격·DB 및 키 변경 없음.
+
+## 2026-12-23 10:40 KST · 운영 AI 키 등록
+
+- 사용자 요청으로 별도 OpenAI 프로젝트 FitMatch Production과 운영 서비스 계정 키를 생성하고 FitMatch_PROD Edge Function Secrets의 FITMATCH_AI_KEY에 등록했다. 개발 설정은 그대로다. 실제 값과 지문은 기록하지 않는다.
+- 1.2(16) 기존 배포 유지. 모의 서버 테스트 13건, diff 검사와 보호 스크롤 검사 PASS. iPhone 미러링은 기기를 찾지 못해 로그인된 앱의 실제 모델 응답 검증이 남아 있다.
+
+## 2026-12-23 10:18 KST · TestFlight 1.2(16)
+
+FitMatchCompletion fix/fitmatch-completion-20261222 045bee2 미커밋 작업본. Release 1.2(16) IPA 감사 25건, 운영 URL, dSYM 확인. Apple 업로드 및 Fitmatch Internal 배정 1명 확인. SDK 경고 있음. 사용자 승인 후 운영 fitmatch-advice v1 배포, 개발 v2 코드 일치, JWT, 무인증 401, 모의 테스트 13건 PASS. 데이터와 키 변경 없음. scripts/sync-fitmatch-ai-key.sh 모의 검사 PASS. Supabase CLI 조회 대기 및 웹 재로그인으로 실제 키 일치 확인 BLOCKED. 다음은 키 설정, 인증 실호출 확인. 과거 QA 분석 RPC는 운영에 없음. 실행 중인 작업 없음.
+
+## 2026-12-23 08:50 KST · 추천과 비교 상세 공용 AI
+
+- FitMatchCompletion fix/fitmatch-completion-20261222 · 045bee2 및 미커밋 변경. 등록 작업본 bugfix1012의 기존 변경 보존. [AI 설정](Completion/AI.md) 참고.
+- 개발용 FitMatch 프로젝트에 fitmatch-advice v2 추가, JWT 활성, 실제 배포 파일 두 개 일치와 미인증 401 확인. 운영·TestFlight 1.2(15), 기존 QA 분석 함수·DB·키와 요금제는 변경하지 않았다. 전용 FITMATCH_AI_KEY가 없을 때 기존 OpenAI 설정을 참조한다. 실제 키 유효성이나 유료 추론은 확인하지 않았다.
+- PASS · Deno 검사, Node 모의 13건, FitMatch-QA Debug-QA 13건(단위 11, 화면 2). 기본·큰 글자 및 추천 화면 확인. 공유 기기 래퍼와 작업 종료. 다음은 로그인 QA 실호출과 한도 확인, 별도 승인 후 운영 적용이다.
+- 변경은 FitMatchAI.swift, FitMatchDiscovery.swift, 추천·결과 뷰, 단위·화면 테스트, supabase/functions/fitmatch-advice 및 문서·지도·설계서. /private/tmp/FitMatchCompletion.jRBBiH/Advice1.xcresult는 임시 증거다.
+
+## 2026-12-23 08:37 KST · 점수 범위와 분석 경로 확인
+
+- `FitMatchCompletion` · `fix/fitmatch-completion-20261222` · `045bee2` 및 미커밋 변경. 이전 1.2(15)는 그대로다. 코드와 서버 조회만 진행했으며 실제 추론 호출, 운영 DB 변경, 신규 업로드는 하지 않았다.
+- TestFlight 1.2(15)의 추천 탭은 상품 12개를 기본 규칙으로 정렬한다. 지원 기기에서 사용자가 요청하면 Apple Foundation Models가 후보 중 3개를 고른다. 운영 앱의 사이즈 분석은 승인 실측 기반 계산이다. 별도 QA 브랜치에 있는 OpenAI 비교 함수는 개발 서버에서만 활성화돼 있다. 2026년 12월 23일 확인한 QA 비교 기록의 모델은 gpt-5.4-mini다. QA의 기존 완료 12건, 최근 완료 11월 14일. 12월 1일에는 provider_limit 및 provider_unavailable이 기록됐다. 최근 24시간 QA 비교 함수 POST 5건은 HTTP 200이지만 목록 조회 등의 경로도 있어 새 추론 성공으로 간주하지 않는다. 운영에 비교 함수와 해당 테이블이 없음을 확인했다.
+- `SizeComparisonDecision`이 서버 승인 행의 값·부호·축·점수·가중치를 검증하고, `MeasurementComparisonEngine`의 항목식을 공유한다. 종합 기준을 지키고 미달 시 주 치수 포함 2개 이상은 한정 점수, 한 개는 차이만 표시한다. 저장·순위 변경 없음. 상세 고정 3열을 가변 배치로 전환하고 다크 모드 하단 버튼과 선택한 옷의 긴 텍스트를 수정했다.
+- 1차에서 보조 기장 차이가 설명에서 빠진 계약 테스트 1건 실패 후 보조 차이를 복원했다. `/private/tmp/FitMatchCompletion.jRBBiH/ScopedFinal.xcresult` PASS 29건(단위 25, UI 4). 공유 기기에서 실제 계정 대신 가상 상품을 사용했다. 기본·XXXL 검토 사진은 outputs/Completion/screens/score-*.png. 착용 정확도 보정, 실기기 및 운영 검증은 별도다.
+
+- 추가 PASS · ScopedButtons 3건. 320·375·430pt에서 긴 글자 버튼 너비를 확인했다. 공유 시뮬레이터 래퍼와 본인 작업은 종료했다.
+
+## 2026-12-23 07:46 KST · 운영 인증 복구
+
+- 사용자 “재가동하고 확인해” 승인 후 기존 FitMatch_PROD만 복원했다. 요금제·스키마·앱 변경 없음. RESTORING 후 ACTIVE_HEALTHY, DNS A 응답 복구. 배포본 설정과 새 DNS 결과로 HTTPS 인증 health·settings 모두 200, Apple 활성 확인. 실제 아이폰 로그인은 미확인.
+
+## 2026-12-23 07:39 KST · TestFlight 로그인 장애
+
+- BLOCKED · 사용자 제보 후 1.2(15) 아카이브의 운영 주소로 인증 상태와 설정을 읽으려 했으나 DNS NXDOMAIN. Supabase에서 FitMatch_PROD INACTIVE 확인. FitMatchAuthSessionStore에서 URL 오류는 제보된 문구를 표시한다. 비활성화 원인은 미확인. 운영 재가동 승인을 요청했다. 복구 후 인증 상태와 Apple 로그인 설정, 실제 기기 로그인은 구분해 확인한다.
+- 추천 기본값은 후보 12개에서 기존 상품을 제외하고 옷장과 최근 비교 20건으로 정렬한다. FoundationModels는 지원 기기의 선택 동작에만 사용한다.
+
+## 2026-12-23 07:35 KST · TestFlight 1.2(15)
+
+- 사용자 요청으로 `FitMatchCompletion`의 `fix/fitmatch-completion-20261222` · HEAD `045bee2` 및 미커밋 수정본을 사용했다. App Store Connect에서 FitMatch 1.1 배포와 기존 TestFlight 1.1(14)를 확인했다. `FitMatch-Production` Release에만 `MARKETING_VERSION=1.2 CURRENT_PROJECT_VERSION=15`를 전달했다. 프로젝트 기본값은 1.1(14)로 유지한다. 다음 업로드에는 Apple에 등록된 최신 번호를 다시 확인한다.
+- PASS · 앱·공유 확장의 버전, 운영 URL, 서명, App Group, dSYM UUID를 검증했다. 로컬 수동 서명 내보내기는 Xcode 관리 프로파일 및 인증서 불일치로 실패했다. 자동 서명으로 App Store용 IPA를 내보내고, 압축 해제한 실제 IPA와 원본 아카이브의 dSYM을 대상으로 `scripts/audit-app-store-archive.sh` 25건을 통과했다. Xcode의 `app-store-connect` 업로드는 07:33 KST에 성공했다. 아카이브는 `~/Library/Developer/Xcode/Archives/2026-12-23/FitMatch-Production 1.2 (15) 07.31.11.xcarchive`에 보관했다.
+- Apple은 iOS 26.2 SDK로 이번 업로드를 받았다. 경고에 따라 2027년 4월부터는 iOS 27 이상 SDK로 빌드해야 한다. App Store 심사·공개, 테스터 초대, QA 통합, Git 커밋·푸시, 원격 DB 변경은 하지 않았다. 옷장 삭제 조회 함수는 여전히 로컬 검증만 마쳐 다른 기기의 삭제 반영은 제한된다.
+
+- PASS · 07:35 KST App Store Connect의 iOS 빌드 1.2(15) 처리 완료, 제출 준비 완료, 기존 `Fitmatch Internal` 자동 배정, 초대 1명. 설치 수는 표시되지 않았다. 그룹 설정은 변경하지 않았다.
+- PASS · 기록 카드 수정 후 `FitMatch-QA` Release-QA 1.1(14)를 다시 빌드하고 기기용 서명, 개발 서버 연결 설정 및 공유 확장을 확인했다. BLOCKED · 이전 설치 목록 조회 후 페어링한 아이폰이 연결되지 않아 직접 설치와 재확인이 막혔다. 07:35 마지막 재확인에서도 연결 불가. 실행과 실기기 기능 검증은 NOT RUN. 빌드와 연결 확인 작업은 종료했다.
+
+## 2026-12-23 07:12 KST · 기록 카드 문구 잘림 해결
+
+- `/Users/jinyoung/Developer/FitMatchLocal/FitMatchCompletion` · `fix/fitmatch-completion-20261222` · `045bee2`. 사용자가 전날 보류한 기록 목록과 격자 수정에 동의했다. 아래 12월 22일 카드 잘림 FAIL과 승인 대기는 이 항목으로 대체한다.
+- `RecommendationHistoryView.swift`에서 목록의 고정 비율을 제거하고 좁은 폭과 큰 글자에 대응하는 사이즈·유사도 행을 격자와 공유한다. 기존 점수·근거·데이터·스크롤 동작을 유지한다. `FitMatchReleaseCurrentUIAuditTests.swift`에 큰 글자 검사와 캡처를 추가했다. [검사 계획](Completion/TEST_PLAN.md) H4와 [결과](Completion/TASKS.md), [화면 자료](../outputs/Completion/FitMatch.html#history-cards)를 갱신했다.
+- PASS · 공유 iPhone 17e의 FitMatch-QA Debug-QA에서 Swift 5건과 화면 3건. 기본·XXXL 두 크기의 목록과 격자 캡처 4장을 확인했다. 첫 실행에서 기록 탭을 누르고도 홈에 머물러 1건 실패했다. 홈 표시와 탭 조작 가능 여부를 먼저 확인하도록 검사 절차를 조정하고 동일 8건 재실행에서 실패·건너뜀 0건이었다. 래퍼 종료 확인. 임시 근거 `/private/tmp/FitMatchCompletion.jRBBiH/HistoryCard.D5nuCb/HistoryReview.xcresult`.
+- NOT RUN · 이번 수정 후 전체 270건, Release-QA 재빌드, 실기기와 정상 인증 A–E. 이전의 배포 전 과제는 유지한다. 원본 앱 코드·QA·서버의 변경이나 커밋, 배포는 없다.
+
+## 2026-12-22 23:29 KST · 현재 앱 기반의 출시 준비 작업
+
+- 작업 위치 `/Users/jinyoung/Developer/FitMatchLocal/FitMatchCompletion` · `fix/fitmatch-completion-20261222` · HEAD `045bee2` · 등록 저장소 `../FitMatch/.git` 공유. main `2d01ea4`에서 분기하고 사용자가 지정한 현재 bugfix1012까지 fast-forward했다. 기존 작업본의 미커밋 파일과 삭제, QA·AI 실험 변경을 가져오거나 덮어쓰지 않았다. 이 작업은 미커밋이며 QA와 main에는 반영하지 않았다.
+- [제품 설계서](Completion/README.md), [추천·제휴](Completion/DISCOVERY.md), [구조](Completion/ARCHITECTURE.md), [구현 순서](Completion/DEVELOPMENT_PLAN.md), [실행 절차](Completion/TEST_PLAN.md), [결과](Completion/TASKS.md), [화면을 포함한 열람본](../outputs/Completion/FitMatch.html). 관련 동작 지도와 Swift 지도를 갱신했다.
+- 기록 목록과 격자는 현재 조회에서 필터·분류를 계산한다. 같은 건수 교체는 SwiftData 재조회와 표시 함수로 검사했다. 보이는 목록을 띄운 채 원격 기록 교체까지 검증한 것은 아니다. 관심 상태는 공통 저장소의 변경을 관찰한다. 사용자가 동의한 홈과 검색의 사이즈·점수는 기록 상세의 기존 판정을 따른다. 독립 계약 검사 스크립트에 누락된 재생 정책 소스를 연결했다.
+- 기존 추천 탭에서 활성 옷·최근 비교에 맞춰 12개 공개 상품 링크를 정렬한다. 지원 환경에서 사용자가 선택하면 기기 모델의 세 번호를 검증한다. 상품의 사이즈나 내 옷을 자동 선택하지 않는다. 실제 광고, 제휴, 판매 상태·실측의 실시간 공급, 다른 작업본의 AI 사이즈 비교 기능은 포함하지 않았다.
+- 옷장 동기화는 같은 계정의 앱 복귀 때도 조회한다. 신규 조회 응답의 소유자와 삭제 ID·시각을 검증해 삭제된 옷의 재전송과 활성 노출을 차단하고 과거 기록은 보존한다. `20261222220000_closet_deletion_sync.sql`은 격리 PostgreSQL 17에만 적용하고 기존 RPC는 유지했다. 함수 미설치 응답에서는 기존 목록만 사용하므로 다른 기기의 삭제 확인은 배포 전까지 제한된다.
+- PASS · `FitMatch-QA`의 Debug-QA, 공유 iPhone 17e 래퍼, 병렬 실행 끔. 첫 150건 후 확대 검사에서 269건 통과·시험 실행 인자로 목록 보기 고정 1건 실패. 인자를 제거하고 실제 보기 전환 및 빈 목록을 검증한 `/private/tmp/FitMatchCompletion.jRBBiH/Verified.xcresult`에서 270건 통과, 실패 0, 건너뜀 0. Swift 17개 묶음 262건과 가상 세션 화면 8건이다. 관심 등록·해제와 필터, 홈·검색 부분 비교, 추천 일반·개인화 노출 포함. 래퍼 종료 확인. 독립 Swift 21건, 실행기 45건·9건, 합성 SQL 재적용, 설계서 내부 링크·예시 전환·화면 확대 확인. 임시 결과는 삭제될 수 있다.
+- PASS · 기기용 `FitMatch-QA` Release-QA, `generic/platform=iOS`, 서명 비활성 빌드 및 앱·공유 확장의 QA 번들 ID와 arm64 확인. 같은 임시 폴더의 `Arm64QA.xcresult`. 기존 Supabase resolver의 분류 변환 격리와 지역변수 경고는 원래 소스에서도 확인한 줄이다. 서명·설치·기기 실행은 수행하지 않았다.
+- FAIL · 별도로 캡처를 검토한 결과 기존 기록 카드 목록·격자에서 ‘부분 비교’가 잘린다. 홈·검색 외에는 화면 조정 별도 승인 필요. BLOCKED · 전용 개발 DB 환경과 시험 계정 설정 부재로 사전 검사 요청 0건. 무신사 표본 854337의 상세 직접 요청은 403이었다. NOT RUN · 정상 인증 A–E, 기기 간 동기화, 실제 기기 모델, 제휴 공급 및 배포.
+- 아래 10월 20일의 개발 v3 ‘미적용’ 표기는 등록 작업본의 같은 날 후속 적용 기록으로 대체됐다. 현재 서버 상태는 이번에 재검증하지 않았다. main의 v1·v2 재생과 v3 호환, QA의 추가 변경, 정상 로그인 A–E와 두 계정·두 기기, 지원 기기 AI 및 상품 공급 조건을 확인하고 최종 조합에서 출시 기준을 다시 실행한다. 개발·운영 DB 변경 및 배포 없음.
+
 ## 2026-10-20 BF1012-08/09 — bugfix 통합 및 QA 최종 조합 검증 완료
 
 - 현재 로컬은 기존 bugfix1012. 알고리즘89e6014를 정상 merge6648ebf, 검증기록29f75f2 후 QA에 merge de458b3. QR 앱 코드 차이는 원래 patch-id와 일치해 보존 확인. 문서 충돌은 양쪽 기록 유지. 아래 ‘QA 진행’ 항목은 이 완료 기록으로 갱신된다.

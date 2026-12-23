@@ -11,10 +11,9 @@ struct HomeView: View {
 
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
     @Query(sort: \UserFit.updatedAt, order: .reverse) private var cachedUserFits: [UserFit]
-    @State private var favoriteURLs = FavoriteProductStore().favoriteURLs()
+    @ObservedObject private var favoriteStore = FavoriteProductStore.shared
     @State private var isTopChromeVisible = true
     @State private var recompareErrorMessage: String?
-    private let favoriteStore = FavoriteProductStore()
 
     private var userFits: [UserFit] {
         cachedUserFits.filter(\.isActiveClosetItem)
@@ -220,13 +219,11 @@ struct HomeView: View {
     }
 
     private func isFavorite(_ history: RecommendationHistory) -> Bool {
-        guard let urlString = history.product.sourceURLString else { return false }
-        return favoriteURLs.contains(urlString)
+        favoriteStore.isFavorite(history.product.sourceURLString)
     }
 
     private func toggleFavorite(_ history: RecommendationHistory) {
         _ = favoriteStore.toggle(history.product.sourceURLString)
-        favoriteURLs = favoriteStore.favoriteURLs()
     }
 
     private var homeGuideSection: some View {
@@ -689,22 +686,24 @@ struct RecentProductPreviewCard: View {
     }
 
     private var fitSummary: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("추천 \(history.recommendedSize.name.displaySizeName)")
+        let decision = history.sizeComparisonDecision
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("\(decision.sizeTitle) \(history.recommendedSizeForDisplay)")
                 .font(.subheadline.weight(.bold))
-            Text("사이즈 유사도 \(history.recommendationScore)%")
+            Text("\(decision.scoreTitle) \(decision.scoreText)")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
     }
 
     private var resultSummary: some View {
-        HStack(alignment: .center, spacing: 12) {
+        let decision = history.sizeComparisonDecision
+        return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("추천 사이즈")
+                Text(decision.sizeTitle)
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
-                Text(history.recommendedSize.name.displaySizeName)
+                Text(history.recommendedSizeForDisplay)
                     .font(.title3.weight(.black))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -714,13 +713,15 @@ struct RecentProductPreviewCard: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 3) {
-                Text("사이즈 유사도")
+                Text(decision.scoreTitle)
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
-                Text("\(history.recommendationScore)%")
+                Text(decision.scoreText)
                     .font(.title2.weight(.black))
                     .foregroundStyle(.primary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .padding(9)
@@ -783,17 +784,5 @@ struct RecentProductPreviewCard: View {
         .fitMatchInlineAction()
         .disabled(history.product.sourceURLString == nil)
         .opacity(history.product.sourceURLString == nil ? 0.45 : 1)
-    }
-}
-
-private extension String {
-    var displaySizeName: String {
-        let value = trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalComponent = value
-            .split(separator: "/")
-            .last
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            ?? value
-        return SizeTokenNormalizer.displayName(for: finalComponent)
     }
 }

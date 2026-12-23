@@ -42,6 +42,7 @@ This is a navigation map, not a substitute for source, deployed function definit
 | Candidate list / begin failure | FLOW-CANDIDATES / FLOW-COMPARE-BEGIN |
 | Result / history | FLOW-RESULT / FLOW-HISTORY |
 | Search / favorite | FLOW-SEARCH-FAVORITE |
+| Shopping discovery | FLOW-DISCOVERY |
 | Logout / account deletion | FLOW-MY-ACCOUNT |
 | Measurements / cache / errors | FLOW-TAXONOMY-MEASURE / FLOW-SYNC / FLOW-ERROR-RECOVERY |
 
@@ -152,6 +153,10 @@ public.fitmatch_vnext_eligible_candidate_sizes → server eligible_candidate_siz
 
 ### FLOW-RESULT — 결과 표시·옷장 추가
 
+After validated actual-measurement scoring, user-initiated fitmatch-advice selects two approved differences for emphasis only. See Docs/Completion/AI.md.
+
+`SizeComparisonDecision` replays confirmed, scored rows through `MeasurementComparisonEngine.itemScore`. It distinguishes whole-garment scores, scoped item-count scores, single differences and unavailable evidence. Additional rows remain visible without rank weight. See `Docs/FitMatchMeasurementPolicy.md` (2026-12-23).
+
 READ FIRST: `FitMatch/Services/RecommendationService.swift`, `FitMatch/Views/RecommendationResultView.swift`, `FitMatch/Views/AddComparedProductToClosetSheet.swift`.
 
 Server begin snapshot / approved metrics → local calculation of size scores, differences, confidence/coverage → public.fitmatch_vnext_complete_comparison → confirmed result presentation. Result-to-Closet uses FLOW-CLOSET-LINK and exact snapshot/selected identities.
@@ -168,6 +173,8 @@ Sleeve exclusion diagnostics: `FitMatchVNextDTOs.VNextAuthorizedCandidateDTO` re
 
 ### FLOW-HISTORY — 비교 기록
 
+The History list and grid derive rows and categories directly from the current SwiftData query, including equal-count replacements. Detail lookup uses the selected comparison ID.
+
 Completed replay: `VNextHistoryCacheHydrator` → `VNextCompletedReplayPolicy`. The hydrator accepts the server's exact CATEGORY_GROUP/CATEGORY_GROUP_CONFIRMED pair and SESSION_USER_SELECTED/SESSION_GROUP_CONFIRMED via the documented effective_source field (matching frozen group and authority fingerprint, preserving serverSessionComparison provenance), retains canonical code/value records as server snapshots, and validates all replacement rows before removing an older local result. Restored History products are comparison projections, not retailer observations: `FitMatchProductAuthorityPayloadBuilder` rejects rebuilding retailer facts from the history source marker; a fresh product link is required where original facts are absent. New completions use `fitmatch-ios-vnext-snapshot-v2` (count-based reliability only; not RETAILER_EXACT activation). v1 accepts only the documented historical coverage/count formula or current count formula; stored reliability is preserved. Snapshot identity, score, coverage, ranking and metric evidence are still checked. Unknown/mixed versions fail closed.
 
 READ FIRST: `FitMatch/Views/RecommendationHistoryView.swift`, `FitMatch/Services/FitMatchComparisonSyncCoordinator.swift`, `FitMatch/Services/VNextHistoryCacheHydrator.swift`.
@@ -180,7 +187,15 @@ READ FIRST: `FitMatch/Views/GlobalSearchView.swift`, `FitMatch/Services/Favorite
 
 Search app content → display matching items → URL favorite state. Inspect concrete result sources in the view before assuming remote catalog search.
 
+Home, History, Global Search and Result observe `FavoriteProductStore.shared`. URL membership is presentation-only and uses the same normalized key for filtering and toggling. Account cleanup notifies the same defaults domain.
+
 `FitMatchHistoryPresentation.swift` owns Closet/History matching: trimmed, case-insensitive product/brand substrings only. Empty-query preview and result limits retain their existing behavior; favorite/category/retailer/size labels do not provide searchable fields.
+
+### FLOW-DISCOVERY — 상품 추천
+
+READ FIRST: `FitMatch/Views/RecommendView.swift`, `FitMatch/Services/FitMatchDiscovery.swift`, `FitMatch/ContentView.swift`.
+
+Account-scoped deliberate product opens + active Closet + visible comparison history → rank confirmed retailer listings in recent-interest and broader taste sections. FitMatchDiscoveryCatalog refreshes exact retailer offers; optional fitmatch-advice catalog_style tags only public titles. An explicit size comparison opens FLOW-PRODUCT-LOAD and preserves normal Closet selection and server authorization. See [product sources and limits](Docs/Completion/DISCOVERY.md).
 
 ### FLOW-MY-ACCOUNT — My·계정 관리
 
@@ -201,6 +216,8 @@ UNIQLO front-length/AIRism repair (2026-09-17): `supabase/sql/uniqlo_front_lengt
 Verified ZARA dictionary additions (2026-09-16): current parser `zara_kr_size_measure_guide_v1`, sleeve zone in tops/outerwear → `sleeve_length`, hem zone in dresses → `hem_width`, chest zone in outerwear → existing `chest_width`. Apply/Verify: `supabase/sql/measurement_dictionary_verified_zara_{Apply,Verify}.sql`. No canonical/policy expansion. UNIQLO `front-rise` remains unverified by exact KR method/context; do not infer bottoms from its name or master proposal.
 
 ### FLOW-SYNC — 서버 ↔ SwiftData
+
+Background Closet synchronization (including a return from background in the same prepared session) reads `fitmatch_vnext_closet_sync` when installed. Only a missing RPC (PGRST202) selects the old active list. Validate owner, IDs, times and disjoint sets before use. Confirmed deletions mark a retained inactive UserFit, preserving legacy history and pending input. An absent row alone is never deletion evidence. The SQL in this branch is pending rollout.
 
 READ FIRST: `FitMatch/Services/FitMatchClosetSyncCoordinator.swift`, `FitMatch/Services/FitMatchComparisonSyncCoordinator.swift`, `FitMatch/Services/VNextHistoryCacheHydrator.swift`, `FitMatch/Services/FitMatchSupabaseProductResolver.swift`.
 

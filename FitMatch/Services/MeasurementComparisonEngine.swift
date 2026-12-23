@@ -237,6 +237,10 @@ struct MeasurementComparisonResult: Equatable {
 }
 
 struct MeasurementComparisonEngine {
+    static func itemScore(absoluteDifference: Double) -> Int {
+        Int(max(0, min(100, (100 - absoluteDifference * 5).rounded())))
+    }
+
     let policySnapshot: MeasurementComparisonPolicySnapshot
 
     init(
@@ -285,10 +289,7 @@ struct MeasurementComparisonEngine {
                 return nil
             }
 
-            let itemScore = max(
-                0,
-                min(100, Int((100 - metric.absoluteDifference * 5).rounded()))
-            )
+            let itemScore = Self.itemScore(absoluteDifference: metric.absoluteDifference)
             comparedItems.append(MeasurementComparisonItem(
                 kind: identity.kind,
                 measurementCode: identity.localCode,
@@ -445,7 +446,7 @@ struct MeasurementComparisonEngine {
 
             let signedDifference = pair.productValue - pair.referenceValue
             let absoluteDifference = abs(signedDifference)
-            let itemScore = max(0, min(100, Int((100 - absoluteDifference * 5).rounded())))
+            let itemScore = Self.itemScore(absoluteDifference: absoluteDifference)
             comparedItems.append(
                 MeasurementComparisonItem(
                     kind: kind,

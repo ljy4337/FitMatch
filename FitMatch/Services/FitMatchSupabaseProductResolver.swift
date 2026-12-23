@@ -780,10 +780,48 @@ nonisolated struct FitMatchClosetItemRecord: Decodable, Equatable, Sendable {
 nonisolated struct FitMatchClosetItemsResponse: Decodable, Equatable, Sendable {
     let state: String
     let items: [FitMatchClosetItemRecord]
+    let deletionReceipt: FitMatchClosetDeletionReceipt?
 
-    init(state: String, items: [FitMatchClosetItemRecord]) {
+    init(
+        state: String,
+        items: [FitMatchClosetItemRecord],
+        deletionReceipt: FitMatchClosetDeletionReceipt? = nil
+    ) {
         self.state = state
         self.items = items
+        self.deletionReceipt = deletionReceipt
+    }
+}
+
+nonisolated struct FitMatchClosetDeletionReceipt: Decodable, Equatable, Sendable {
+    let ownerID: UUID
+    let tombstones: [FitMatchClosetTombstone]
+
+    enum CodingKeys: String, CodingKey {
+        case ownerID = "owner_id"
+        case tombstones
+    }
+}
+
+nonisolated struct FitMatchClosetTombstone: Decodable, Equatable, Sendable {
+    let clientItemID: UUID
+    let closetItemID: UUID
+    let deletedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case clientItemID = "client_item_id"
+        case closetItemID = "closet_item_id"
+        case deletedAt = "deleted_at"
+    }
+}
+
+nonisolated struct VNextClosetSyncDTO: Decodable, Sendable {
+    let items: [VNextClosetItemDTO]
+    let deletionReceipt: FitMatchClosetDeletionReceipt
+
+    enum CodingKeys: String, CodingKey {
+        case items
+        case deletionReceipt = "deletion_receipt"
     }
 }
 
@@ -2134,6 +2172,24 @@ actor FitMatchSupabaseDomainClient: FitMatchDatabaseDomainServicing {
             state: "ready",
             items: items.map(Self.mapClosetItem)
         )
+    }
+
+    func fetchClosetSynchronizationSnapshot() async throws -> FitMatchClosetItemsResponse {
+        let client = try await authenticatedClient()
+        do {
+            let snapshot: VNextClosetSyncDTO = try await timedDatabaseCall(
+                "rpc.fitmatch_vnext_closet_sync"
+            ) {
+                try await client.rpc("fitmatch_vnext_closet_sync").execute().value
+            }
+            return FitMatchClosetItemsResponse(
+                state: "ready",
+                items: snapshot.items.map(Self.mapClosetItem),
+                deletionReceipt: snapshot.deletionReceipt
+            )
+        } catch let error as PostgrestError where error.code?.uppercased() == "PGRST202" {
+            return try await listClosetItems()
+        }
     }
 
     func getClosetItem(closetItemID: UUID) async throws -> FitMatchClosetItemsResponse {

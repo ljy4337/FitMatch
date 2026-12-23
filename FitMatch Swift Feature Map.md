@@ -1,5 +1,7 @@
 # FitMatch Swift Feature Map
 
+FLOW-RESULT · `FitMatch/Services/SizeComparisonDecision.swift` controls score scope and display across history, home, search and result. `MeasurementComparisonEngine.swift` owns per-row arithmetic. `RecommendationResultView.swift` presents the size, score, explanation and alternative sizes.
+
 This document is repository navigation for coding agents. It is not a chronological project log and does not override AGENTS.md.
 
 Start with the relevant Flow ID in `FitMatch Behavior Map.md`; use this file for deeper Swift ownership.
@@ -263,6 +265,8 @@ Related services:
 • FitMatch/Services/FitMatchClosetDeletionAction.swift
 • FitMatch/Services/FitMatchClosetSyncCoordinator.swift
 
+The coordinator validates the owner-specific deletion receipt from FitMatchSupabaseProductResolver.swift. UserFit.isActiveClosetItem excludes confirmed deletions as well as history-only snapshots.
+
 When fixing a list/detail display issue, first determine whether the wrong value originates from:
 
 ```text
@@ -352,7 +356,7 @@ Do not recompute canonical comparison policy in the result View.
 
 ### FitMatch/Views/RecommendationHistoryView.swift
 
-History list/presentation.
+History list and grid use the current SwiftData rows, including replacements with an unchanged count.
 
 Related:
 
@@ -392,7 +396,7 @@ Do not fall back to the first available variant/size when identity is unresolved
 
 ### FitMatch/Views/RecommendView.swift
 
-Recommendation-tab presentation.
+Recommendation-tab presentation. FitMatchDiscoveryCatalog owns real retailer listing quotes, FitMatchDiscoveryModel owns updates and account-scoped local views, and FitMatchDiscovery owns shopping affinity. FitMatchDiscoveryCatalogAI sends public titles to fitmatch-advice for optional style tags. ContentView presents the existing comparison sheet with a retailer URL on explicit request.
 
 Do not duplicate comparison/scoring/classification policy here. Consume existing domain/service results.
 
@@ -402,7 +406,7 @@ Do not duplicate comparison/scoring/classification policy here. Consume existing
 
 ### FitMatch/Views/GlobalSearchView.swift
 
-Global search presentation.
+Global search presentation. Home, History, Result and Search share FitMatch/Services/FavoriteProductStore.swift for URL presentation state.
 
 Use existing Closet/history/product presentation accessors instead of creating search-only interpretations of stored data.
 

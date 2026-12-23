@@ -22,6 +22,8 @@ struct ContentView: View {
     @State private var localCachePreparedForUserID: UUID?
     @State private var localCachePreparationErrorMessage: String?
     @State private var localCachePreparationRetryToken = UUID()
+    @State private var backgroundedUserID: UUID?
+    @State private var foregroundSyncRevision = 0
     @StateObject private var authSession = FitMatchAuthSessionStore()
     @StateObject private var closetSync = FitMatchClosetSyncCoordinator()
     @StateObject private var comparisonSync = FitMatchComparisonSyncCoordinator()
@@ -87,6 +89,16 @@ struct ContentView: View {
                     for: userID,
                     modelContext: modelContext
                 )
+                #if DEBUG
+                // The unowned-data test seeds before this gate. The interaction
+                // test needs one synthetic row belonging to the in-memory session.
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-fitmatchUITesting"),
+                   arguments.contains("-fitmatchUITestOwnedHistory"),
+                   modelContext.container.configurations.allSatisfy({ $0.isStoredInMemoryOnly }) {
+                    try FitMatchApp.seedExistingUserData(in: modelContext.container)
+                }
+                #endif
                 localCachePreparedForUserID = userID
                 localCachePreparationErrorMessage = nil
             } catch {
@@ -152,6 +164,15 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .background {
+                backgroundedUserID = localCachePreparedForUserID
+            } else if newPhase == .active {
+                if let owner = backgroundedUserID, owner == signedInUserID,
+                   owner == localCachePreparedForUserID, closetSync.state != .syncing {
+                    foregroundSyncRevision += 1
+                }
+                backgroundedUserID = nil
+            }
             if newPhase == .active, hasCompletedOnboarding {
                 _ = openPendingSharedURLIfNeeded()
             }
@@ -295,7 +316,7 @@ struct ContentView: View {
         let localRevision = closetSync.synchronizationTaskFingerprint(
             for: activeUserFits
         )
-        return "\(userID.uuidString)|\(hasFinishedSplash)|\(preparedOwner)|\(localRevision)"
+        return "\(userID.uuidString)|\(hasFinishedSplash)|\(preparedOwner)|\(foregroundSyncRevision)|\(localRevision)"
     }
 
     private var comparisonSyncTaskID: String {
@@ -1239,7 +1260,9 @@ private struct MainTabView: View {
             }
         case .recommend:
             NavigationStack {
-                RecommendView(onLogout: onLogout)
+                RecommendView(onLogout: onLogout) { url in
+                    presentCompareFlow(initialURL: url)
+                }
             }
         case .my:
             NavigationStack {
