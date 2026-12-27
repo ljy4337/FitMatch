@@ -41,7 +41,8 @@ def overall(records):
 
 def protected_diff(names, diff):
     return ('FitMatch/Components/TabBarScrollVisibilityModifier.swift' in names
-            or any(name in diff for name in SCROLL))
+            or any(line.startswith(('+', '-')) and any(name in line for name in SCROLL)
+                   for line in diff.splitlines()))
 
 
 def write_summary(report, out):

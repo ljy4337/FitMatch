@@ -41,6 +41,8 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertTrue(module.protected_diff('', '+ .hidesBottomTabBarOnScroll(tab: .history)'))
         self.assertTrue(module.protected_diff('', '- .hidesTopChromeOnScroll()'))
         self.assertFalse(module.protected_diff('M\tDocs/README.md', '+ plain documentation'))
+        self.assertFalse(module.protected_diff('', ' .hidesBottomTabBarOnScroll(tab: .recommend)\n+ unrelated()'))
+        self.assertTrue(module.protected_diff('', ' .unchanged()\n- .tracksTabBarVisibilityOnScroll()'))
 
 
 if __name__ == '__main__':
