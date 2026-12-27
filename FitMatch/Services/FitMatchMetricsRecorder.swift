@@ -4,11 +4,15 @@ enum FitMatchMetricProvider: String, Equatable {
     case musinsa
     case uniqlo
     case zara
+    case eightSeconds = "eight_seconds"
     case unsupported
 
     static func resolve(urlString: String) -> Self {
         guard let host = URL(string: urlString)?.host?.lowercased() else {
             return .unsupported
+        }
+        if let url = URL(string: urlString), FitMatchProductURLRouting.eightSecondsProductID(url) != nil {
+            return .eightSeconds
         }
         if host == "musinsa.com" || host.hasSuffix(".musinsa.com") || host == "musinsa.onelink.me" {
             return .musinsa

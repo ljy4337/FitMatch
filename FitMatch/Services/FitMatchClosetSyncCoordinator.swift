@@ -2570,13 +2570,14 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
     }
 
     private func resolvedSourceCode(for item: UserFit) -> String {
-        if let value = item.sourcePlatformCode?.lowercased(), value == "uniqlo" || value == "musinsa" || value == "zara" || value == "cos" {
+        if let value = item.sourcePlatformCode?.lowercased(), value == "uniqlo" || value == "musinsa" || value == "zara" || value == "eight_seconds" || value == "cos" {
             return value
         }
         let text = "\(item.sourceName) \(item.sourceProduct?.sourceName ?? "")".lowercased()
         if text.contains("유니클로") || text.contains("uniqlo") { return "uniqlo" }
         if text.contains("무신사") || text.contains("musinsa") { return "musinsa" }
         if text.contains("zara") || text.contains("자라") { return "zara" }
+        if item.sourceName == "에잇세컨즈" || item.sourceProduct?.sourceName == "에잇세컨즈" { return "eight_seconds" }
         if text.contains("cos") { return "cos" }
         return "manual"
     }
@@ -2585,7 +2586,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         switch source {
         case "uniqlo": return .officialStore
         case "musinsa": return .marketplace
-        case "zara": return .officialStore
+        case "zara", "eight_seconds": return .officialStore
         case "cos": return .officialStore
         default: return .manual
         }
@@ -2596,6 +2597,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         case "uniqlo": return "유니클로 공식몰"
         case "musinsa": return "무신사"
         case "zara": return "ZARA 공식몰"
+        case "eight_seconds": return "에잇세컨즈"
         case "cos": return "COS 공식몰"
         default: return "직접 입력"
         }

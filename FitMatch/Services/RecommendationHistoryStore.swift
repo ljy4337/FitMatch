@@ -484,7 +484,7 @@ enum FitMatchHistoryRecompareAction {
         let sourceCode = product.sourcePlatformCode?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        if ["uniqlo", "musinsa", "zara"].contains(sourceCode) {
+        if ["uniqlo", "musinsa", "zara", "eight_seconds"].contains(sourceCode) {
             return true
         }
 
@@ -494,5 +494,6 @@ enum FitMatchHistoryRecompareAction {
             || sourceName.contains("musinsa")
             || sourceName.contains("무신사")
             || sourceName.contains("zara")
+            || sourceName == "에잇세컨즈"
     }
 }

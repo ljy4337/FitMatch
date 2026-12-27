@@ -10,6 +10,7 @@ struct FitMatchDiscoveryTests {
                       kind: String, stock: FitMatchDiscovery.Stock = .inStock) -> FitMatchDiscovery.Item {
         let page: URL
         switch shop {
+        case .eightSeconds: page = URL(string: "https://www.ssfshop.com/8-seconds/GM0025082219627/good")!
         case .musinsa: page = URL(string: "https://www.musinsa.com/products/854337")!
         case .zara: page = URL(string: "https://www.zara.com/kr/ko/p08618829.html")!
         case .uniqlo: page = URL(string: "https://www.uniqlo.com/kr/ko/products/E422992-000/00")!

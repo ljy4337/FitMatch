@@ -45,6 +45,8 @@ extension Product {
             resolutionSourceName = "유니클로 공식몰"
         case "musinsa":
             resolutionSourceName = "무신사"
+        case "eight_seconds":
+            resolutionSourceName = "에잇세컨즈"
         case "zara":
             resolutionSourceName = "ZARA 공식몰"
         default:

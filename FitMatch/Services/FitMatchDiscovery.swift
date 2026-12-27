@@ -4,6 +4,7 @@ import Foundation
 enum FitMatchDiscovery {
     enum Shop: String, CaseIterable, Identifiable, Codable, Sendable {
         case zara, musinsa, uniqlo
+        case eightSeconds = "eight_seconds"
 
         var id: String { rawValue }
         var title: String {
@@ -11,12 +12,14 @@ enum FitMatchDiscovery {
             case .zara: "ZARA"
             case .musinsa: "무신사"
             case .uniqlo: "유니클로"
+            case .eightSeconds: "에잇세컨즈"
             }
         }
 
         static func retailer(for url: URL) -> Self? {
             guard url.scheme == "https", url.user == nil, url.password == nil,
                   let host = url.host(percentEncoded: false)?.lowercased() else { return nil }
+            if FitMatchProductURLRouting.eightSecondsProductID(url) != nil { return .eightSeconds }
             return switch host {
             case "zara.com", "www.zara.com": .zara
             case "musinsa.com", "www.musinsa.com": .musinsa
@@ -33,13 +36,16 @@ enum FitMatchDiscovery {
             let allowed: Set<String> = switch self {
             case .zara: ["v1"]
             case .uniqlo: ["colorDisplayCode", "pldDisplayCode"]
-            case .musinsa: []
+            case .musinsa, .eightSeconds: []
             }
             let selection = components.queryItems?.filter {
                 allowed.contains($0.name) && $0.value?.range(of: #"^\d{1,12}$"#, options: .regularExpression) != nil
             }
             components.queryItems = selection?.isEmpty == false ? selection : nil
             components.fragment = nil
+            if self == .eightSeconds, let id = FitMatchProductURLRouting.eightSecondsProductID(url) {
+                return EightSecondsStorefront.canonicalURL(productID: id)
+            }
             if self == .musinsa, let id = MusinsaURLResolver().extractProductID(from: url) {
                 return URL(string: "https://www.musinsa.com/products/\(id)")
             }
@@ -50,6 +56,7 @@ enum FitMatchDiscovery {
             guard Self.retailer(for: url) == self else { return nil }
             let code: String?
             switch self {
+            case .eightSeconds: code = FitMatchProductURLRouting.eightSecondsProductID(url)
             case .zara: code = ZARAProductPageParser.styleNumber(from: url)
             case .musinsa: code = MusinsaURLResolver().extractProductID(from: url)
             case .uniqlo: code = UniqloURLResolver().extractProductID(from: url.absoluteString)

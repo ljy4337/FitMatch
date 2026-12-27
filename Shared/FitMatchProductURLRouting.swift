@@ -9,6 +9,19 @@ enum FitMatchProductURLRouting {
         case musinsa
         case uniqlo
         case zara
+        case eightSeconds = "eight_seconds"
+    }
+
+    // Only 8 seconds' own Korean product pages. Other SSF brands do not
+    // share this source identity. Never forward query or tracking metadata.
+    nonisolated static func eightSecondsProductID(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil, let host = url.host?.lowercased(),
+              host == "www.ssfshop.com" || host == "m.ssfshop.com",
+              let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              path.range(of: #"^/8-seconds/GM[0-9]{13}/good/?$"#, options: .regularExpression) != nil
+        else { return nil }
+        return String(path.split(separator: "/")[1])
     }
 
     static func provider(
@@ -19,6 +32,7 @@ enum FitMatchProductURLRouting {
             return nil
         }
 
+        if eightSecondsProductID(url) != nil { return .eightSeconds }
         if matches(host: host, domain: "musinsa.com") || host == "musinsa.onelink.me" {
             return .musinsa
         }

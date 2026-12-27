@@ -3455,7 +3455,7 @@ typealias FitMatchSupabaseProductResolver = FitMatchSupabaseDomainClient
 
 extension ParsedProductInfo {
     var usesStructuredCategoryAsCanonicalSource: Bool {
-        sourceName.localizedCaseInsensitiveContains("zara")
+        sourceName == EightSecondsParser.name || sourceName.localizedCaseInsensitiveContains("zara")
     }
 
     func fitMatchDatabaseResolutionRequest() -> FitMatchProductResolutionRequest? {
@@ -3471,6 +3471,10 @@ extension ParsedProductInfo {
             source = "musinsa"
         } else if sourceName.localizedCaseInsensitiveContains("zara") || sourceName.localizedCaseInsensitiveContains("자라") {
             source = "zara"
+        } else if sourceName == EightSecondsParser.name,
+                  FitMatchProductURLRouting.eightSecondsProductID(sourceURL) == productID,
+                  productMetadata.externalVariantID?.isEmpty == false {
+            source = EightSecondsParser.source
         } else if sourceName.localizedCaseInsensitiveContains("cos") {
             source = "cos"
         } else {
@@ -3480,7 +3484,7 @@ extension ParsedProductInfo {
         let path = sourceCategoryPath
             ?? metadata.sourceCategoryPath
             ?? metadata.baseCategoryFullPath
-        let codes = [
+        var codes = [
             metadata.categoryDepth1Code,
             metadata.categoryDepth2Code,
             metadata.categoryDepth3Code,
@@ -3489,6 +3493,11 @@ extension ParsedProductInfo {
             guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !value.isEmpty else { return nil }
             return value
+        }
+        if source == EightSecondsParser.source, let full = metadata.structuredFacts["ssf_category_codes"] {
+            let allCodes = full.split(separator: "|").map(String.init)
+            guard Array(allCodes.suffix(4)) == codes else { return nil }
+            codes = allCodes
         }
         let audience = FitMatchCanonicalAudience.code(from: metadata.genderCodes)
         var structuredFacts = metadata.structuredFacts.reduce(into: [String: String]()) {

@@ -399,7 +399,7 @@ enum ProductURLParserError: LocalizedError {
         case .invalidURL:
             return "올바른 상품 URL을 입력해 주세요."
         case .unsupportedURL:
-            return "현재는 무신사, 유니클로, ZARA 상품 링크를 지원합니다."
+            return "현재는 무신사, 유니클로, ZARA, 에잇세컨즈 상품 링크를 지원합니다."
         case .automaticParsingUnavailable:
             return FitMatchFailureCopy.productServiceInspection
         }
@@ -452,6 +452,8 @@ enum ProductURLSupport {
             return "유니클로"
         case .zara:
             return "ZARA"
+        case .eightSeconds:
+            return "에잇세컨즈"
         case nil:
             return nil
         }
@@ -487,7 +489,7 @@ enum ProductURLSupport {
     }
 
     static func extractedURLString(from text: String) -> String? {
-        let pattern = #"(https?://)?[^\s]*(musinsa|uniqlo|zara|cos)[^\s]*"#
+        let pattern = #"(https?://)?[^\s]*(musinsa|uniqlo|zara|cos|ssfshop)[^\s]*"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
               let range = Range(match.range, in: text) else {
@@ -535,6 +537,16 @@ struct ProductURLParserService {
             return Self.onboardingFixture(for: url)
         }
         #endif
+
+        if FitMatchProductURLRouting.eightSecondsProductID(url) != nil {
+            do {
+                return logParsedProductInfo(try await EightSecondsParser.parse(from: url, onProgress: onProgress))
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                if Self.isTransientTransportError(error) { throw error }
+                throw ProductURLParserError.automaticParsingUnavailable
+            }
+        }
 
         let isMusinsaURL = ProductURLSupport.isMusinsaURL(url)
         let isUniqloURL = uniqloParser.canParse(url)
@@ -797,7 +809,8 @@ extension ParsedProductInfo {
     func normalizedSizes() -> ParsedProductInfo {
         var copy = self
         copy.sizes = ParsedProductSizeNormalizer.uniqueSizes(sizes)
-        let isSupportedRetailer = copy.sourceName.localizedCaseInsensitiveContains("유니클로")
+        let isSupportedRetailer = copy.sourceName == EightSecondsParser.name
+            || copy.sourceName.localizedCaseInsensitiveContains("유니클로")
             || copy.sourceName.localizedCaseInsensitiveContains("uniqlo")
             || copy.sourceName.localizedCaseInsensitiveContains("무신사")
             || copy.sourceName.localizedCaseInsensitiveContains("musinsa")

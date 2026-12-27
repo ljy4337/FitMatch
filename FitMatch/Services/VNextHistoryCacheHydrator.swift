@@ -803,6 +803,7 @@ struct VNextHistoryCacheHydrator {
         switch source.lowercased() {
         case "uniqlo": return (.officialStore, "유니클로 공식몰")
         case "zara": return (.officialStore, "ZARA 공식몰")
+        case "eight_seconds": return (.officialStore, "에잇세컨즈")
         case "cos": return (.officialStore, "COS 공식몰")
         case "musinsa": return (.marketplace, "무신사")
         default: return (.manual, "FitMatch")

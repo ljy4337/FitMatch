@@ -121,6 +121,12 @@ Routes supported retailer URLs into retailer-specific parsing.
 
 Retailer implementations include:
 
+### 에잇세컨즈 (SSF SHOP)
+
+• Shared/FitMatchProductURLRouting.swift → FitMatch/Services/EightSecondsStorefront.swift (상품·가격·옵션·실측표) → EightSecondsParser.swift (원본 관측) → FitMatchSupabaseProductResolver.swift
+• FitMatchDiscoveryCatalog.swift → eightSecondsOffer, 추천 상세와 첫 화면 가격을 같은 정책으로 갱신
+• FitMatchTests/EightSecondsStorefrontTests.swift, EightSecondsIntegrationTests.swift, FitMatchReleaseCurrentUIAuditTests.testEightSecondsLiveDiscovery
+
 ### UNIQLO
 
 • FitMatch/Services/UniqloParser.swift

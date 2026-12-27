@@ -5,6 +5,7 @@ enum ClosetProductSourceOption: String, CaseIterable, Hashable, Identifiable {
     case uniqlo
     case musinsa
     case zara
+    case eightSeconds = "eight_seconds"
     case manual
 
     var id: String { rawValue }
@@ -14,12 +15,17 @@ enum ClosetProductSourceOption: String, CaseIterable, Hashable, Identifiable {
         case .uniqlo: return "유니클로 공식몰"
         case .musinsa: return "무신사"
         case .zara: return "ZARA 공식몰"
+        case .eightSeconds: return "에잇세컨즈"
         case .manual: return "직접 등록"
         }
     }
 }
 
 final class AddClosetItemViewModel: ObservableObject {
+    // No UI work during teardown. Avoid the crashing implicit main-actor
+    // back-deployment thunk on the Intel iOS simulator.
+    nonisolated deinit {}
+
     @Published var sourceType: ProductSourceType = .manual
     @Published var sourceName = "직접 입력"
     @Published var brand = ""
@@ -159,6 +165,8 @@ final class AddClosetItemViewModel: ObservableObject {
         case .officialStore where resolvedSourceName.localizedCaseInsensitiveContains("zara")
             || resolvedSourceName.localizedCaseInsensitiveContains("자라"):
             return .zara
+        case .officialStore where resolvedSourceName == "에잇세컨즈":
+            return .eightSeconds
         case .manual:
             return .manual
         default:
@@ -176,7 +184,7 @@ final class AddClosetItemViewModel: ObservableObject {
             return [.uniqloSizeChart, .fitmatchMeasured]
         case .musinsa:
             return [.musinsaSizeChart, .fitmatchMeasured]
-        case .zara:
+        case .zara, .eightSeconds:
             return [.fitmatchMeasured]
         case .manual, nil:
             return [.fitmatchMeasured]
@@ -198,7 +206,7 @@ final class AddClosetItemViewModel: ObservableObject {
         case .musinsa:
             sourceType = .marketplace
             sourceName = "무신사"
-            if brand == "유니클로" {
+            if brand == "유니클로" || brand == "에잇세컨즈" {
                 brand = ""
             }
             usesCustomBrand = true
@@ -209,10 +217,16 @@ final class AddClosetItemViewModel: ObservableObject {
             brand = "ZARA"
             usesCustomBrand = false
             measurementEntrySource = .fitmatchMeasured
+        case .eightSeconds:
+            sourceType = .officialStore
+            sourceName = "에잇세컨즈"
+            brand = "에잇세컨즈"
+            usesCustomBrand = false
+            measurementEntrySource = .fitmatchMeasured
         case .manual:
             sourceType = .manual
             sourceName = "직접 입력"
-            if brand == "유니클로" {
+            if brand == "유니클로" || brand == "에잇세컨즈" {
                 brand = ""
             }
             usesCustomBrand = true

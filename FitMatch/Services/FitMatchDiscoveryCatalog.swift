@@ -71,7 +71,23 @@ enum FitMatchDiscoveryCatalog {
         uniqlo("E469411", color: "69", name: "메리노크루넥가디건", category: .top,
                features: .init(kind: "cardigan", color: "navy", fabric: "wool")),
         uniqlo("E488228", color: "09", name: "터틀넥롱T(긴팔)", category: .top,
-               features: .init(kind: "long_tee", color: "black"))
+               features: .init(kind: "long_tee", color: "black")),
+        seed("GM0025082219627", shop: .eightSeconds, name: "워시드 코튼 와이드핏 팬츠 - 네이비", brand: "에잇세컨즈",
+             url: EightSecondsStorefront.canonicalURL(productID: "GM0025082219627")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/25/08/22/GM0025082219627_0_THNAIL_ORGINL_20250828185808617.jpg",
+             category: .bottom, features: .init(kind: "pants", fit: "wide", color: "navy", fabric: "cotton")),
+        seed("GM0026073163535", shop: .eightSeconds, name: "스트라이프 라운드넥 카디건 - 브라운", brand: "에잇세컨즈",
+             url: EightSecondsStorefront.canonicalURL(productID: "GM0026073163535")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/07/31/GM0026073163535_0_THNAIL_ORGINL_20260813164441396.jpg",
+             category: .top, features: .init(kind: "cardigan", color: "brown")),
+        seed("GM0025121591698", shop: .eightSeconds, name: "에센셜 세미와이드 핏 데님 팬츠 - 네이비", brand: "에잇세컨즈",
+             url: EightSecondsStorefront.canonicalURL(productID: "GM0025121591698")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/25/12/15/GM0025121591698_0_THNAIL_ORGINL_20251231180247774.jpg",
+             category: .bottom, features: .init(kind: "denim", color: "navy", fabric: "denim")),
+        seed("GM0026090910772", shop: .eightSeconds, name: "집업 스트라이프 카디건 - 베이지", brand: "에잇세컨즈",
+             url: EightSecondsStorefront.canonicalURL(productID: "GM0026090910772")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/09/GM0026090910772_0_THNAIL_ORGINL_20261001185821427.jpg",
+             category: .top, features: .init(kind: "cardigan", color: "beige"))
     ]
 
     private static func zara(
@@ -182,8 +198,34 @@ enum FitMatchDiscoveryCatalog {
         case .uniqlo: offer = await uniqloOffer(for: item)
         case .musinsa: offer = await musinsaOffer(for: item)
         case .zara: offer = await zaraOffer(for: item)
+        case .eightSeconds: offer = await eightSecondsOffer(for: item)
         }
         return applying(offer, to: item)
+    }
+
+    private static func eightSecondsOffer(for item: Item) async -> Offer? {
+        guard let product = try? await EightSecondsStorefront.fetchProduct(from: item.url),
+              product.id == item.id, item.shop.familyID(of: product.url) == item.familyID else { return nil }
+        func stock(_ state: EightSecondsStorefront.Availability) -> Stock {
+            switch state {
+            case .inStock: .inStock
+            case .soldOut: .soldOut
+            case .unknown: .unknown
+            }
+        }
+        let discount = FitMatchDiscovery.Discount(
+            regular: product.regularPrice,
+            sale: product.salePrice ?? product.conditionalPrice,
+            conditional: product.salePrice == nil
+        )
+        return Offer(
+            price: product.salePrice ?? product.regularPrice,
+            stock: stock(product.availability),
+            discount: discount,
+            sizeInventory: verifiedInventory(product.options.map {
+                SizeAvailability(id: $0.id, label: $0.size, stock: stock($0.availability))
+            })
+        )
     }
 
     private static func applying(_ offer: Offer?, to item: Item) -> Item {

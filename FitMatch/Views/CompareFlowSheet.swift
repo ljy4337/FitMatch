@@ -1256,7 +1256,7 @@ private extension CompareFlowSheet {
             VStack(alignment: .leading, spacing: 16) {
                 CompareSheetSectionTitle(
                     title: "상품 링크",
-                    subtitle: "자라, 무신사, 유니클로의 상품 링크를 지원해요."
+                    subtitle: "자라, 무신사, 유니클로, 에잇세컨즈 상품 링크를 지원해요."
                 )
 
                 HStack(spacing: 10) {
@@ -1316,7 +1316,7 @@ private extension CompareFlowSheet {
             VStack(alignment: .leading, spacing: 16) {
                 CompareSheetSectionTitle(title: "쇼핑몰 바로가기")
 
-                HStack(alignment: .top, spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: 10)], spacing: 10) {
                     ShoppingShortcutButton(title: "무신사", systemImage: "m.circle.fill", status: "상품추가", isEnabled: true) {
                         openMusinsa()
                     }
@@ -1331,6 +1331,11 @@ private extension CompareFlowSheet {
                         isEnabled: ZARAIntegrationAvailability.isEnabled
                     ) {
                         openZara()
+                    }
+                    ShoppingShortcutButton(title: "에잇세컨즈", systemImage: "8.circle", status: "상품추가", isEnabled: true) {
+                        if let url = URL(string: "https://www.ssfshop.com/8seconds/main?brandShopNo=BDMA07A01&brndShopId=8SBSS") {
+                            openURL(url)
+                        }
                     }
                 }
             }

@@ -74,6 +74,34 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
 
     #if FITMATCH_QA
     @MainActor
+    func testEightSecondsLiveDiscovery() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
+        let app = XCUIApplication()
+        app.launchArguments = ["-fitmatchUITesting", "-fitmatchLiveDiscovery",
+                               "-FitMatch.hasCompletedOnboarding", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 15))
+        app.buttons["추천"].tap()
+        let filter = app.buttons["discovery.shop.eight_seconds"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 6))
+        if !filter.isHittable { app.buttons["discovery.shop.uniqlo"].swipeLeft() }
+        filter.tap()
+        let card = app.buttons["discovery.product.GM0025082219627"]
+        let price = NSPredicate(format: "exists == true AND label CONTAINS %@", "원")
+        let visible = XCTNSPredicateExpectation(predicate: price, object: card)
+        let result = XCTWaiter.wait(for: [visible], timeout: 30)
+        capture(app, "offers-eight-seconds")
+        XCTAssertEqual(result, .completed)
+        card.tap()
+        XCTAssertTrue(app.staticTexts["discovery.detail.title"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["discovery.detail.compare"].isHittable)
+        XCTAssertTrue(app.buttons["discovery.detail.shop"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["discovery.detail.inventory"].waitForExistence(timeout: 12))
+        capture(app, "detail-eight-seconds")
+    }
+
+    @MainActor
     func testDiscoveryLiveStorefrontCards() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
         let app = XCUIApplication()

@@ -78,6 +78,8 @@ Compare start URL card / AddClosetMethodSheet → shared camera sheet (QR/EAN-13
 
 ### FLOW-PRODUCT-LOAD — 상품 링크 불러오기
 
+에잇세컨즈 · 앱과 공유 확장은 `Shared/FitMatchProductURLRouting.swift`에서 SSF샵의 한국 에잇세컨즈 상품 상세 링크만 받는다. `EightSecondsStorefront` → `EightSecondsParser` → 기존 상품 관측·서버 판정으로 이어진다. GM 상품 번호, 색상별 SKU, 옵션 IT 번호와 실측표 열을 분리한다. 바지·카디건 분류와 실측 승인 기준은 `supabase/sql/qa/20261227100000_eight_seconds_retailer_reference.sql` 참고. 다른 SSF 브랜드와 태그 스캔은 추가하지 않았다.
+
 READ FIRST: `FitMatch/Services/ProductURLParserService.swift`, `FitMatch/ViewModels/ShoppingProductViewModel.swift`, `FitMatch/Services/FitMatchServerAuthorityCoordinator.swift`, `FitMatch/Services/FitMatchSupabaseProductResolver.swift`.
 
 Provider resolver → details/measurements → ParsedProductInfo → fitMatchProductObservationRequest() → resolveFreshRetailerProductAuthority() → product-observation Edge → public.fitmatch_vnext_ingest_product_observation → internal ingestion/v2 → public.fitmatch_vnext_get_product_runtime → get_product_runtime_for_swift → DTO/contract validation → validated UI state. After exact identity resolution, UNIQLO starts distinct preferred/generic charts and product/stock reads together (identical chart URLs are requested once); its established chart-selection and UNKNOWN-stock rules apply only after receipts arrive. MUSINSA starts metadata and raw actual-size receipts together after the exact product ID resolves, then parses actual size only with the existing metadata category context; a transport cancellation is not HTML recovery. `MusinsaActualSizeAPIParser.makeParsedSize` retains finite zero measurements as raw rows, while scalar projection and comparable/usable gates still require positive values. Raw display/observation retention is separate from comparison readiness. ZARA starts details as soon as the product page verifies the exact catalog entry; the concurrent selected `v1` guide is consumed only when that identity matches. Parent cancellation while the page is pending immediately cancels that speculative guide, so neither details nor an exact-guide recovery begins. When a verified redirect selects a different catalog entry, cancel/discard the obsolete guide and start the exact guide without waiting for it. DEBUG spans retain the request trace/origin across provider HTTP, parser, observation payload, Edge/RPC boundaries without recording raw URL, product, user, or measurement payloads; use wall-clock spans, not summed parallel request durations.
@@ -214,6 +216,8 @@ Home, History, Global Search and Result observe `FavoriteProductStore.shared`. U
 `FitMatchHistoryPresentation.swift` owns Closet/History matching: trimmed, case-insensitive product/brand substrings only. Empty-query preview and result limits retain their existing behavior; favorite/category/retailer/size labels do not provide searchable fields.
 
 ### FLOW-DISCOVERY — 상품 추천
+
+에잇세컨즈 · `FitMatchDiscoveryCatalog.initial`의 팬츠 2개와 카디건 2개는 `eightSecondsOffer`가 가격과 판매 옵션을 갱신한다. 최근 본 옷에는 추적용 쿼리를 제거한 공식 상품 주소만 남긴다.
 
 2026-12-27 · QA 통합 후보. 홈 추천 상품과 추천 탭은 같은 DiscoveryModel을 사용한다. 상품 상세 진입 시에만 열람 신호를 남긴다. 정가·할인과 재고는 판매처 조회 결과다. 관심·쇼핑몰 필터와 가격 정렬을 적용할 수 있다. QA 진단은 설정에서만 접근한다.
 

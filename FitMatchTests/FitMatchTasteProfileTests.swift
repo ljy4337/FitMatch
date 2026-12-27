@@ -48,7 +48,8 @@ struct FitMatchTasteProfileTests {
         ]
         let all = FitMatchDiscoveryCatalog.initial
         let catalog = all.filter { originalIDs.contains($0.id) }
-        #expect(Set(all.map(\.id)).count == 25)
+        #expect(Set(all.map(\.id)).count == 29)
+        #expect(all.filter { $0.shop == .eightSeconds }.count == 4)
         let expanded = compare(all, inputs: profiles(anchoredAt: sampleProducts()), source: "Expanded QA catalog")
         for result in expanded {
             #expect(Set(result.scores.map(\.id)) == Set(all.map(\.id)))
@@ -215,6 +216,7 @@ struct FitMatchTasteProfileTests {
     ) -> Item {
         let host: String
         switch store {
+        case .eightSeconds: host = "www.ssfshop.com"
         case .zara: host = "www.zara.com"
         case .musinsa: host = "www.musinsa.com"
         case .uniqlo: host = "www.uniqlo.com"

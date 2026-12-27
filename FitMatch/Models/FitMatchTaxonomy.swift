@@ -166,6 +166,9 @@ final class FitMatchTaxonomyProvider {
         if value.contains("musinsa") || value.contains("무신사") { return "musinsa" }
         if value.contains("uniqlo") || value.contains("유니클로") { return "uniqlo" }
         if value.contains("zara") || value.contains("자라") { return "zara" }
+        if sourceName == "에잇세컨즈" || sourceURLString.flatMap(URL.init(string:)).flatMap(FitMatchProductURLRouting.eightSecondsProductID) != nil {
+            return "eight_seconds"
+        }
         if value.contains("cos") { return "cos" }
         return nil
     }
