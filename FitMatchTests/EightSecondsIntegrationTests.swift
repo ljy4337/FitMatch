@@ -95,8 +95,11 @@ final class EightSecondsIntegrationTests: XCTestCase {
 
     func testLiveStorefrontToObservation() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
-        let items = FitMatchDiscoveryCatalog.initial.filter { $0.shop == .eightSeconds }
-        XCTAssertEqual(items.count, 4)
+        let sampleIDs: Set<String> = [
+            "GM0025082219627", "GM0026073163535", "GM0025121591698", "GM0026090910772",
+        ]
+        let items = FitMatchDiscoveryCatalog.initial.filter { sampleIDs.contains($0.id) }
+        XCTAssertEqual(Set(items.map(\.id)), sampleIDs)
         for item in items {
             let opened = await FitMatchDiscoveryCatalog.refreshOpened(item)
             XCTAssertNotNil(opened.price, item.id)

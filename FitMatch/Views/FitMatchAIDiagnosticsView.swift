@@ -153,7 +153,7 @@ struct FitMatchAIDiagnosticsView: View {
             NavigationLink {
                 List {
                     Section {
-                        Text("내 계정의 QA 조언 함수만 집계해요. 단가와 청구액은 미확인입니다. 토큰은 확인된 값만 합산해요.")
+                        Text("내 계정의 QA 조언 함수만 집계해요. 확인된 토큰만 합산해요. 모델별 구분이 없어 총 청구액은 계산하지 않아요.")
                         Button("사용량 새로고침") { Task { await refreshUsage() } }
                     }
                     if let usage {
@@ -195,7 +195,19 @@ struct FitMatchAIDiagnosticsView: View {
         }
     }
 
-    private var outcomeSection: some View {
+    @ViewBuilder private var outcomeSection: some View {
+        Section("사이즈 추천 이후 · 이 기기") {
+            if let flow = try? FitMatchPurchaseOutcome().funnel(owner: owner) {
+                LabeledContent("사이즈 제안 노출", value: "\(flow.shown)건")
+                LabeledContent("쇼핑몰 버튼 선택", value: "\(flow.tapped)건")
+                LabeledContent("선택 후 구매 기록", value: "\(flow.reported)건")
+                if flow.followed > 0 {
+                    LabeledContent("제안대로 구매 후 잘 맞아요", value: "\(flow.good)/\(flow.followed)건")
+                }
+                Text("최근 제안 최대 300건 기준이에요. 구매는 같은 추천에서 쇼핑몰 버튼을 누르고 직접 남긴 상품 옵션별 마지막 평가만 집계해요. 판매처 결제는 추적하지 않아요.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else { Text("기록을 읽지 못했어요.") }
+        }
         Section("구매 후 착용감 · 이 기기") {
             if let sample = try? FitMatchPurchaseOutcome().sample(owner: owner) {
                 LabeledContent("제안한 사이즈 구매", value: String(sample.followed.count) + "건")
@@ -293,6 +305,11 @@ private struct EventRow: View {
                 let cache = ["hit":"적중","miss":"미적중","bypass":"우회","none":"미사용"][m.cache] ?? "미확인"
                 LabeledContent("서버 캐시", value: cache)
                 LabeledContent("토큰", value: "입력 \(number(m.inputTokens)) / 출력 \(number(m.outputTokens))")
+                if let estimate = m.standardTextUSD {
+                    LabeledContent("표준 요금 추정", value: estimate.formatted(.currency(code: "USD").precision(.fractionLength(7))))
+                    Text("2026년 12월 28일 표준 텍스트 단가 기준이에요. 캐시·지역·처리 방식에 따라 청구액은 달라질 수 있어요.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if let trace = m.traceId.flatMap(UUID.init(uuidString:)) {
                     Text("요청 번호 " + trace.uuidString).font(.caption.monospaced())
                 }

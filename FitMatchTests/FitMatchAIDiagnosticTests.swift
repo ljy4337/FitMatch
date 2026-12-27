@@ -15,7 +15,7 @@ struct FitMatchAIDiagnosticTests {
     @Test func skipUnusableCatalogCallsButAllowUnknownPublicStyles() throws {
         let catalog = FitMatchDiscoveryCatalog.initial
         // Missing an explicit style is insufficient evidence to call a paid model.
-        #expect(catalog.filter { $0.features.style == nil }.count == 21)
+        #expect(catalog.filter { $0.features.style == nil }.count == 45)
         #expect(catalog.filter(FitMatchDiscoveryCatalogAI.needsAutomaticClassification).isEmpty)
         let original = try #require(catalog.first)
         var item = FitMatchDiscovery.Item(id: original.id, familyID: original.familyID, shop: original.shop,
@@ -27,6 +27,16 @@ struct FitMatchAIDiagnosticTests {
         let skip = Journal.Event(started: .now, feature: .catalog, edgeStatus: nil, roundTrip: 0,
                                 meta: nil, failure: nil, output: "", skipped: true)
         #expect(skip.source == "외부 미호출")
+    }
+
+    @Test func modelAndFreshUsageEvidenceAreRequiredForAStandardEstimate() throws {
+        let data = #"{"action":"compare","indices":[2,1],"meta":{"provider":"openai","requested_model":"gpt-6-luna","response_model":"gpt-6-luna","upstream_http":200,"elapsed_ms":33,"cache":"miss","outcome":"success","provider_attempted":true,"provider_responded":true,"input_tokens":355,"output_tokens":30,"usage_recorded":true}}"#
+        let usd = try #require(decode(data).event.meta?.standardTextUSD)
+        #expect(abs(usd - 0.0000505) < 0.000000001)
+        for (from, to) in [("miss", "hit"), ("gpt-6-luna", "other"), ("355", "null"), ("200", "429")] {
+            let meta = try #require(decode(data.replacingOccurrences(of: from, with: to)).event.meta)
+            #expect(meta.standardTextUSD == nil)
+        }
     }
 
     @Test func evidenceAndRenderedMeasurementsAreDistinct() throws {

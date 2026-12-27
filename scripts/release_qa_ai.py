@@ -66,8 +66,11 @@ def check(client, include_garment=False):
             db.require(reply["styles"] == ["classic", "sport"], "Unexpected public fixture classification")
         else:
             db.require(reply["styles"] == TAGS, "Unexpected probe classification")
-        print("PASS", name, "tokens provided:", all(type(meta[k]) is int
-                                                   for k in ("input_tokens", "output_tokens")))
+        # Only emit known model names and counts, never raw upstream data.
+        model = "gpt-6-luna" if meta.get("provider") == "openai" and meta.get("response_model") == "gpt-6-luna" else "other_or_unknown"
+        counts = [meta.get(k) for k in ("input_tokens", "output_tokens")]
+        print("PASS", name, "response_model", model, "input/output",
+              *(n if type(n) is int and n >= 0 else "unknown" for n in counts))
     after = monthly(client, "A")
     for case in cases:
         name = case["action"]

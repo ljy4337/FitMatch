@@ -116,20 +116,20 @@ struct PersonalSizePresentation {
             }
             return snapshot.status == .recommended ? "잘 맞는 \(group) \(count)벌 기준"
                 : "\(group) \(count)벌의 실측에 가장 가까워요."
-        case .dispersed: return "옷장 실측의 편차가 커서 한 사이즈에 근거가 모이지 않았어요."
+        case .dispersed: return "보유한 옷의 실측 차이가 커요. 잘 맞는 옷의 착용감을 옷장에 기록하고 다시 비교해 보세요."
         case .tie:
             let sizes = snapshot.results.filter { $0.ranking == 1 }.map(\.label)
             if sizes.count > 1 {
                 return "\(sizes.joined(separator: " · "))의 실측이 내 옷과 비슷해요. 부위별 차이를 확인해 보세요."
             }
             return "여러 사이즈의 실측이 옷장 치수에 비슷한 정도로 가까워요."
-        case .mixedFit: return "착용 핏이 서로 다르거나 일부 옷에만 기록되어 있어요."
+        case .mixedFit: return "옷마다 핏이 다르거나 기록이 부족해요. 옷장에서 잘 맞는 옷의 실제 핏을 확인해 주세요."
         case .unratedSingle:
             if let garment = snapshot.used.first, count == 1 {
                 return "내 옷장에서 ‘\(garment.caption)’ 한 벌을 찾았어요. 착용감을 알려주시면 다시 계산해요."
             }
             return "비교할 옷의 착용감을 확인해 주세요."
-        case .missingCore: return "같은 측정 기준으로 확인한 공통 치수가 부족해요."
+        case .missingCore: return "같은 기준으로 잰 치수가 부족해요. 아래에서 필요한 실측을 확인하고 내 옷 정보를 보완해 주세요."
         case .noGarments: return "같은 종류의 옷을 등록하면 실측을 비교할 수 있어요."
         case .largeDifference:
             if let nearest = snapshot.results.first(where: { $0.ranking == 1 }),
@@ -138,10 +138,11 @@ struct PersonalSizePresentation {
             }
             return "가장 가까운 사이즈도 부위에 따라 옷장 실측과 차이가 커요."
         case .directionOnly:
+            let action = " 옷장에 잘 맞는 옷을 추가하고 다시 비교해 보세요."
             let ratings = Set(snapshot.garments.compactMap(\.comfort))
-            if ratings == [.small] { return "작게 느꼈다고 기록한 옷만 있어요." }
-            if ratings == [.large] { return "크게 느꼈다고 기록한 옷만 있어요." }
-            return "작거나 크게 느꼈다고 기록한 옷만 있어요."
+            if ratings == [.small] { return "작게 느꼈다고 기록한 옷만 있어요." + action }
+            if ratings == [.large] { return "크게 느꼈다고 기록한 옷만 있어요." + action }
+            return "작거나 크게 느꼈다고 기록한 옷만 있어요." + action
         }
     }
 
@@ -198,6 +199,7 @@ struct PersonalSizeCard: View {
     var highlight: String? = nil
     var onDeviceInsight = false
     var isHistory = false
+    var priorFit: String? = nil
     var onNextAction: ((PersonalSizePresentation.NextAction) -> Void)? = nil
     var imageURL: (UUID) -> String? = { _ in nil }
     var onRate: (() -> Void)? = nil
@@ -268,6 +270,11 @@ struct PersonalSizeCard: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("personal-size-decision")
                 Text(presentation.explanation)
+                if let priorFit {
+                    Label(priorFit, systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("personal-size-purchase-feedback")
+                }
                 if let note = presentation.note {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("personal-size-fit-caution")
@@ -308,6 +315,7 @@ struct PersonalSizeCard: View {
                         .accessibilityIdentifier("personal-size-decision")
                     Text(presentation.explanation)
                         .font(.subheadline)
+                    if !isHistory, let priorFit { Text(priorFit).font(.subheadline.weight(.medium)) }
                     if let note = presentation.note {
                         Text(note)
                             .font(.footnote)

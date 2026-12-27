@@ -217,7 +217,11 @@ Home, History, Global Search and Result observe `FavoriteProductStore.shared`. U
 
 ### FLOW-DISCOVERY — 상품 추천
 
-에잇세컨즈 · `FitMatchDiscoveryCatalog.initial`의 팬츠 2개와 카디건 2개는 `eightSecondsOffer`가 가격과 판매 옵션을 갱신한다. 최근 본 옷에는 추적용 쿼리를 제거한 공식 상품 주소만 남긴다.
+QA28 · 추천 → 관심 등록 → FitMatchDiscoveryModel.bindSavedOffers / applyOffer → FitMatchOfferWatch. 추천 목록과 달리 관심 필터에서 품절·보유·열람 상품도 유지한다. 같은 계정·카탈로그 URL의 새 관측만 가격 기록과 앱 내 알림에 사용한다. 해제 또는 계정 삭제로 정리한다.
+
+QA28 · CompareFlowSheet의 현재 제안 → FitMatchPurchaseOutcome.record → 쇼핑몰 버튼 선택 → 기록에서 자발적 착용감 저장 → 다음 동일 상품과 옵션의 PersonalSizeCard.priorFit 및 설정의 QA 진단. 클릭은 구매로 집계하지 않는다. 과거 결과와 서버의 선정 사이즈는 수정하지 않는다.
+
+에잇세컨즈 · `FitMatchDiscoveryCatalog.initial`의 팬츠와 카디건 16개는 `eightSecondsOffer`가 가격과 판매 옵션을 갱신한다. 최근 본 옷에는 추적용 쿼리를 제거한 공식 상품 주소만 남긴다.
 
 2026-12-27 · QA 통합 후보. 홈 추천 상품과 추천 탭은 같은 DiscoveryModel을 사용한다. 상품 상세 진입 시에만 열람 신호를 남긴다. 정가·할인과 재고는 판매처 조회 결과다. 관심·쇼핑몰 필터와 가격 정렬을 적용할 수 있다. QA 진단은 설정에서만 접근한다.
 

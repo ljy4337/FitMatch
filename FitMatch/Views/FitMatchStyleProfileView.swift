@@ -49,6 +49,35 @@ struct StyleBriefingCard: View {
     }
 }
 
+private struct BrandSizeSummary: View {
+    let items: [UserFit]
+
+    var body: some View {
+        let groups = Self.counts(items)
+        if !groups.isEmpty {
+            Section("브랜드별 잘 맞는 사이즈") {
+                ForEach(groups.keys.sorted(), id: \.self) { key in
+                    if let sizes = groups[key] {
+                        let description = sizes.keys.sorted().map { "\($0) \(sizes[$0] ?? 0)벌" }.joined(separator: " · ")
+                        LabeledContent(key, value: description)
+                    }
+                }
+            }
+        }
+    }
+
+    static func counts(_ items: [UserFit]) -> [String: [String: Int]] {
+        var groups: [String: [String: Int]] = [:]
+        for item in items {
+            let brand = item.brandName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let size = item.sizeName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let group = item.comparisonGroup, !brand.isEmpty, !size.isEmpty else { continue }
+            groups[brand + " · " + group.displayName, default: [:]][size, default: 0] += 1
+        }
+        return groups
+    }
+}
+
 struct StyleProfileView: View {
     let group: FitMatchComparisonGroup?
     @EnvironmentObject private var session: FitMatchAuthSessionStore
@@ -113,6 +142,7 @@ struct StyleProfileView: View {
                     }
                 }
             }
+            BrandSizeSummary(items: good)
             if !fits.isEmpty {
                 Section("잘 맞는 옷의 실제 착용 핏") {
                     ForEach(FitMatchWearFit.allCases, id: \.rawValue) { fit in

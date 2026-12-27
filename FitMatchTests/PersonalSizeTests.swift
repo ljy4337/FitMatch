@@ -8,12 +8,12 @@ final class PersonalSizeTests: XCTestCase {
     // projection. Real QA tests are separate from in-memory render tests.
     private let user = UUID()
     private func snapshot(_ status: String = "recommended", score: Int = 97, basis: String = "back_neck_to_hem",
-                          forceSelection: Bool = false) throws -> PersonalSizeSnapshot {
-        let sizeID = UUID(), item = UUID()
+                          forceSelection: Bool = false, repeatOf: PersonalSizeSnapshot? = nil) throws -> PersonalSizeSnapshot {
+        let sizeID = repeatOf?.selectedSizeId ?? UUID(), item = UUID()
         let eligible = forceSelection || status == "recommended" || status == "reference"
         let json = """
-        {"owner_id":"\(user)","request_id":"\(UUID())","product_id":"\(UUID())",
-         "variant_id":"\(UUID())","product_name":"테스트 재킷","color":"19",
+        {"owner_id":"\(user)","request_id":"\(UUID())","product_id":"\(repeatOf?.productId ?? UUID())",
+         "variant_id":"\(repeatOf?.variantId ?? UUID())","product_name":"테스트 재킷","color":"19",
          "group_code":"B","policy":"personal-size-v1","created_at":"2026-12-23",
          "sizes":[{"id":"\(sizeID)","label":"XL"}],
          "status":"\(status)","used_ids":["\(item)"],"excluded":[],
@@ -84,6 +84,40 @@ final class PersonalSizeTests: XCTestCase {
         try store.save(result, owner: user, bought: choice, comfort: .large)
         store.clear(owner: user)
         XCTAssertEqual(try store.sample(owner: user).observations.count, 0)
+    }
+
+    func testOnlyReportedPurchasesConnectToTheSameExposureAndVariant() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FitMatchPurchaseOutcome(defaults: defaults)
+        let other = UUID()
+        let first = try snapshot()
+        let next = try snapshot(repeatOf: first)
+        let selected = try XCTUnwrap(first.selection?.id)
+        XCTAssertThrowsError(try store.record(first, owner: other))
+        try store.record(first, owner: user)
+        try store.record(first, owner: user)
+        XCTAssertEqual(try store.funnel(owner: user).shown, 1)
+        try store.record(first, owner: user, tapped: true)
+        try store.record(first, owner: user, tapped: true)
+        XCTAssertEqual(try store.funnel(owner: user).tapped, 1)
+        XCTAssertEqual(try store.funnel(owner: user).reported, 0)
+        try store.save(first, owner: user, bought: selected, comfort: .good)
+        XCTAssertEqual(try store.funnel(owner: user).good, 1)
+        XCTAssertEqual(try store.funnel(owner: other).shown, 0)
+        XCTAssertNil(try store.priorFit(for: first, owner: user))
+        XCTAssertNil(try store.priorFit(for: snapshot(), owner: user))
+        XCTAssertThrowsError(try store.priorFit(for: next, owner: other))
+        XCTAssertTrue(try XCTUnwrap(store.priorFit(for: next, owner: user)).contains("XL"))
+        try store.save(first, owner: user, bought: selected, comfort: .small)
+        XCTAssertEqual(try store.funnel(owner: user).good, 0)
+        XCTAssertTrue(try XCTUnwrap(store.priorFit(for: next, owner: user)).contains("다시 확인"))
+        try store.remove(first, owner: user)
+        XCTAssertEqual(try store.funnel(owner: user).reported, 0)
+        XCTAssertNil(try store.priorFit(for: next, owner: user))
+        store.clear(owner: user)
+        XCTAssertEqual(try store.funnel(owner: user).shown, 0)
     }
 
     func testOwnerEvidenceAndRecalculation() async throws {

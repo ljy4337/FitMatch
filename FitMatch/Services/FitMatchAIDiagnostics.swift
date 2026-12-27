@@ -67,6 +67,18 @@ final class FitMatchAIDiagnostics: ObservableObject {
         let cache, outcome: String
         let errorCode: String?
         let providerAttempted, providerResponded, usageRecorded: Bool
+
+        // GPT-6 Luna standard text rate, 2026-12-28. Gross estimate only.
+        // Aggregate RPC rows lack the response model and billing tier.
+        var standardTextUSD: Double? {
+            guard mock != true, coalesced != true, providerAttempted, providerResponded,
+                  provider == "openai", responseModel == "gpt-6-luna", outcome == "success",
+                  let http = upstreamHttp, (200..<300).contains(http),
+                  ["none", "miss", "bypass"].contains(cache),
+                  let inputTokens, (0...272_000).contains(inputTokens),
+                  let outputTokens, outputTokens >= 0 else { return nil }
+            return (Double(inputTokens) * 0.10 + Double(outputTokens) * 0.50) / 1_000_000
+        }
     }
 
     struct Envelope: Decodable {

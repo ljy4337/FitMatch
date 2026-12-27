@@ -602,6 +602,7 @@ private extension CompareFlowSheet {
                 let generation = personalSessionGeneration
                 let feedbackItem = unratedItem(for: personalResult)
                 PersonalSizeCard(snapshot: personalResult, highlight: garmentHighlight, onDeviceInsight: onDeviceInsight,
+                    priorFit: try? FitMatchPurchaseOutcome().priorFit(for: personalResult, owner: personalResult.ownerId),
                     onNextAction: onNextAction, imageURL: { id in
                         guard let localID = serverReferenceSelectionPlan?.candidates.first(where: {
                             $0.closetItemID == id && $0.isSelectable
@@ -623,7 +624,12 @@ private extension CompareFlowSheet {
                             }
                         }
                     }
-                    .task(id: personalResult.requestId) { await explainGarment(personalResult) }
+                    .task(id: personalResult.requestId) {
+                        guard let owner = authSession.authenticatedUserID, personalResult.ownerId == owner,
+                              personalRequestID == personalResult.requestId else { return }
+                        try? FitMatchPurchaseOutcome().record(personalResult, owner: owner)
+                        await explainGarment(personalResult)
+                    }
                     #if FITMATCH_QA
                     .onChange(of: garmentHighlight) { _, value in
                         guard let value, isCurrentPersonalRequest(personalResult.requestId, owner: personalResult.ownerId,
@@ -836,6 +842,9 @@ private extension CompareFlowSheet {
 
     func openPersonalProduct(_ product: Product) {
         guard let destination = FitMatchProductURLOpeningAction.destination(for: product) else { return }
+        if let value = personalResult, let owner = authSession.authenticatedUserID, value.requestId == personalRequestID {
+            try? FitMatchPurchaseOutcome().record(value, owner: owner, tapped: true)
+        }
         switch destination {
         case .musinsaApp(let appURL, let fallback):
             openURL(appURL) { if !$0 { openURL(fallback) } }

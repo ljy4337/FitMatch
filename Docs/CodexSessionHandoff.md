@@ -1,3 +1,15 @@
+## 2026-12-28 01:58 KST · QA28 쇼핑 개선 후보
+
+- FitMatchShopping28의 feature/shopping-qa28에서 3cf30de를 바탕으로 작업했다. 기존 QA 27 설치본과 구분한다. 운영 서버 변경과 앱 출시는 하지 않았다.
+- [카탈로그 49개 검증](Completion/QA28Catalog.md), [운영 스키마 기준 로컬 리허설](QA/QA28Production.md), [구매 신호와 비용](QA/QA28Shopping.md). 운영 누락 4개만으로 충분하다는 이전 판단은 복구 2개를 추가한 현재 기록으로 대체한다.
+- 개발 전용 A로 공개 예제 4종과 추가 의류 분석을 호출했다. 5회 HTTP 200, 토큰 1139/104. 월간 B 계정 분리 4종 검사 성공. Edge 단위 47건, 수집기 4건, 배포 실행기 50건 통과. 현재 커밋의 iOS 전체 테스트와 QA Gate는 아직 미완료다.
+
+## 2026-12-27 22:24 KST · 에잇세컨즈 포함 FitMatch QA 1.2(27) 내부 TestFlight
+
+- FitMatch8Seconds · feature/8seconds · 3cf30de의 검증된 트리에서 FitMatch-QA Release-QA로 아카이브했다. 프로젝트 버전은 그대로 두고 빌드에서만 1.2(27) 지정. 앱과 공유 확장 서명, QA 그룹과 URL 스킴, Apple 로그인, 개발 Supabase, dSYM, 에잇세컨즈 및 진단 코드 포함, 내부 전용 옵션 PASS.
+- 22:20 KST Xcode 업로드 성공. [빌드 27](https://appstoreconnect.apple.com/teams/1bec9f23-a741-4a71-88e1-e2c7ff177588/apps/6850936615/testflight/ios/f2359b57-17cb-441a-b793-bfa43cad4aa9) 처리 후 기존 FitMatch QA Internal 1명만 배정했다. 목록에 27번 테스트 중 90일, 26번 테스트 중 89일 확인. 이 기록이 앞선 TestFlight 미실행 상태를 대체한다. 재전송하지 않는다.
+- Xcode Organizer 2026-12-27 및 /private/tmp/fitmatch-8s-testflight-3cf30de에 증거 보관. 현재 26.2 SDK에 대해 2027년 4월부터 iOS 27 SDK 필요 예고. 직전 118건 통과 기록과 동일 트리 확인, 이번에는 테스트 재실행·실기기 설치·에잇세컨즈 전체 출시 검증 NOT RUN. 운영 및 외부 배포, 서버 변경, 커밋·푸시 없음.
+
 ## 2026-12-27 21:11 KST · 전체 링크 화면 흐름과 비교 기록 계약
 
 - 8bbcd3b에서 19개 화면 회귀 통과. 직접 링크 흐름 검사에서 한글 옷장 표시와 원본 옵션을 구분했다. 37e3bf0에서 SwiftUI의 다른 사이즈 카드가 접근성 트리에 Other로 노출되어 멈췄다. 6316d5e에서 표시 이름과 선택 여부를 확인하도록 고쳐 QA 일반 계정의 링크 등록, 결과, M 전환, 내 옷 변경, 구매 대상 등록, 재실행이 통과했다.

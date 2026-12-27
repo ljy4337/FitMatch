@@ -88,6 +88,91 @@ enum FitMatchDiscoveryCatalog {
              url: EightSecondsStorefront.canonicalURL(productID: "GM0026090910772")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/09/GM0026090910772_0_THNAIL_ORGINL_20261001185821427.jpg",
              category: .top, features: .init(kind: "cardigan", color: "beige"))
+    ] + supplemental
+
+    // Verified Korean storefront candidates collected on 2026-12-28.
+    // scripts/refresh_discovery_catalog.py prepares reviewable replacement candidates.
+    private static let supplemental: [FitMatchDiscovery.Item] = [
+        seed("E450535", shop: .uniqlo, name: "메리노크루넥스웨터", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E450535-000/00?colorDisplayCode=65")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/450535/item/krgoods_65_450535_3x4.jpg",
+             category: .top, features: .init(kind: "knit", color: "blue")),
+        seed("E450536", shop: .uniqlo, name: "메리노V넥스웨터", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E450536-000/00?colorDisplayCode=69")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/450536/item/krgoods_69_450536_3x4.jpg",
+             category: .top, features: .init(kind: "knit", color: "navy")),
+        seed("E486066", shop: .uniqlo, name: "메리노터틀넥스웨터", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E486066-000/00?colorDisplayCode=09")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/486066/item/krgoods_09_486066_3x4.jpg",
+             category: .top, features: .init(kind: "knit", color: "black")),
+        seed("E471808", shop: .uniqlo, name: "스웨트오버사이즈풀파카", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E471808-000/00?colorDisplayCode=09")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/471808/item/krgoods_09_471808_3x4.jpg",
+             category: .top, features: .init(kind: "hoodie", color: "black")),
+        seed("E485735", shop: .uniqlo, name: "스웨트오버사이즈풀집파카", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E485735-000/00?colorDisplayCode=34")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/485735/item/krgoods_34_485735_3x4.jpg",
+             category: .top, features: .init(kind: "hoodie", color: "brown")),
+        seed("E486119", shop: .uniqlo, name: "스웨트풀집파카", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E486119-000/00?colorDisplayCode=19")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/486119/item/krgoods_19_486119_3x4.jpg",
+             category: .top, features: .init(kind: "hoodie", color: "red")),
+        seed("E487209", shop: .uniqlo, name: "슬림치노팬츠", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E487209-000/00?colorDisplayCode=32")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/487209/item/krgoods_32_487209_3x4.jpg",
+             category: .bottom, features: .init(kind: "chino", color: "beige")),
+        seed("E487214", shop: .uniqlo, name: "배럴치노팬츠", brand: "유니클로",
+             url: URL(string: "https://store-kr.uniqlo.com/kr/ko/products/E487214-000/00?colorDisplayCode=35")!,
+             image: "https://image.uniqlo.com/UQ/ST3/kr/imagesgoods/487214/item/krgoods_35_487214_3x4.jpg",
+             category: .bottom, features: .init(kind: "chino", color: "brown")),
+        seed("GM0026091416688", shop: .eightSeconds, name: "램스울100 하이넥 카디건 - 베이지", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026091416688/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/14/GM0026091416688_0_THNAIL_ORGINL_20261001192058441.jpg",
+             category: .top, features: .init(kind: "cardigan", color: "beige")),
+        seed("GM0026081376736", shop: .eightSeconds, name: "[올데이캐시미어]캐시미어100 라운드넥 카디건-그레이", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026081376736/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/08/13/GM0026081376736_0_THNAIL_ORGINL_20260903173859374.jpg",
+             category: .top, features: .init(kind: "cardigan", color: "gray")),
+        seed("GM0026103074684", shop: .eightSeconds, name: "[나야와시 PICK] 울혼방 자카드 카디건 - 라이트 그레이", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026103074684/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/30/GM0026103074684_0_THNAIL_ORGINL_20261106145116747.jpg",
+             category: .top, features: .init(kind: "cardigan", color: "gray")),
+        seed("GM0026081376739", shop: .eightSeconds, name: "[올데이캐시미어]캐시미어100 라운드넥 카디건-모스 올리브", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026081376739/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/08/13/GM0026081376739_0_THNAIL_ORGINL_20260903100747716.jpg",
+             category: .top, features: .init(kind: "cardigan")),
+        seed("GM0026100645207", shop: .eightSeconds, name: "코듀로이 커브드 팬츠 - 블랙", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026100645207/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/06/GM0026100645207_0_THNAIL_ORGINL_20261106143827855.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "black")),
+        seed("GM0026092937974", shop: .eightSeconds, name: "저지 코듀로이 와이드 팬츠 - 브라운", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026092937974/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/29/GM0026092937974_0_THNAIL_ORGINL_20261007110342695.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "brown")),
+        seed("GM0026102669340", shop: .eightSeconds, name: "기모 코튼 벌룬핏 팬츠 - 브라운", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026102669340/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/26/GM0026102669340_0_THNAIL_ORGINL_20261117174328895.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "brown")),
+        seed("GM0026083195669", shop: .eightSeconds, name: "[인플루언서 PICK] 코튼 피치 원턱 와이드 테이퍼드 핏 팬츠 - 블랙", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026083195669/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/08/31/GM0026083195669_1_THNAIL_ORGINL_20260916171007823.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "black")),
+        seed("GM0026101353043", shop: .eightSeconds, name: "피그먼트 피치기모 커브드 팬츠 - 브라운", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026101353043/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/13/GM0026101353043_0_THNAIL_ORGINL_20261119191157310.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "brown")),
+        seed("GM0026100747251", shop: .eightSeconds, name: "세골 코듀로이 인타록 안감 반밴딩 팬츠 - 애쉬", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026100747251/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/07/GM0026100747251_0_THNAIL_ORGINL_20261113163129197.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "gray")),
+        seed("GM0026100645175", shop: .eightSeconds, name: "기모 트윌 와이드 슬랙스 - 블랙", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026100645175/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/06/GM0026100645175_0_THNAIL_ORGINL_20261023113543014.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "black")),
+        seed("GM0026091825042", shop: .eightSeconds, name: "코듀로이 스트레이트 팬츠 - 아이보리", brand: "에잇세컨즈",
+             url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026091825042/good")!,
+             image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/18/GM0026091825042_0_THNAIL_ORGINL_20261012170804212.jpg",
+             category: .bottom, features: .init(kind: "pants")),
     ]
 
     private static func zara(
@@ -265,8 +350,11 @@ enum FitMatchDiscoveryCatalog {
               let query = URLComponents(url: item.url, resolvingAgainstBaseURL: false)?.queryItems,
               let color = query.first(where: { $0.name == "colorDisplayCode" })?.value else { return nil }
         let length = query.first(where: { $0.name == "pldDisplayCode" })?.value ?? "000"
-        let root = "https://www.uniqlo.com/kr/api/commerce/v5/ko/products/\(item.id)-000/price-groups/00"
-        let referer = "https://www.uniqlo.com/kr/ko/"
+        // Both are official Korean storefronts. Check the same host used by
+        // the pinned link so its product, color and price group stay together.
+        let host = item.url.host == "store-kr.uniqlo.com" ? "store-kr.uniqlo.com" : "www.uniqlo.com"
+        let root = "https://\(host)/kr/api/commerce/v5/ko/products/\(item.id)-000/price-groups/00"
+        let referer = "https://\(host)/kr/ko/"
         guard let productURL = URL(string: root + "?httpFailure=true"),
               let stockURL = URL(string: root + "/stock?httpFailure=true") else { return nil }
         async let product = json(productURL, referer: referer)

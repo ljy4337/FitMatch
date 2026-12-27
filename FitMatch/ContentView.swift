@@ -1033,6 +1033,7 @@ private struct ScreenshotMeasure: View {
 #endif
 
 private struct MainTabView: View {
+    @EnvironmentObject private var session: FitMatchAuthSessionStore
     @StateObject private var discovery = FitMatchDiscoveryModel()
     @State private var productFromHome: FitMatchDiscovery.Item?
     @Environment(\.scenePhase) private var phase
@@ -1050,6 +1051,11 @@ private struct MainTabView: View {
     var body: some View {
         currentTabContent
         .environmentObject(discovery)
+        .onChange(of: session.authenticatedUserID) { _, owner in
+            discovery.bindSavedOffers(owner: owner)
+        }
+        .onDisappear { discovery.bindSavedOffers(owner: nil) }
+        .onAppear { discovery.bindSavedOffers(owner: session.authenticatedUserID) }
         .task(id: phase) {
             guard phase == .active else { return }
             while !Task.isCancelled {

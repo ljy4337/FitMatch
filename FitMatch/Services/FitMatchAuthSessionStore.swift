@@ -358,6 +358,7 @@ final class FitMatchAuthSessionStore: ObservableObject {
             try await accountDeletionService.deleteAccount()
             FitMatchDiscoveryRecentStore.shared.clear(owner: owner)
             FitMatchPurchaseOutcome().clear(owner: owner)
+            FitMatchOfferWatch().clear(owner: owner)
 
             // The server has removed the auth user and all linked identities.
             // Remove the cached JWT as well because an issued JWT can otherwise
