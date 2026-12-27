@@ -43,9 +43,7 @@ create table fitmatch_vnext.closet_items (
     unique (user_id, client_item_id)
 );
 alter table fitmatch_vnext.closet_items enable row level security;
--- The deployed full update wrapper may write these specific columns after
--- server-approved group preparation. Ordinary clients cannot update wear
--- columns directly through this harness.
+-- Original fixture grants. The QA owner regression below revokes these.
 create policy own_active_closet_item on fitmatch_vnext.closet_items
     for all to authenticated
     using (user_id = auth.uid() and deleted_at is null)
@@ -173,6 +171,28 @@ insert into fitmatch_vnext.closet_items (
 
 \ir ../../migrations/20261222220000_closet_deletion_sync.sql
 \ir ../../migrations/20261223100000_closet_wear_feedback.sql
+
+\if :{?qa_linked_edit_owner}
+-- Mirror QA: table writes are forbidden to the caller. Both functions
+-- already exist on the server. Reuse the same lifecycle/read-back checks.
+revoke update (classification_source, classification_resolver_version, closet_detail_code_snapshot)
+    on fitmatch_vnext.closet_items from authenticated;
+create function fitmatch_vnext.update_closet_item_with_group_for_swift(
+    p_closet_item_id uuid, p_request jsonb
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+begin raise exception 'QA owner must be replaced'; end $$;
+revoke all on function fitmatch_vnext.update_closet_item_with_group_for_swift(uuid,jsonb) from public;
+grant execute on function fitmatch_vnext.update_closet_item_with_group_for_swift(uuid,jsonb) to authenticated;
+\ir ../qa/20261227081000_qa_linked_edit_owner.sql
+do $$
+begin
+  if has_any_column_privilege('authenticated','fitmatch_vnext.closet_items','UPDATE')
+     or has_function_privilege('anon','fitmatch_vnext.update_closet_item_with_group_for_swift(uuid,jsonb)','EXECUTE')
+     or (select prosecdef from pg_proc where oid='public.fitmatch_vnext_update_closet_item(uuid,jsonb)'::regprocedure) then
+      raise exception 'QA owner privileges changed';
+  end if;
+end $$;
+\endif
 
 set role anon;
 do $anonymous$
@@ -349,6 +369,34 @@ begin
     end;
 end;
 $lifecycle$;
+
+\if :{?qa_linked_edit_owner}
+do $owner_guard$
+declare
+    legacy_id uuid := '10000000-0000-4000-8000-000000000001';
+    owner_id text := current_setting('fitmatch.fixture_owner');
+    attempt text;
+begin
+    foreach attempt in array array['missing', 'other', 'deleted'] loop
+        if attempt = 'deleted' then
+            perform set_config('fitmatch.fixture_owner', owner_id, false);
+            perform public.fitmatch_vnext_delete_closet_item(legacy_id);
+        else
+            perform set_config('fitmatch.fixture_owner', case when attempt = 'missing'
+                then '' else '30000000-0000-4000-8000-000000000002' end, false);
+        end if;
+        begin
+            perform public.fitmatch_vnext_update_closet_item(legacy_id, '{"item_name":"Forbidden"}');
+            raise exception 'Full edit accepted %', attempt;
+        exception when insufficient_privilege then
+            if sqlerrm <> (case when attempt = 'missing' then 'Authentication required'
+                else 'Closet item not found or not owned' end) then raise; end if;
+        end;
+    end loop;
+end
+$owner_guard$;
+\echo 'PASS QA full edit rejects missing identity, wrong owner and deleted row'
+\endif
 reset role;
 
 \echo 'PASS closet wear feedback projection, writes, retry, rollback, ownership, and deletion'

@@ -116,6 +116,8 @@ New manual registration from Closet/Compare/Onboarding: validated detached draft
 
 ### FLOW-CLOSET-MANAGE — 옷장 조회·수정·삭제
 
+QA · 2026-12-27 · `public.fitmatch_vnext_update_closet_item` (invoker) delegates to `fitmatch_vnext.update_closet_item_with_group_for_swift` (active owner row lock). Server-linked edits use `fitmatch_vnext.update_closet_item`. Canonical rows in `update_closet_item_snapshot_base` retain the original code in the raw label, with only the canonical code in the scoring key. Optional feedback follows in the same transaction. See `supabase/sql/qa/*qa_linked_edit*.sql`. The public payload and client owner are unchanged.
+
 QA · FitMatchWearFeedbackFields → UserFit.wearFeedback → FitMatchClosetSyncCoordinator. Full registration and edit include optional observations. FitMatchClosetWearFeedbackSheet → saveClosetWearFeedback → fitmatch_vnext_update_closet_wear_feedback → owner-scoped read-back. The prior schema is frozen in FitMatchSchemaBeforeWearFeedback. Deletion receipts use fitmatch_vnext_closet_sync.
 
 READ FIRST: `FitMatch/Views/MyClosetView.swift`, `FitMatch/Views/ClosetItemDetailView.swift`, `FitMatch/Services/FitMatchClosetItemEditAction.swift`, `FitMatch/Services/FitMatchClosetDeletionAction.swift`.
