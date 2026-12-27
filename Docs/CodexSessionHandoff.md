@@ -1,3 +1,13 @@
+## 2026-12-27 14:31 KST · QA 통합 후보, 전용 계정 2개 검증
+
+- 작업본 `FitMatchQA27` · `feature/qa27-integration` · 코드 01d9f3f. 원격 main 2d01ea4와 QA 003bf22를 포함한 별도 로컬 후보. 원격 QA의 QR 스캔과 기존 등록 경로를 유지하고, 로컬 QA 3d4abaa에서 공유 링크·취소 처리를 선별했다. 859e823 및 89e16df 통합. 개발 전용 실측 복구 SQL은 supabase/sql/qa 아래에 격리했다. 구 QA 실험 코드는 보존만 했다. 원격 main·QA와 가상 병합은 PASS. 구 로컬 QA 전체 병합은 12개 파일 충돌.
+- 승인 시안을 홈·옷장·추천·기록·설정에 반영하고, 계정별 기기 내 구매 후 착용감, 공통 사이즈 v2 및 기본 정렬, 25개 상품의 가격·옵션 재고 갱신을 연결했다. 신규 상품 추가는 수동이다. 홈에서 추천으로 이동할 때 조회가 취소되는 문제를 수정했다. 개발 진단 및 동의 기반 추가 분석은 QA 전용이다.
+- PASS · 29ee924에서 공유 iPhone 17e iOS 26.3.1 검사 245/245(화면 10, 건너뜀 0). 첫 실행 243/245에서 확인한 가격 누락과 확장 목록 개수 검사를 수정 후 재실행했다. 판매처 3곳의 25개 가격·상태 조회, 판매 중 24, 판매 중지 1, 세일·조건부 6. 공유 확장 취소 회귀 12/12. Node 47, Deno 6, Python 15, 로컬 PostgreSQL 17 시나리오 3개 PASS.
+- PASS · 개발 전용 두 일반 계정 생성 및 소유권·읽기·수정·삭제 HTTP 6건. 개인화 서버에서 상의 2벌 E465185 M, 미평가 아우터 4벌 E492561 색상 19 참고 XL(85, XXL 83), 바지 분산 보류를 확인했다. 두 결과는 A에만 남았고 수정·삭제 후에도 보존됐다. B에서는 조회되지 않았다. 테스트 계정과 삭제 표시는 남겼다.
+- 초기 실계정 Swift 검사는 저장 재시도에 따른 updated_at과 직접 입력 수정 시 분류기 버전 변경을 별도 검증하도록 교정했다. 원본 실측 근거 JSON이 같은 입력 64회에서 6가지 문자열을 만들던 현상을 정렬된 키로 고쳐 1가지로 확인했다. 실측과 측정 방식, 비교 점수 규칙은 유지했다.
+- PASS · 수정 후 연관 검사 160/160, 일반 계정 수동 옷장 Swift 4건 및 정리. QA 빌드와 QA/DEBUG를 뺀 타입 검사 통과(기존 경고 9건). FAIL · 쇼핑몰에서 등록한 옷 수정이 QA에서 HTTP 400으로 차단된다. 전용 계정 Swift에서 아우터의 등록·타인 차단·비교 저장·기록 복원까지 4건 PASS 후 수정 단계에서 중단됐다. 상의·바지·아우터 모두 동일 오류를 재현했다. 등록 시와 달리 수정 시 표준 행에 원본 코드를 함께 쓰는 문제다. 실패 후 기존 행 불변을 확인했다. 수정 SQL과 PostgreSQL 17 회귀검사는 로컬에만 있다. 개발 함수 1개 변경은 별도 승인 대기 중이다.
+- BLOCKED · 운영 서버는 읽기 전용으로 검사했다. 개발에 존재하는 옷장 sync, wear feedback, personal size v2 및 history v2 4개 계약이 운영에 없다. Docs/FitMatchBuildEnvironments.md 및 supabase/sql/verification/qa27_adoption_readonly.sql 참고. 별도 승인 후 의존성·이전 앱 호환·실기기·실계정 A–E 전체 화면·외부 AI 검증 필요. 이번 작업은 서버 스키마·함수 변경, QA·main 브랜치 변경, 원격 push, 서명·배포 없이 종료했다. 로컬 검증 산출물은 등록 FitMatch의 outputs/FitMatch-QA27 아래에 있다.
+
 ## 2026-12-23 15:15 KST · QA 실측 비교 복구 및 TestFlight 1.2(18)
 
 - 서버 작업본 `/Users/jinyoung/Developer/FitMatchLocal/FitMatchQACompare18` · `fix/qa-retailer-comparison-20261223` · 최신 main `2d01ea4`. 개발 QA `hnkplvyegonlhumlejst`에 [마이그레이션](../../FitMatchQACompare18/supabase/migrations/20261223060907_qa_retailer_comparison_authority.sql) 적용. 기존 함수 11개의 일반 비교를 쇼핑몰 실측 기반 승인으로 복구했다. 시작 스냅샷에 저장된 옷의 승인 실측을 쓰고 비교 근거 조회에 소유자 및 활성 상태를 확인한다. 테이블·기존 행·접근 권한과 운영 환경은 보존했다.
