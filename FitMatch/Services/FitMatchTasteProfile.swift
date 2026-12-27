@@ -82,7 +82,8 @@ extension FitMatchDiscovery {
                 else if detail == .longSleeve || mentions("긴팔", "long sleeve") { type = "long_tee" }
                 else { type = initial.kind }
             case .outer:
-                if mentions("ma-1", "ma1") { type = "ma1" }
+                if detail == .cardigan || mentions("카디건", "가디건", "cardigan") { type = "cardigan" }
+                else if mentions("ma-1", "ma1") { type = "ma1" }
                 else if mentions("데님재킷", "데님 재킷", "데님 자켓", "denim jacket") { type = "denim_jacket" }
                 else if mentions("다운재킷", "다운 재킷", "다운자켓", "다운 자켓", "다운 패딩",
                                  "다운패딩", "다운 파카", "다운 점퍼", "다운점퍼", "down jacket",

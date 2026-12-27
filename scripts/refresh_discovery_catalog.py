@@ -22,7 +22,7 @@ UNIQLO_LISTS = {
 }
 # Exact leaf codes already approved in the 2026-12-27 QA retailer registration.
 SSF_LISTS = {
-    "SFMA41A03A02": ("Cardigan", "top", "cardigan"),
+    "SFMA41A03A02": ("Cardigan", "outer", "cardigan"),
     "SFMA42A04A05": ("Chino", "bottom", "pants"),
     "SFMA41A04A08": ("Wide", "bottom", "pants"),
 }

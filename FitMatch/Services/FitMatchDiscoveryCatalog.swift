@@ -79,7 +79,7 @@ enum FitMatchDiscoveryCatalog {
         seed("GM0026073163535", shop: .eightSeconds, name: "스트라이프 라운드넥 카디건 - 브라운", brand: "에잇세컨즈",
              url: EightSecondsStorefront.canonicalURL(productID: "GM0026073163535")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/07/31/GM0026073163535_0_THNAIL_ORGINL_20260813164441396.jpg",
-             category: .top, features: .init(kind: "cardigan", color: "brown")),
+             category: .outer, features: .init(kind: "cardigan", color: "brown")),
         seed("GM0025121591698", shop: .eightSeconds, name: "에센셜 세미와이드 핏 데님 팬츠 - 네이비", brand: "에잇세컨즈",
              url: EightSecondsStorefront.canonicalURL(productID: "GM0025121591698")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/25/12/15/GM0025121591698_0_THNAIL_ORGINL_20251231180247774.jpg",
@@ -87,7 +87,7 @@ enum FitMatchDiscoveryCatalog {
         seed("GM0026090910772", shop: .eightSeconds, name: "집업 스트라이프 카디건 - 베이지", brand: "에잇세컨즈",
              url: EightSecondsStorefront.canonicalURL(productID: "GM0026090910772")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/09/GM0026090910772_0_THNAIL_ORGINL_20261001185821427.jpg",
-             category: .top, features: .init(kind: "cardigan", color: "beige"))
+             category: .outer, features: .init(kind: "cardigan", color: "beige"))
     ] + supplemental
 
     // Verified Korean storefront candidates collected on 2026-12-28.
@@ -128,19 +128,19 @@ enum FitMatchDiscoveryCatalog {
         seed("GM0026091416688", shop: .eightSeconds, name: "램스울100 하이넥 카디건 - 베이지", brand: "에잇세컨즈",
              url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026091416688/good")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/14/GM0026091416688_0_THNAIL_ORGINL_20261001192058441.jpg",
-             category: .top, features: .init(kind: "cardigan", color: "beige")),
+             category: .outer, features: .init(kind: "cardigan", color: "beige")),
         seed("GM0026081376736", shop: .eightSeconds, name: "[올데이캐시미어]캐시미어100 라운드넥 카디건-그레이", brand: "에잇세컨즈",
              url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026081376736/good")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/08/13/GM0026081376736_0_THNAIL_ORGINL_20260903173859374.jpg",
-             category: .top, features: .init(kind: "cardigan", color: "gray")),
+             category: .outer, features: .init(kind: "cardigan", color: "gray")),
         seed("GM0026103074684", shop: .eightSeconds, name: "[나야와시 PICK] 울혼방 자카드 카디건 - 라이트 그레이", brand: "에잇세컨즈",
              url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026103074684/good")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/30/GM0026103074684_0_THNAIL_ORGINL_20261106145116747.jpg",
-             category: .top, features: .init(kind: "cardigan", color: "gray")),
+             category: .outer, features: .init(kind: "cardigan", color: "gray")),
         seed("GM0026081376739", shop: .eightSeconds, name: "[올데이캐시미어]캐시미어100 라운드넥 카디건-모스 올리브", brand: "에잇세컨즈",
              url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026081376739/good")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/08/13/GM0026081376739_0_THNAIL_ORGINL_20260903100747716.jpg",
-             category: .top, features: .init(kind: "cardigan")),
+             category: .outer, features: .init(kind: "cardigan")),
         seed("GM0026100645207", shop: .eightSeconds, name: "코듀로이 커브드 팬츠 - 블랙", brand: "에잇세컨즈",
              url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026100645207/good")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/10/06/GM0026100645207_0_THNAIL_ORGINL_20261106143827855.jpg",

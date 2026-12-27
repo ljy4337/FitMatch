@@ -98,8 +98,12 @@ final class EightSecondsIntegrationTests: XCTestCase {
         let sampleIDs: Set<String> = [
             "GM0025082219627", "GM0026073163535", "GM0025121591698", "GM0026090910772",
         ]
-        let items = FitMatchDiscoveryCatalog.initial.filter { sampleIDs.contains($0.id) }
-        XCTAssertEqual(Set(items.map(\.id)), sampleIDs)
+        let items = FitMatchDiscoveryCatalog.initial.filter { $0.shop == .eightSeconds }
+        XCTAssertTrue(sampleIDs.isSubset(of: Set(items.map(\.id))))
+        XCTAssertEqual(items.count, 16)
+        let audiences = ["SFMA44A04A04A01A01": "MEN", "SFMA44A04A04A01A03": "MEN",
+                         "SFMA44A04A04A05": "MEN", "SFMA42A04A05": "MEN",
+                         "SFMA41A04A08": "WOMEN", "SFMA41A03A02": "WOMEN"]
         for item in items {
             let opened = await FitMatchDiscoveryCatalog.refreshOpened(item)
             XCTAssertNotNil(opened.price, item.id)
@@ -112,7 +116,11 @@ final class EightSecondsIntegrationTests: XCTestCase {
             XCTAssertEqual(payload.externalProductID, item.id)
             XCTAssertEqual(payload.structuredFacts["comparison_measurement_contract"]?.lowercased(), "single_coherent")
             XCTAssertEqual(payload.sourceCategoryCodes.count, payload.sourceCategoryPath?.components(separatedBy: " > ").count)
-            XCTAssertEqual(payload.audience, item.category == .bottom ? "MEN" : "WOMEN")
+            let leaf = try XCTUnwrap(payload.sourceCategoryCodes.last)
+            let audience = try XCTUnwrap(audiences[leaf], item.id)
+            XCTAssertEqual(payload.audience, audience, item.id)
+            XCTAssertEqual(info.category, item.category, item.id)
+            XCTAssertEqual(info.category, leaf == "SFMA41A03A02" ? .outer : .bottom, item.id)
             XCTAssertEqual(payload.variants.count, 1)
             XCTAssertEqual(ParsedSizeValidator.validSizes(info.sizes, category: info.category).count, info.sizes.count)
             let rows = try XCTUnwrap(payload.variants.first?.sizes)
