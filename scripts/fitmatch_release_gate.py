@@ -118,14 +118,30 @@ def main():
                        '-only-testing:FitMatchUITests/FitMatchOnboardingUITests',
                        '-only-testing:FitMatchUITests/FitMatchReleaseCurrentUIAuditTests',
                        '-resultBundlePath', str(bundle), 'test']
-            code = qa.logged(command, out / 'ui-fixture.log', 900)
+            # The storefront test is part of this suite and is opt-in by default.
+            fixture_env = dict(os.environ, TEST_RUNNER_FITMATCH_LIVE_DISCOVERY='1')
+            code = qa.logged(command, out / 'ui-fixture.log', 900, fixture_env)
             summary, _ = qa.test_results(bundle, out, 'ui-fixture')
             qa.item(report, 'gate.ui_fixture', qa.xcode_status(code, summary),
                     'Fixture screens only; exit=' + str(code) + '; ' + str(summary))
         else:
             qa.item(report, 'gate.ui_fixture', 'BLOCKED', 'QA test host unavailable')
-        qa.item(report, 'gate.ui_authenticated_A_E', 'BLOCKED',
-                'Existing live UI helpers do not prove full A-E; dedicated normal app login and exact-case screen evidence still required')
+        passed = {row['id'] for row in report['results'] if row['status'] == 'PASS'}
+        if {'db.contract', 'db.swift_manual', 'integration.swift_db_A_to_H'} <= passed:
+            import release_qa_db as db
+            import release_qa_ui as ui
+            try:
+                ui.run(report, out)
+            except db.Blocked as error:
+                qa.item(report, 'gate.ui_authenticated_A_E', 'BLOCKED', qa.redact(str(error)))
+            except (db.Failed, KeyError, ValueError, TypeError) as error:
+                qa.item(report, 'gate.ui_authenticated_A_E', 'FAIL', qa.redact(str(error)))
+            else:
+                qa.item(report, 'gate.ui_authenticated_A_E', 'PASS',
+                        'Normal QA session, manual and linked journeys, exact read-back and cleanup')
+        else:
+            qa.item(report, 'gate.ui_authenticated_A_E', 'BLOCKED',
+                    'Dedicated account and Swift persistence gates must pass first')
     except KeyboardInterrupt:
         qa.item(report, 'gate.interrupted', 'BLOCKED', 'Interrupted; unfinished work is not PASS')
     except Exception as error:

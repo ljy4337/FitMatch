@@ -20,6 +20,9 @@ enum ClosetProductSourceOption: String, CaseIterable, Hashable, Identifiable {
 }
 
 final class AddClosetItemViewModel: ObservableObject {
+    // No UI work during teardown. Avoid the crashing implicit main-actor
+    // back-deployment thunk on the Intel iOS simulator.
+    nonisolated deinit {}
     @Published var sourceType: ProductSourceType = .manual
     @Published var sourceName = "직접 입력"
     @Published var brand = ""
@@ -483,6 +486,9 @@ private extension String {
 
 private extension Double {
     var formText: String {
-        truncatingRemainder(dividingBy: 1) == 0 ? String(Int(self)) : String(self)
+        // Legacy scalar storage uses zero for missing input. Do not turn
+        // that placeholder into a user-entered zero on the next edit.
+        guard self != 0 else { return "" }
+        return truncatingRemainder(dividingBy: 1) == 0 ? String(Int(self)) : String(self)
     }
 }

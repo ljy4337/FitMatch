@@ -7,6 +7,19 @@ enum AddClosetItemPresentationContext: Equatable {
 }
 
 struct AddClosetItemView: View {
+    // Keep the transient SwiftData model and its feedback update together
+    // across the asynchronous save boundary.
+    @MainActor
+    final class ManualEdit {
+        let item: UserFit
+        let wearUpdate: FitMatchClosetWearFeedbackUpdate
+
+        init(item: UserFit, wearUpdate: FitMatchClosetWearFeedbackUpdate) {
+            self.item = item
+            self.wearUpdate = wearUpdate
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.fitMatchClosetSyncCoordinator) private var closetSync
@@ -27,7 +40,7 @@ struct AddClosetItemView: View {
     @State private var saveFailureReason: String?
 
     let onSave: ((UserFit) -> Bool)?
-    let onSaveAsync: ((UserFit, FitMatchClosetWearFeedbackUpdate) async
+    let onSaveAsync: (@MainActor (ManualEdit) async
         -> FitMatchClosetSyncCoordinator.ManualClosetEditSaveOutcome)?
     let onSaved: ((UserFit) -> Void)?
     let onDelete: (() async -> Bool)?
@@ -51,7 +64,7 @@ struct AddClosetItemView: View {
         hasComparisonHistory: Bool = false,
         onDelete: (() async -> Bool)? = nil,
         onSaved: ((UserFit) -> Void)? = nil,
-        onSaveAsync: ((UserFit, FitMatchClosetWearFeedbackUpdate) async
+        onSaveAsync: (@MainActor (ManualEdit) async
             -> FitMatchClosetSyncCoordinator.ManualClosetEditSaveOutcome)? = nil,
         onSave: ((UserFit) -> Bool)? = nil
     ) {
@@ -423,16 +436,15 @@ struct AddClosetItemView: View {
         guard !isSaving, viewModel.canSave || pendingManualItem != nil else { return }
         if isEditing {
             if let onSaveAsync, let draft = viewModel.makeUserFit() {
+                let edit = ManualEdit(item: draft, wearUpdate: draft.wearFeedback.changes(from: initialWearFeedback))
                 isSaving = true
                 saveTask = Task { @MainActor in
                     defer { isSaving = false }
-                    let outcome = await onSaveAsync(
-                        draft, draft.wearFeedback.changes(from: initialWearFeedback)
-                    )
+                    let outcome = await onSaveAsync(edit)
                     guard !Task.isCancelled else { return }
                     switch outcome {
                     case .saved:
-                        finishSave(.saved(draft))
+                        finishSave(.saved(edit.item))
                     case .failed(let message), .reconciliationRequired(let message):
                         showSaveFailure(reason: message)
                     case .retryableFailure:

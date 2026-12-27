@@ -7,6 +7,24 @@ import Testing
 /// boundary, not a second implementation of server authorization or scoring.
 @MainActor
 struct FitMatchReleaseLifecycleTests {
+    @Test func editingOneManualMeasurementDoesNotInventZeros() throws {
+        let draft = AddClosetItemViewModel()
+        draft.totalLength = "68"
+        let original = try #require(draft.makeUserFit())
+        let edit = AddClosetItemViewModel(item: original)
+        edit.brand = "QA"
+        edit.productName = "Manual item"
+        #expect(edit.totalLength == "68")
+        #expect(edit.chest.isEmpty && edit.shoulder.isEmpty && edit.sleeveLength.isEmpty)
+        let updated = try #require(edit.makeUserFit())
+        #expect(updated.measurements == original.measurements)
+        #expect(updated.measurementRecords.count == 1)
+        edit.chest = "0"
+        #expect(!edit.canSave)
+        edit.chest = "-1"
+        #expect(!edit.canSave)
+    }
+
     @Test func manualRegistrationReadAsyncEditReadDeleteReadPreservesExactIdentity() async throws {
         let harness = try makeHarness()
         defer { harness.defaults.removePersistentDomain(forName: harness.defaultsName) }

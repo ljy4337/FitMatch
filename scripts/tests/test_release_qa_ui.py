@@ -1,0 +1,55 @@
+"""No network. Validate identity and fail-closed rules for the UI acceptance runner."""
+from pathlib import Path
+import sys
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import release_qa_ui as ui
+
+
+class JourneyChecks(TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.keys = {'target': ('target', 'red', 'XXL')}
+        self.row = dict(id='saved', client_item_id='cid', source_code='uniqlo', source_product_key='E492561',
+                        product_id='target', product_variant_id='red', product_size_id='XXL')
+
+    def test_requires_opt_in_before_network_or_device_access(self):
+        with patch.dict(ui.os.environ, {}, clear=True), self.assertRaises(ui.db.Blocked):
+            ui.run({}, Path('.'))
+
+    def test_mismatched_identity_and_duplicate_refuse_cleanup(self):
+        for rows in [[dict(self.row, product_variant_id='grey')], [dict(self.row, product_size_id='L')],
+                     [dict(self.row, source_code='other')], [self.row, self.row]]:
+            with self.subTest(rows=rows), self.assertRaises(ui.db.Failed):
+                self.client.rpc.side_effect = [rows, [self.row]]
+                ui.exact_items(self.client, self.keys)
+                self.assertFalse(any('delete' in call.args[1] for call in self.client.rpc.call_args_list))
+
+    def test_history_must_match_chosen_closet_and_target(self):
+        items = {'first': dict(client_item_id='selected')}
+        history = dict(target_product_id='target', target_variant_id='red', reference_client_item_id='selected')
+        self.client.rpc.return_value = [history]
+        self.assertEqual(ui.direct_history(self.client, items, self.keys), [history])
+        for field in history:
+            with self.subTest(field=field), self.assertRaises(ui.db.Failed):
+                self.client.rpc.return_value = [{**history, field: 'unrelated'}]
+                ui.direct_history(self.client, items, self.keys)
+
+    def test_real_comparison_requires_two_distinct_completed_histories_and_raw_snapshot(self):
+        items = {k: dict(id=k, size_label=s, product_id=k, product_variant_id=c, product_size_id=s,
+                         source_measurements=[{}], source_measurement_snapshot=dict(
+                            product_id=k, product_variant_id=c, product_size_id=s, source_measurement_count=1))
+                 for k, (_, c, s) in ui.OPTIONS.items()}
+        records = [dict(client_comparison_id=k, reference_client_item_id=k, recommended_product_size_id='XL',
+                        result_evidence={'v': 1}, authorization_snapshot={'v': 1}, fit_score=85)
+                   for k in ('one', 'two')]
+        self.client.rpc.return_value = []
+        ui.verify(self.client, items, records)
+        for invalid in [[], records[:1], [records[0], records[0]], [records[0], dict(records[1], fit_score=None)]]:
+            with self.assertRaises(ui.db.Failed):
+                ui.verify(self.client, items, invalid)
+        items['target']['source_measurements'] = []
+        with self.assertRaises(ui.db.Failed):
+            ui.verify(self.client, items, records)
