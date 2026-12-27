@@ -38,18 +38,29 @@ class JourneyChecks(TestCase):
                 ui.direct_history(self.client, items, self.keys)
 
     def test_real_comparison_requires_two_distinct_completed_histories_and_raw_snapshot(self):
-        items = {k: dict(id=k, size_label=s, product_id=k, product_variant_id=c, product_size_id=s,
+        items = {k: dict(id=k, client_item_id=k, size_label=s, product_id=k, product_variant_id=c, product_size_id=s,
                          source_measurements=[{}], source_measurement_snapshot=dict(
                             product_id=k, product_variant_id=c, product_size_id=s, source_measurement_count=1))
                  for k, (_, c, s) in ui.OPTIONS.items()}
-        records = [dict(client_comparison_id=k, reference_client_item_id=k, recommended_product_size_id='XL',
+        records = [dict(client_comparison_id=k, reference_client_item_id=k, result_status='COMPLETED', recommended_product_size_id='XL',
                         result_evidence={'v': 1}, authorization_snapshot={'v': 1}, fit_score=85)
-                   for k in ('one', 'two')]
+                   for k in ('first', 'second')]
         self.client.rpc.return_value = []
         ui.verify(self.client, items, records)
-        for invalid in [[], records[:1], [records[0], records[0]], [records[0], dict(records[1], fit_score=None)]]:
+        for invalid in [[], records[:1], records[::-1], [records[0], dict(records[1], result_status="PENDING")], [records[0], records[0]], [records[0], dict(records[1], fit_score=None)]]:
             with self.assertRaises(ui.db.Failed):
                 ui.verify(self.client, items, invalid)
         items['target']['source_measurements'] = []
         with self.assertRaises(ui.db.Failed):
             ui.verify(self.client, items, records)
+
+
+    def test_history_collects_two_completed_heads_and_ignores_pending_and_repeat_reads(self):
+        one = dict(client_comparison_id='one', result_status='COMPLETED')
+        two = dict(client_comparison_id='two', result_status='COMPLETED')
+        self.client.rpc.side_effect = [[], [dict(one, result_status='PENDING')], [one], [one, dict(two, result_status='PENDING')], [two]]
+        with patch.object(ui, 'exercise', return_value='PASS'), patch.object(
+            ui, 'wait', side_effect=[(False, None)] * 4 + [(True, None)]
+        ):
+            self.assertEqual(ui.linked_history(self.client, {}, Path('.')), ('PASS', [one, two], [two]))
+        self.assertEqual(self.client.rpc.call_count, 5)

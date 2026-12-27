@@ -1,4 +1,5 @@
 """Authenticated simulator journey, restricted to the empty dedicated QA user B."""
+from concurrent.futures import ThreadPoolExecutor, wait
 import os
 import uuid
 
@@ -89,8 +90,27 @@ def exact_items(client, keys):
     return result
 
 
-def direct_history(client, items, keys):
-    records = client.rpc('B', 'comparison_history', {})
+def linked_history(client, report, out):
+    # The history RPC exposes only the current completed head per product.
+    # Observe both selections while the unaided app runs, without a service key.
+    observed = {}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(exercise, report, out, 'linked')
+        while True:
+            done, _ = wait([task], timeout=4)
+            heads = client.rpc('B', 'comparison_history', {})
+            db.require(isinstance(heads, list), 'Expected a history array')
+            completed = [h for h in heads if h['result_status'] == 'COMPLETED']
+            db.require(len(completed) <= 1, 'More than one completed target in dedicated account')
+            for head in completed:
+                observed[head['client_comparison_id']] = head
+            if done:
+                return task.result(), list(observed.values()), heads
+
+
+def direct_history(client, items, keys, records=None):
+    if records is None:
+        records = client.rpc('B', 'comparison_history', {})
     refs = {item['client_item_id'] for k, item in items.items() if k != 'target'}
     for row in records:
         db.require((row['target_product_id'], row['target_variant_id']) == keys['target'][:2]
@@ -108,7 +128,9 @@ def verify(client, items, histories):
                    'Exact original measurement snapshot missing')
         db.require(db.exact_row(client, 'A', row['id']) is None, 'Foreign Closet access')
     db.require(len(histories) == 2 and len({h['client_comparison_id'] for h in histories}) == 2
-               and len({h['reference_client_item_id'] for h in histories}) == 2
+               and [h['reference_client_item_id'] for h in histories] ==
+                   [items[role]['client_item_id'] for role in ('first', 'second')]
+               and all(h['result_status'] == 'COMPLETED' for h in histories)
                and all(h['recommended_product_size_id'] and h['result_evidence']
                        and h['authorization_snapshot'] and h['fit_score'] is not None for h in histories),
                'Two separate, approved direct comparisons required')
@@ -141,14 +163,16 @@ def run(report, out):
             raise db.Blocked('QA session not established')
         if exercise(report, out, 'manual') != 'PASS' or not empty(client):
             raise db.Blocked('Manual journey incomplete, inspect exact account before retry')
-        linked = exercise(report, out, 'linked')
+        linked, observed, heads = linked_history(client, report, out)
         keys = product_keys(client)
         items = exact_items(client, keys)
-        histories = direct_history(client, items, keys)
+        histories = direct_history(client, items, keys, observed)
+        direct_history(client, items, keys, heads)
         try:
             if linked != 'PASS':
                 raise db.Blocked('Linked journey incomplete')
             verify(client, items, histories)
+            db.require(heads == histories[-1:], 'The final visible result must use the second selection')
         finally:
             cleanup(client, items, histories, out)
     finally:

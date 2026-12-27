@@ -61,7 +61,7 @@ QA clean HEAD에서 branch/dirty/protected diff, 기존 실행기 회귀, archiv
 
 - 공유 시뮬레이터 래퍼 안에서 부팅을 완료하고 `FITMATCH_QA_SIMULATOR_ID`에 래퍼가 지정한 기기를 전달한다. 기존 일반 사용자 인증과 검증된 상품 목록이 필요하다. 계정 B는 이 실행에서만 쓰는 전용 계정이어야 한다. 활성 옷과 직접 비교 기록이 모두 비어 있어야 하며 `FITMATCH_QA_EMPTY_USER_B_UI=1`로 사용을 명시한다. 정보가 없거나 다른 계정이 로그인돼 있으면 실행을 중단한다.
 - `FitMatchReleaseUISessionTests`가 테스트 호스트에서 정상 SDK로 로그인한다. 앱은 모의 로그인이나 임시 저장소를 쓰지 않는다. 정상 앱 화면에서 `FitMatchGateJourneyUITests`가 직접 등록과 링크 등록, 개별 비교, 다른 사이즈, 다른 옷 선택, 구매 대상 등록과 재실행을 검사한다. Apple 로그인 자체는 별도 기기 확인 범위다.
-- `scripts/release_qa_ui.py`는 정확한 상품·색상·사이즈와 원본 실측 스냅샷, 계정 격리, 서로 다른 두 비교의 승인 근거를 확인한다. 검증한 직접 비교와 옷만 기존 사용자 RPC로 정리한다. 개인화 추천 이력과 서버의 삭제 기록은 남을 수 있다. 정리 실패나 시험 중단 시 활성 데이터와 실행별 기록을 확인하기 전에는 재실행하지 않는다. 로그와 xcresult는 비공개로 보관한다.
+- `scripts/release_qa_ui.py`는 정확한 상품·색상·사이즈와 원본 실측 스냅샷, 계정 격리, 서로 다른 두 비교의 승인 근거를 확인한다. 같은 대상 상품의 완료 기록은 목록에 최신 1건만 남는다. 화면 검사 중 일반 계정으로 4초마다 목록을 조회해 첫 옷과 두 번째 옷 각각의 완료 기록을 순서대로 검증하고, 마지막 목록에는 두 번째 결과만 있는지 확인한다. 검증한 직접 비교와 옷만 기존 사용자 RPC로 정리한다. 개인화 추천 이력과 서버의 삭제 기록은 남을 수 있다. 정리 실패나 시험 중단 시 활성 데이터와 실행별 기록을 확인하기 전에는 재실행하지 않는다. 로그와 xcresult는 비공개로 보관한다.
 
 로컬 Mac Gate를 우선 사용할 수 있다. CI는 확인된 Xcode 환경에서 빠른 build/unit/regression부터 선택하고, 비용이 큰 live API/인증 DB/화면 검사는 필요에 따라 명시 실행한다. 필수 status check는 실제 실행 가능한 check만 등록한다. GitHub 보호 설정은 권한 확인 후 정상 PR/승격 경로를 유지하며 force push·branch deletion을 금지한다. 설정 불가는 `BLOCKED: GitHub repository administration permission required`로 기록하고 문서/로컬 검증은 계속한다.
 
