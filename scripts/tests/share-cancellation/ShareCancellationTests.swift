@@ -17,9 +17,17 @@ final class ShareCancellationTests: XCTestCase {
         try? FileManager.default.removeItem(at: fileURL)
     }
 
+    func testMissingShareSelectionDoesNotClaimSavedLink() {
+        let controller = ShareViewController()
+        controller.startOpening(.compare)
+        XCTAssertNil(store.pendingHandoff())
+        XCTAssertEqual(controller.titleLabel.text, "상품 링크를 저장하지 못했어요")
+    }
+
     func testCloseRemovesItsOwnPendingHandoff() throws {
         let controller = ShareViewController()
-        XCTAssertTrue(controller.savePendingURL(productURL))
+        controller.acceptSharedURL(productURL)
+        controller.startOpening(.compare)
         XCTAssertNotNil(store.pendingHandoff())
         controller.closeButtonTapped()
         XCTAssertNil(store.pendingHandoff(), "Close must cancel this extension's pending share")
@@ -28,13 +36,15 @@ final class ShareCancellationTests: XCTestCase {
     func testLateExtractionCannotSaveAfterClose() {
         let controller = ShareViewController()
         controller.closeButtonTapped()
-        XCTAssertFalse(controller.savePendingURL(productURL), "A late extraction result must not persist after Close")
+        controller.acceptSharedURL(productURL)
+        XCTAssertNil(controller.selection, "A late extraction result must not stage a choice after Close")
         XCTAssertNil(store.pendingHandoff())
     }
 
     func testClosePreservesNewerGenerationOfSameURL() throws {
         let controller = ShareViewController()
-        XCTAssertTrue(controller.savePendingURL(productURL))
+        controller.acceptSharedURL(productURL)
+        controller.startOpening(.compare)
         let old = try XCTUnwrap(store.pendingHandoff())
         XCTAssertTrue(store.save(productURL))
         let newer = try XCTUnwrap(store.pendingHandoff())
@@ -45,7 +55,8 @@ final class ShareCancellationTests: XCTestCase {
 
     func testClosePreservesNewerDifferentURL() throws {
         let controller = ShareViewController()
-        XCTAssertTrue(controller.savePendingURL(productURL))
+        controller.acceptSharedURL(productURL)
+        controller.startOpening(.compare)
         let other = URL(string: "https://www.musinsa.com/products/4096130")!
         XCTAssertTrue(store.save(other, destination: .closetRegistration))
         let newer = try XCTUnwrap(store.pendingHandoff())
@@ -56,7 +67,9 @@ final class ShareCancellationTests: XCTestCase {
     func testCloseWithoutOwnedHandoffPreservesPendingShare() throws {
         XCTAssertTrue(store.save(productURL))
         let original = try XCTUnwrap(store.pendingHandoff())
-        ShareViewController().closeButtonTapped()
+        let controller = ShareViewController()
+        controller.acceptSharedURL(productURL)
+        controller.closeButtonTapped()
         XCTAssertEqual(store.pendingHandoff(), original)
     }
 
@@ -72,7 +85,8 @@ final class ShareCancellationTests: XCTestCase {
 
     func testClosePreservesExpiredReplacement() throws {
         let controller = ShareViewController()
-        XCTAssertTrue(controller.savePendingURL(productURL))
+        controller.acceptSharedURL(productURL)
+        controller.startOpening(.compare)
         let replacement = FitMatchSharedURLHandoff.Payload(
             urlString: productURL.absoluteString,
             createdAt: Date().addingTimeInterval(-3_600),
@@ -86,7 +100,8 @@ final class ShareCancellationTests: XCTestCase {
 
     func testClosePreservesMalformedReplacement() throws {
         let controller = ShareViewController()
-        XCTAssertTrue(controller.savePendingURL(productURL))
+        controller.acceptSharedURL(productURL)
+        controller.startOpening(.compare)
         let data = Data("malformed newer payload".utf8)
         try data.write(to: fileURL, options: .atomic)
         controller.closeButtonTapped()
@@ -112,17 +127,21 @@ final class ShareCancellationTests: XCTestCase {
     func testCompareAndClosetDestinationsRetainExactIdentity() throws {
         for destination in [FitMatchSharedURLHandoff.Destination.compare, .closetRegistration] {
             let controller = ShareViewController()
-            XCTAssertTrue(controller.savePendingURL(productURL))
-            let original = try XCTUnwrap(store.pendingHandoff())
+            controller.acceptSharedURL(productURL)
+            XCTAssertNil(store.pendingHandoff(), "Extraction must wait for the user to choose an action")
+            XCTAssertEqual(controller.titleLabel.text, "상품 링크를 확인했어요")
             // Exercise the real button handler through its opening guard. A nil
             // extensionContext cannot launch the containing app from this host.
             controller.startOpening(destination)
-            let chosen = try XCTUnwrap(store.pendingHandoff())
-            XCTAssertEqual(chosen.urlString, original.urlString)
-            XCTAssertEqual(chosen.token, original.token)
+            let chosen = try XCTUnwrap(store.pendingHandoff(), "Open failure must keep the chosen action queued")
+            XCTAssertEqual(chosen.urlString, productURL.absoluteString)
             XCTAssertEqual(chosen.destination, destination)
+            controller.startOpening(destination)
+            XCTAssertEqual(store.pendingHandoff(), chosen, "Retry must retain the chosen handoff generation")
             XCTAssertEqual(ShareViewController.DeepLink.url(for: destination)?.absoluteString,
                            destination == .compare ? "fitmatch://compare" : "fitmatch://closet-link")
+            controller.closeButtonTapped()
+            XCTAssertNil(store.pendingHandoff())
         }
     }
 }

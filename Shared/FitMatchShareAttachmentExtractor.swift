@@ -97,6 +97,15 @@ private struct FitMatchNSItemProviderAttachment: FitMatchShareAttachmentLoading 
 
 enum FitMatchShareAttachmentExtractor {
     static func loadFirstSupportedURL(
+        fromInputItems inputItems: [Any],
+        completion: @escaping (URL?) -> Void
+    ) {
+        let attachments = inputItems.compactMap { $0 as? NSExtensionItem }
+            .flatMap { $0.attachments ?? [] }
+        loadFirstSupportedURL(from: attachments, completion: completion)
+    }
+
+    static func loadFirstSupportedURL(
         from attachments: [NSItemProvider],
         completion: @escaping (URL?) -> Void
     ) {

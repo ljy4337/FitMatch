@@ -58,6 +58,14 @@ struct SharedURLStore {
         ) ?? false
     }
 
+    func acknowledgePresentedHandoff(_ handoff: PendingProductURLHandoff) -> Bool {
+        handoffStore?.acknowledge(
+            urlString: handoff.urlString,
+            generation: handoff.token,
+            destination: handoff.destination
+        ) ?? false
+    }
+
     func consumePendingProductURL() -> String? {
         handoffStore?.consume()
     }

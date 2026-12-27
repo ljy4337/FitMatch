@@ -234,7 +234,8 @@ struct FitMatchSharedURLHandoffStore {
     @discardableResult
     func acknowledge(
         urlString expectedURLString: String? = nil,
-        generation expectedGeneration: String? = nil
+        generation expectedGeneration: String? = nil,
+        destination expectedDestination: FitMatchSharedURLHandoff.Destination? = nil
     ) -> Bool {
         (try? coordinateWrite { coordinatedURL in
             guard case .payload(let payload) = loadPayloadOrClearMalformed(
@@ -250,6 +251,9 @@ struct FitMatchSharedURLHandoffStore {
                 return false
             }
             if let expectedGeneration, payload.generation != expectedGeneration {
+                return false
+            }
+            if let expectedDestination, payload.destination != expectedDestination {
                 return false
             }
             try removePayload(at: coordinatedURL)
@@ -348,5 +352,35 @@ struct FitMatchSharedURLHandoffStore {
             throw CocoaError(.fileWriteUnknown)
         }
         return try result.get()
+    }
+}
+
+/// Extraction keeps the exact URL in the extension until a user chooses an
+/// action. After publication, retries and Close belong to that generation.
+struct FitMatchShareSelection {
+    let url: URL
+    private(set) var generation: String?
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    mutating func publish(
+        _ destination: FitMatchSharedURLHandoff.Destination,
+        in store: FitMatchSharedURLHandoffStore
+    ) -> Bool {
+        if let generation {
+            return store.setDestination(destination, for: url, generation: generation)
+        }
+        guard let handoff = store.saveHandoff(url, destination: destination) else {
+            return false
+        }
+        generation = handoff.token
+        return true
+    }
+
+    func cancel(in store: FitMatchSharedURLHandoffStore) {
+        guard let generation else { return }
+        store.cancel(urlString: url.absoluteString, generation: generation)
     }
 }

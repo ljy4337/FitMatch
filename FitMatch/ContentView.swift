@@ -27,14 +27,7 @@ struct ContentView: View {
     @StateObject private var authSession = FitMatchAuthSessionStore()
     @StateObject private var closetSync = FitMatchClosetSyncCoordinator()
     @StateObject private var comparisonSync = FitMatchComparisonSyncCoordinator()
-    @State private var pendingCompareURL: String?
-    @State private var pendingCompareToken: String?
-    @State private var compareViewID: UUID?
-    @State private var pendingClosetURL: String?
-    @State private var pendingClosetToken: String?
-    @State private var closetViewID: UUID?
-    @State private var lastCompareLaunchKey: String?
-    @State private var lastCompareLaunchDate = Date.distantPast
+    @State private var pendingSharedHandoff: SharedURLStore.PendingProductURLHandoff?
     @State private var hasRecordedLaunch = false
     @State private var measurementMigrationErrorMessage: String?
     @State private var measurementMigrationRetryToken = UUID()
@@ -244,49 +237,16 @@ struct ContentView: View {
                     .environmentObject(authSession)
                 } else {
                     MainTabView(
-                    selectedTab: $selectedTab,
-                    compareURL: pendingCompareURL,
-                    onCompareURLPresented: { presentedURL in
-                        let didConsumeSharedURL = sharedURLStore.clearPendingProductURL(
-                            ifMatching: presentedURL,
-                            token: pendingCompareToken
-                        )
-                        if didConsumeSharedURL {
-                            FitMatchMetricsRecorder.shared.record(
-                                .shareConsumed(provider: FitMatchMetricProvider.resolve(urlString: presentedURL))
-                            )
+                        selectedTab: $selectedTab,
+                        sharedHandoff: pendingSharedHandoff,
+                        acceptSharedHandoff: acceptSharedHandoff,
+                        onLogout: {
+                            selectedTab = .home
+                            pendingSharedHandoff = nil
+                            Task {
+                                await authSession.signOut()
+                            }
                         }
-                        if pendingCompareURL == presentedURL {
-                            pendingCompareURL = nil
-                            pendingCompareToken = nil
-                            compareViewID = nil
-                        }
-                    },
-                    closetURL: pendingClosetURL,
-                    onClosetURLPresented: { presentedURL in
-                        _ = sharedURLStore.clearPendingProductURL(
-                            ifMatching: presentedURL,
-                            token: pendingClosetToken
-                        )
-                        if pendingClosetURL == presentedURL {
-                            pendingClosetURL = nil
-                            pendingClosetToken = nil
-                            closetViewID = nil
-                        }
-                    },
-                    onLogout: {
-                        selectedTab = .home
-                        pendingCompareURL = nil
-                        pendingCompareToken = nil
-                        pendingClosetURL = nil
-                        pendingClosetToken = nil
-                        closetViewID = nil
-                        Task {
-                            await authSession.signOut()
-                        }
-                    },
-                    compareViewID: compareViewID,
-                    closetViewID: closetViewID
                     )
                     #if FITMATCH_QA
                     .id(signedInUserID)
@@ -364,7 +324,9 @@ struct ContentView: View {
     }
 
     @discardableResult
-    private func openPendingSharedURLIfNeeded() -> Bool {
+    private func openPendingSharedURLIfNeeded(
+        replacing staleHandoff: SharedURLStore.PendingProductURLHandoff? = nil
+    ) -> Bool {
         let handoff: SharedURLStore.PendingProductURLHandoff
         switch FitMatchPendingShareEntryAction.outcome(for: sharedURLStore) {
         case .open(let available):
@@ -379,61 +341,25 @@ struct ContentView: View {
             return false
         }
 
-        if (handoff.destination == .compare
-                && pendingCompareURL == handoff.urlString
-                && pendingCompareToken == handoff.token
-                && compareViewID != nil)
-            || (handoff.destination == .closetRegistration
-                && pendingClosetURL == handoff.urlString
-                && pendingClosetToken == handoff.token
-                && closetViewID != nil) {
-            #if DEBUG
-            print("[FitMatch] pending shared URL already queued: \(handoff.urlString)")
-            #endif
-            return true
-        }
-
-        #if DEBUG
-        print("[FitMatch] queued pending shared URL: \(handoff.urlString)")
-        #endif
+        guard handoff != staleHandoff else { return false }
+        guard pendingSharedHandoff != handoff else { return true }
         selectedTab = .home
-        switch handoff.destination {
-        case .compare:
-            pendingClosetURL = nil
-            pendingClosetToken = nil
-            closetViewID = nil
-            pendingCompareToken = handoff.token
-            openCompare(with: handoff.urlString)
-        case .closetRegistration:
-            pendingCompareURL = nil
-            pendingCompareToken = nil
-            compareViewID = nil
-            pendingClosetURL = handoff.urlString
-            pendingClosetToken = handoff.token
-            closetViewID = UUID()
-        }
+        pendingSharedHandoff = handoff
         return true
     }
 
-    private func openCompare(with urlString: String?) {
-        guard shouldLaunchCompare(for: urlString) else {
-            return
-        }
-
-        pendingCompareURL = urlString
-        compareViewID = UUID()
-    }
-
-    private func shouldLaunchCompare(for urlString: String?) -> Bool {
-        let key = urlString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "__empty_compare__"
-        let now = Date()
-        if lastCompareLaunchKey == key,
-           now.timeIntervalSince(lastCompareLaunchDate) < 0.8 {
+    private func acceptSharedHandoff(_ handoff: SharedURLStore.PendingProductURLHandoff) -> Bool {
+        guard pendingSharedHandoff == handoff else { return false }
+        pendingSharedHandoff = nil
+        guard sharedURLStore.acknowledgePresentedHandoff(handoff) else {
+            _ = openPendingSharedURLIfNeeded(replacing: handoff)
             return false
         }
-
-        lastCompareLaunchKey = key
-        lastCompareLaunchDate = now
+        if handoff.destination == .compare {
+            FitMatchMetricsRecorder.shared.record(
+                .shareConsumed(provider: FitMatchMetricProvider.resolve(urlString: handoff.urlString))
+            )
+        }
         return true
     }
 }
@@ -1113,18 +1039,13 @@ private struct MainTabView: View {
     #endif
     @Environment(\.modelContext) private var modelContext
     @Binding var selectedTab: AppTab
-    let compareURL: String?
-    let onCompareURLPresented: (String) -> Void
-    let closetURL: String?
-    let onClosetURLPresented: (String) -> Void
+    let sharedHandoff: SharedURLStore.PendingProductURLHandoff?
+    let acceptSharedHandoff: (SharedURLStore.PendingProductURLHandoff) -> Bool
     let onLogout: () -> Void
-    let compareViewID: UUID?
-    let closetViewID: UUID?
     @State private var activeSheet: MainActiveSheet?
     @State private var pendingEntryRequest: MainActiveSheet?
     @State private var isAwaitingSheetDismissal = false
-    @State private var lastHandledCompareViewID: UUID?
-    @State private var lastHandledClosetViewID: UUID?
+    @State private var lastHandledSharedHandoff: SharedURLStore.PendingProductURLHandoff?
     @StateObject private var tabBarVisibilityController = TabBarVisibilityController()
 
     var body: some View {
@@ -1147,15 +1068,8 @@ private struct MainTabView: View {
         .onChange(of: selectedTab) { _, _ in
             tabBarVisibilityController.release(tab: selectedTab, reason: .scrolling, source: "tab changed")
         }
-        .onAppear {
-            handleCompareRequestIfNeeded(compareViewID)
-            handleClosetRequestIfNeeded(closetViewID)
-        }
-        .onChange(of: compareViewID) { _, newValue in
-            handleCompareRequestIfNeeded(newValue)
-        }
-        .onChange(of: closetViewID) { _, newValue in
-            handleClosetRequestIfNeeded(newValue)
+        .onChange(of: sharedHandoff, initial: true) { _, handoff in
+            handleSharedRequestIfNeeded(handoff)
         }
         .sheet(item: $activeSheet, onDismiss: {
             #if DEBUG
@@ -1166,7 +1080,12 @@ private struct MainTabView: View {
                 if let request = pendingEntryRequest {
                     pendingEntryRequest = nil
                     DispatchQueue.main.async {
-                        presentEntryRequest(request)
+                        if let handoff = request.sharedHandoff {
+                            guard lastHandledSharedHandoff == handoff else { return }
+                            enqueueEntryRequest(request)
+                        } else if activeSheet == nil {
+                            presentEntryRequest(request)
+                        }
                     }
                     return
                 }
@@ -1323,16 +1242,7 @@ private struct MainTabView: View {
             initialURL: initialURL,
             initialHistoricalProduct: initialHistoricalProduct
         )
-        guard activeSheet == nil, !isAwaitingSheetDismissal else {
-            pendingEntryRequest = .compareFlow(request)
-            if activeSheet != nil {
-                isAwaitingSheetDismissal = true
-                activeSheet = nil
-            }
-            return
-        }
-
-        presentCompareRequest(request)
+        enqueueEntryRequest(.compareFlow(request))
     }
 
     private func presentCompareFlowFromNewTask(initialURL: String?) {
@@ -1353,56 +1263,48 @@ private struct MainTabView: View {
         }
     }
 
-    private func handleCompareRequestIfNeeded(_ requestID: UUID?) {
-        guard let requestID, lastHandledCompareViewID != requestID else {
-            return
+    private func handleSharedRequestIfNeeded(_ handoff: SharedURLStore.PendingProductURLHandoff?) {
+        guard let handoff, lastHandledSharedHandoff != handoff else { return }
+        lastHandledSharedHandoff = handoff
+        switch handoff.destination {
+        case .compare:
+            enqueueEntryRequest(.compareFlow(CompareFlowRequest(
+                initialURL: handoff.urlString, initialHistoricalProduct: nil, handoff: handoff
+            )))
+        case .closetRegistration:
+            enqueueEntryRequest(.closetLinkRegistration(ClosetLinkRequest(
+                initialURL: handoff.urlString, handoff: handoff
+            )))
         }
-
-        lastHandledCompareViewID = requestID
-        #if DEBUG
-        print("[화면: 홈/기록][동작: 상품 비교 요청][상태: 시작] URL포함=\(compareURL != nil), 요청ID=\(requestID)")
-        #endif
-        let initialURL = compareURL
-        presentCompareFlow(initialURL: initialURL)
     }
 
-    private func handleClosetRequestIfNeeded(_ requestID: UUID?) {
-        guard let requestID, lastHandledClosetViewID != requestID,
-              let closetURL else { return }
-        lastHandledClosetViewID = requestID
-        let sheet = MainActiveSheet.closetLinkRegistration(
-            ClosetLinkRequest(initialURL: closetURL)
-        )
+    private func enqueueEntryRequest(_ request: MainActiveSheet) {
         guard activeSheet == nil, !isAwaitingSheetDismissal else {
-            pendingEntryRequest = sheet
+            pendingEntryRequest = request
             if activeSheet != nil {
                 isAwaitingSheetDismissal = true
                 activeSheet = nil
             }
             return
         }
-        presentEntryRequest(sheet)
-    }
-
-    private func presentCompareRequest(_ request: CompareFlowRequest) {
-        presentEntryRequest(.compareFlow(request))
+        presentEntryRequest(request)
     }
 
     private func presentEntryRequest(_ request: MainActiveSheet) {
+        // A queued sheet can outlive the share that originally scheduled it.
+        // Confirm the same stored URL, generation, and action before starting it.
+        if let handoff = request.sharedHandoff, !acceptSharedHandoff(handoff) {
+            if lastHandledSharedHandoff == handoff {
+                lastHandledSharedHandoff = nil
+            }
+            if activeSheet == nil {
+                tabBarVisibilityController.release(tab: selectedTab, reason: .modalFlow, source: "share superseded")
+            }
+            return
+        }
+
         tabBarVisibilityController.hide(tab: selectedTab, reason: .modalFlow, source: request.logName)
         activeSheet = request
-        switch request {
-        case .compareFlow(let comparison):
-            if let initialURL = comparison.initialURL {
-                onCompareURLPresented(initialURL)
-            }
-        case .closetLinkRegistration(let registration):
-            if let initialURL = registration?.initialURL {
-                onClosetURLPresented(initialURL)
-            }
-        default:
-            break
-        }
         #if DEBUG
         print("[MainTabView] presented \(request.logName)")
         #endif
@@ -1454,6 +1356,14 @@ private enum MainActiveSheet: Identifiable {
         }
     }
 
+    var sharedHandoff: SharedURLStore.PendingProductURLHandoff? {
+        switch self {
+        case .compareFlow(let request): request.handoff
+        case .closetLinkRegistration(let request): request?.handoff
+        default: nil
+        }
+    }
+
     var logName: String {
         switch self {
         case .newTask:
@@ -1474,11 +1384,25 @@ private struct CompareFlowRequest: Identifiable {
     let id = UUID()
     let initialURL: String?
     let initialHistoricalProduct: Product?
+    let handoff: SharedURLStore.PendingProductURLHandoff?
+
+    init(initialURL: String?, initialHistoricalProduct: Product?,
+         handoff: SharedURLStore.PendingProductURLHandoff? = nil) {
+        self.initialURL = initialURL
+        self.initialHistoricalProduct = initialHistoricalProduct
+        self.handoff = handoff
+    }
 }
 
 private struct ClosetLinkRequest: Identifiable {
     let id = UUID()
     let initialURL: String
+    let handoff: SharedURLStore.PendingProductURLHandoff?
+
+    init(initialURL: String, handoff: SharedURLStore.PendingProductURLHandoff? = nil) {
+        self.initialURL = initialURL
+        self.handoff = handoff
+    }
 }
 
 private struct NewTaskSheet: View {

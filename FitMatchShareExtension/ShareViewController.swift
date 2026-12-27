@@ -36,8 +36,7 @@ final class ShareViewController: UIViewController {
     private let closeButton = UIButton(type: .system)
     private var isAttemptingOpen = false
     private var isCancelled = false
-    private var savedURL: URL?
-    private var savedGeneration: String?
+    private var selection: FitMatchShareSelection?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -61,13 +60,13 @@ final class ShareViewController: UIViewController {
         stackView.spacing = 14
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.text = "FitMatch에 상품을 추가하고 있어요"
+        titleLabel.text = "공유한 상품 링크를 확인하고 있어요"
         titleLabel.font = .systemFont(ofSize: 19, weight: .bold)
         titleLabel.textColor = .label
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
 
-        messageLabel.text = "공유된 상품 URL을 저장하는 중입니다."
+        messageLabel.text = "잠시만 기다려 주세요."
         messageLabel.font = .systemFont(ofSize: 14, weight: .regular)
         messageLabel.textColor = .secondaryLabel
         messageLabel.textAlignment = .center
@@ -108,46 +107,21 @@ final class ShareViewController: UIViewController {
     }
 
     private func handleSharedContent() {
-        guard let extensionItem = extensionContext?.inputItems.first as? NSExtensionItem,
-              let attachments = extensionItem.attachments,
-              !attachments.isEmpty
-        else {
-            showFailureState()
-            return
-        }
-
-        FitMatchShareAttachmentExtractor.loadFirstSupportedURL(from: attachments) { [weak self] url in
-            guard let self, !self.isCancelled else { return }
-            if let url, self.savePendingURL(url) {
-                self.showCompletedState()
-            } else {
-                self.showFailureState()
-            }
+        FitMatchShareAttachmentExtractor.loadFirstSupportedURL(
+            fromInputItems: extensionContext?.inputItems ?? []
+        ) { [weak self] url in
+            self?.acceptSharedURL(url)
         }
     }
 
-    @discardableResult
-    private func savePendingURL(_ url: URL) -> Bool {
-        guard !isCancelled,
-              let handoffURL = FitMatchSharedURLHandoff.appGroupFileURL(
-            identifier: AppGroup.identifier
-        ) else {
-            return false
+    private func acceptSharedURL(_ url: URL?) {
+        guard !isCancelled else { return }
+        guard let url, FitMatchSharedURLHandoff.appGroupFileURL(identifier: AppGroup.identifier) != nil else {
+            showFailureState()
+            return
         }
-        let store = FitMatchSharedURLHandoffStore(fileURL: handoffURL)
-        guard let handoff = store.saveHandoff(url) else {
-            return false
-        }
-        savedURL = url
-        savedGeneration = handoff.token
-        guard let defaults = UserDefaults(suiteName: AppGroup.identifier) else {
-            return true
-        }
-        recordShareReceived(url: url, defaults: defaults)
-        #if DEBUG
-        print("[FitMatchShareExtension] saved supported \(metricProvider(for: url)) URL")
-        #endif
-        return true
+        selection = FitMatchShareSelection(url: url)
+        showActionSelection()
     }
 
     private func recordShareReceived(url: URL, defaults: UserDefaults) {
@@ -169,11 +143,11 @@ final class ShareViewController: UIViewController {
         extensionContext?.completeRequest(returningItems: nil)
     }
 
-    private func showCompletedState() {
+    private func showActionSelection() {
         isAttemptingOpen = false
         activityIndicator.stopAnimating()
-        titleLabel.text = "상품 링크를 FitMatch에 저장했어요"
-        messageLabel.text = "FitMatch에서 상품을 비교하거나 내 옷장에 추가할 수 있어요."
+        titleLabel.text = "상품 링크를 확인했어요"
+        messageLabel.text = "상품 비교 또는 내 옷 추가를 선택해 주세요."
         openButton.isEnabled = true
         openButton.setTitle("상품 비교", for: .normal)
         openButton.isHidden = false
@@ -206,16 +180,21 @@ final class ShareViewController: UIViewController {
 
     private func startOpening(_ destination: FitMatchSharedURLHandoff.Destination) {
         guard !isCancelled, !isAttemptingOpen else { return }
-        guard let savedURL,
-              let savedGeneration,
+        guard var selection,
               let handoffURL = FitMatchSharedURLHandoff.appGroupFileURL(
                 identifier: AppGroup.identifier
-              ),
-              FitMatchSharedURLHandoffStore(fileURL: handoffURL).setDestination(
-                destination, for: savedURL, generation: savedGeneration
               ) else {
-            showOpenRetryState()
+            showOpenRetryState(handoffSaved: false)
             return
+        }
+        let isFirstChoice = selection.generation == nil
+        guard selection.publish(destination, in: FitMatchSharedURLHandoffStore(fileURL: handoffURL)) else {
+            showOpenRetryState(handoffSaved: false)
+            return
+        }
+        self.selection = selection
+        if isFirstChoice, let defaults = UserDefaults(suiteName: AppGroup.identifier) {
+            recordShareReceived(url: selection.url, defaults: defaults)
         }
         openButton.isEnabled = false
         closetButton.isEnabled = false
@@ -233,15 +212,11 @@ final class ShareViewController: UIViewController {
     private func closeButtonTapped() {
         isCancelled = true
         isAttemptingOpen = false
-        if let savedURL, let savedGeneration,
+        if let selection,
            let handoffURL = FitMatchSharedURLHandoff.appGroupFileURL(identifier: AppGroup.identifier) {
-            FitMatchSharedURLHandoffStore(fileURL: handoffURL).cancel(
-                urlString: savedURL.absoluteString,
-                generation: savedGeneration
-            )
+            selection.cancel(in: FitMatchSharedURLHandoffStore(fileURL: handoffURL))
         }
-        savedURL = nil
-        savedGeneration = nil
+        selection = nil
         completeRequest()
     }
 
@@ -321,11 +296,11 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private func showOpenRetryState() {
+    private func showOpenRetryState(handoffSaved: Bool = true) {
         isAttemptingOpen = false
         activityIndicator.stopAnimating()
-        titleLabel.text = "상품 링크를 FitMatch에 저장했어요"
-        messageLabel.text = "앱을 자동으로 열지 못했어요. 다시 시도해 주세요."
+        titleLabel.text = handoffSaved ? "FitMatch를 자동으로 열지 못했어요" : "상품 링크를 저장하지 못했어요"
+        messageLabel.text = "원하는 동작을 다시 눌러 주세요."
         openButton.isEnabled = true
         openButton.setTitle("상품 비교", for: .normal)
         openButton.isHidden = false
