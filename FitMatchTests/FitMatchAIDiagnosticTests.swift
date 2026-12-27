@@ -16,7 +16,16 @@ struct FitMatchAIDiagnosticTests {
         let catalog = FitMatchDiscoveryCatalog.initial
         // Missing an explicit style is insufficient evidence to call a paid model.
         #expect(catalog.filter { $0.features.style == nil }.count == 45)
-        #expect(catalog.filter(FitMatchDiscoveryCatalogAI.needsAutomaticClassification).isEmpty)
+        // The SSF title contains 에센셜, a public cue allowed by the Edge styleCues policy.
+        // Eligibility alone must not assign an AI style to this product or the other 44 unknowns.
+        let candidates = catalog.filter(FitMatchDiscoveryCatalogAI.needsAutomaticClassification)
+        #expect(candidates.map(\.id) == ["GM0025121591698"])
+        let denim = try #require(candidates.first)
+        #expect(denim.name.contains("에센셜"))
+        #expect(FitMatchDiscovery.ShoppingTraits.from(denim).style == nil)
+        #expect(catalog.filter { $0.shop != .eightSeconds }.allSatisfy {
+            !FitMatchDiscoveryCatalogAI.needsAutomaticClassification($0)
+        })
         let original = try #require(catalog.first)
         var item = FitMatchDiscovery.Item(id: original.id, familyID: original.familyID, shop: original.shop,
             name: "테니스 요가 재킷", brand: original.brand, url: original.url, imageURL: nil,
