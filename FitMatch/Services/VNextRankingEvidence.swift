@@ -47,6 +47,11 @@ enum VNextRankingEvidence {
         guard let first = candidates.first else {
             throw VNextComparisonEngineAdapterError.emptyAuthorizedSet
         }
+        // An empty candidate is invalid on its own. Only populated candidates
+        // with disjoint approved measurements lack common ranking evidence.
+        if let invalid = candidates.first(where: { $0.comparisonMeasurements.isEmpty }) {
+            throw VNextComparisonEngineAdapterError.invalidEvidence(invalid.productSizeID)
+        }
         var common = Set(first.comparisonMeasurements.map(\.measurementCode))
         for candidate in candidates.dropFirst() {
             common.formIntersection(candidate.comparisonMeasurements.map(\.measurementCode))

@@ -497,6 +497,9 @@ private extension String {
 
 private extension Double {
     var formText: String {
-        truncatingRemainder(dividingBy: 1) == 0 ? String(Int(self)) : String(self)
+        // Legacy scalar storage uses zero for missing input. Do not turn
+        // that placeholder into a user-entered zero on the next edit.
+        guard self != 0 else { return "" }
+        return truncatingRemainder(dividingBy: 1) == 0 ? String(Int(self)) : String(self)
     }
 }

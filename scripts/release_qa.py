@@ -328,6 +328,12 @@ def run_xcode(report,out,mode):
         cases=json.loads(cases_path.read_text())['cases']
         if mode=='full': cases += json.loads((DOC/'smoke-selectors.json').read_text())['cases']
     except Exception as e: item(report,'app.tests','BLOCKED',str(e)); return
+    cases.extend([
+        {'id': 'app.manual_optional_fields',
+         'selector': 'FitMatchTests/FitMatchReleaseLifecycleTests/editingOneManualMeasurementDoesNotInventZeros'},
+        {'id': 'app.ranking_rejection',
+         'selector': 'FitMatchTests/FitMatchVNextContractTests/emptyCandidateAndDisjointMeasurementsHaveDistinctRejections'},
+    ])
     selectors=list(dict.fromkeys(x['selector'] for x in cases if x.get('selector')))
     can=all(next((r['status']=='PASS' for r in report['results'] if r['id']==name),False) for name in ['environment.simulator','safety.db_target','data.freeze','environment.disk'])
     if not can:

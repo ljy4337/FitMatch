@@ -239,6 +239,24 @@ struct FitMatchVNextContractTests {
         #expect(cache.compare(measurements, minimum: 2) == nil)
     }
 
+    @Test func emptyCandidateAndDisjointMeasurementsHaveDistinctRejections() throws {
+        let fixture = ComparisonBeginFixture()
+        let root = try #require(JSONSerialization.jsonObject(with: Data(fixture.json().utf8)) as? [String: Any])
+        let snapshot = try #require(root["snapshot"] as? [String: Any])
+        let target = try #require(snapshot["target_snapshot"] as? [String: Any])
+        for empty in [true, false] {
+            var rows = try #require(target["candidates"] as? [[String: Any]])
+            var metrics = try #require(rows[1]["comparison_measurements"] as? [[String: Any]])
+            for index in metrics.indices { metrics[index]["measurement_code"] = "other_\(index)" }
+            rows[1]["comparison_measurements"] = empty ? [] : metrics
+            let candidates = try JSONDecoder().decode([VNextAuthorizedCandidateDTO].self,
+                from: JSONSerialization.data(withJSONObject: rows))
+            let expected: VNextComparisonEngineAdapterError = empty
+                ? .invalidEvidence(fixture.sizeB) : .noCommonRankingEvidence
+            #expect(throws: expected) { try VNextRankingEvidence.commonCodes(candidates) }
+        }
+    }
+
     @Test(arguments: ["basis_code", "unit_code", "weight"])
     func inconsistentCandidateSemanticsCannotBeRanked(field: String) throws {
         let fixture = ComparisonBeginFixture()

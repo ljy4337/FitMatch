@@ -85,17 +85,17 @@ struct ClosetItemDetailView: View {
                         onDelete: {
                             await deleteItemAndDismiss()
                         },
-                        onSaveAsync: { editedItem, wearUpdate in
+                        onSaveAsync: { edit in
                             guard let userID = authSession.authenticatedUserID,
                                   let closetSync else {
                                 return .failed(FitMatchFailureCopy.loginRequired)
                             }
                             return await closetSync.saveManualClosetEdit(
                                 item: item,
-                                editedItem: editedItem,
+                                editedItem: edit.item,
                                 userID: userID,
                                 modelContext: modelContext,
-                                wearFeedback: wearUpdate
+                                wearFeedback: edit.wearUpdate
                             )
                         },
                         onSave: { editedItem in
