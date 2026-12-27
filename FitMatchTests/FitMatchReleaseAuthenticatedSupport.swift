@@ -158,7 +158,9 @@ private final class ReleaseAuthTransport: NSObject, URLSessionTaskDelegate, @unc
     private let lock = NSLock()
     private var completed = 0
     var count: Int { lock.lock(); defer { lock.unlock() }; return completed }
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    // The SDK uses async URLSession APIs. Count tasks via metrics, including
+    // tasks delivered to a completion handler instead of didCompleteWithError.
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         lock.lock(); defer { lock.unlock() }; completed += 1
     }
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -550,14 +552,37 @@ final class ReleaseAuthenticatedRun {
         let rows = try await a.listClosetItems()
         try check(repeated.closetItemID == row.closetItemID
             && rows.items.filter { $0.clientItemID == request.clientItemID }.count == 1, "retry_identity_changed")
+        // The owner's idempotent retry may touch updated_at. Capture a fresh
+        // baseline before B attempts any mutation and compare every field after each one.
+        let afterRetry = try await read(item: ledger.items[0])
+        try check(afterRetry.satisfaction == row.satisfaction
+            && afterRetry.measurementRecords == row.measurementRecords
+            && afterRetry.measurements == row.measurements, "manual_retry_changed_data")
         passed("A-MANUAL", "Same request keeps exact server/client ID; fresh-client read-back")
-        try await isolation(row, request: manualRequest(id: request.clientItemID, satisfaction: 1))
+        try await isolation(afterRetry, request: manualRequest(id: request.clientItemID, satisfaction: 1))
         currentCase = "B-MANUAL"
         _ = try await a.updateClosetItem(manualRequest(id: request.clientItemID, satisfaction: 4), closetItemID: row.closetItemID)
         let edited = try await read(item: ledger.items[0])
         let untouched = try await read(item: ledger.items[1])
-        try check(edited.satisfaction == 4 && edited.measurementRecords == row.measurementRecords
-                  && untouched == sentinel, "manual_edit_isolation")
+        // Manual creation and editing use distinct server resolver versions.
+        // Check both explicitly while preserving all other measurement fields.
+        try check(edited.satisfaction == 4 && edited.measurements == row.measurements
+            && edited.categoryCode == row.categoryCode && edited.detailCode == row.detailCode
+            && edited.comparisonGroupCode == row.comparisonGroupCode, "manual_edit_payload")
+        try check(untouched == sentinel, "manual_edit_changed_sentinel")
+        try check(row.measurementRecords.allSatisfy {
+            $0.methodProfile == "user-explicit-v1" && $0.mappingVersion == "user-explicit-v1"
+        }, "manual_creation_version")
+        let expected = row.measurementRecords.map { record in
+            FitMatchClosetMeasurementRecordPayload(value: record.value, unit: record.unit,
+                measurementCode: record.measurementCode, displayKind: record.displayKind,
+                methodSource: record.methodSource, methodProfile: "user-closet-edit-v1",
+                inputSource: record.inputSource, standardVersion: record.standardVersion,
+                mappingVersion: "user-closet-edit-v1", rawCode: record.rawCode,
+                rawLabel: record.rawLabel, rawInfo: record.rawInfo, rawValueText: record.rawValueText,
+                evidenceLevel: record.evidenceLevel, semanticStatus: record.semanticStatus)
+        }
+        try check(edited.measurementRecords == expected, "manual_edit_measurements")
         passed("B-MANUAL", "Only selected metadata changes; sentinel and measurements preserved")
         currentCase = "C-MANUAL"
         try await delete(ledger.items[0])
@@ -718,6 +743,15 @@ final class ReleaseAuthenticatedRun {
         try check(retry.closetItemID == first.closetItemID, "linked_retry_changed_identity")
         let retryRows = try await a.listClosetItems()
         try check(retryRows.items.filter { $0.clientItemID == first.clientItemID }.count == 1, "linked_retry_duplicate")
+        let afterRetry = try await read(item: ledger.items[firstIndex])
+        try linkedRead(afterRetry, seed: seed.reference, sizeID: seed.reference.selectedSizeID)
+        try check(afterRetry.satisfaction == first.satisfaction
+            && afterRetry.measurements == first.measurements
+            && afterRetry.measurementRecords == first.measurementRecords
+            && afterRetry.sourceMeasurements == first.sourceMeasurements
+            && afterRetry.sourceMeasurementSnapshot == first.sourceMeasurementSnapshot,
+            "linked_retry_changed_data")
+        first = afterRetry
         passed(currentCase, "Exact linked identity/source snapshot/counts and same-request retry through real SDK")
         try await isolation(first, request: firstRequest, caseID: seed.id + "/ISOLATION")
         currentCase = seed.id + "/D"

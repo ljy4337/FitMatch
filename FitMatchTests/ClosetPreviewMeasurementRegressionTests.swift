@@ -18,6 +18,7 @@ struct ClosetPreviewMeasurementRegressionTests {
          "measurements":[{"fitmatch_measurement_code":"chest_width","value":59,"unit_code":"cm","value_source":"PRODUCT"}],
          "source_measurements":[{"raw_measurement_key":"raw-1","source_code":"\(source)",
           "parser_code":"fixture","raw_code":"raw-chest","raw_label":"공식 원본","raw_value":59,
+          "raw_representation":"width","evidence":{"z":"second","a":"first"},"observed_at":"2026-09-22",
           "raw_value_text":"59.0","raw_unit_code":"cm","resolution_status":"RESOLVED"},
           {"raw_measurement_key":"raw-2","source_code":"\(source)","parser_code":"fixture",
           "raw_code":"future-field","raw_label":"새 항목","raw_value":\(rawValue),"raw_value_text":"\(rawValue)",
@@ -29,6 +30,10 @@ struct ClosetPreviewMeasurementRegressionTests {
         #expect(mapped.measurementRecords.filter { $0.semanticStatus == "mapped" }.count == 1)
         let raw = mapped.measurementRecords.filter { $0.methodSource != "fitmatch_vnext_snapshot" }
         #expect(raw.count == 2)
+        let expectedInfo = #"{"evidence":{"a":"first","z":"second"},"observed_at":"2026-09-22","raw_representation":"width"}"#
+        #expect(raw.first?.rawInfo == expectedInfo)
+        let replay = try JSONDecoder().decode(VNextClosetItemDTO.self, from: Data(json.utf8))
+        #expect(FitMatchSupabaseDomainClient.mapClosetItem(replay) == mapped)
         #expect(raw.map(\.rawValueText) == ["59.0", String(rawValue)])
         #expect(raw.allSatisfy { $0.semanticStatus == "unknown_definition" })
 
@@ -64,8 +69,12 @@ struct ClosetPreviewMeasurementRegressionTests {
         let summary = try #require(RecommendationService().makeClosetComparisonBatchSummary(
             product: product, productDetailCategory: .shirt, comparisonGroup: group,
             candidates: [restored]).items.first)
-        // One approved canonical metric is enough; unknown raw rows stay unscored.
-        #expect(summary.similarityPercent == 100)
+        // Chest alone can match exactly but cannot establish an overall
+        // score without a compatible length. Unmapped rows add no coverage.
+        #expect(result.score == 100)
+        #expect(summary.evidenceState == .comparable)
+        #expect(summary.commonMeasurementCount == 1)
+        #expect(summary.similarityPercent == nil)
         #expect(result.status == .confirmed)
         #expect(summary.reason == nil)
     }

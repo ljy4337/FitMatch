@@ -3159,8 +3159,12 @@ actor FitMatchSupabaseDomainClient: FitMatchDatabaseDomainServicing {
         if let observedAt, !observedAt.isEmpty {
             fields["observed_at"] = .string(observedAt)
         }
+        // Provenance is persisted and compared as text. Equivalent snapshots must
+        // stay equal across fresh decodes, including nested evidence objects.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
         guard !fields.isEmpty,
-              let data = try? JSONEncoder().encode(FitMatchJSONValue.object(fields)) else {
+              let data = try? encoder.encode(FitMatchJSONValue.object(fields)) else {
             return nil
         }
         return String(data: data, encoding: .utf8)
