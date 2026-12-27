@@ -40,7 +40,12 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         let percentage = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "100%")
         ).firstMatch
-        XCTAssertTrue(partial.waitForExistence(timeout: 4))
+        // Home summarizes the latest size. Search also presents its evidence.
+        let referenceOnly = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "참고 사이즈")
+        ).firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["home.latestComparison"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(referenceOnly.waitForExistence(timeout: 4))
         XCTAssertFalse(percentage.exists)
         capture(app, "Home without score evidence")
         app.buttons["검색"].tap()

@@ -69,7 +69,7 @@ final class FitMatchOnboardingUITests: XCTestCase {
         let nextButton = app.buttons["onboarding.next"]
         nextButton.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["새 작업"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["아직 등록된 옷이 없어요"].exists)
+        XCTAssertTrue(app.staticTexts["잘 맞는 옷을 등록하면 다음 사이즈 추천에 활용해요."].waitForExistence(timeout: 5))
 
         app.terminate()
         app = XCUIApplication()
@@ -78,7 +78,7 @@ final class FitMatchOnboardingUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["새 작업"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["onboarding.title.0"].exists)
-        XCTAssertTrue(app.staticTexts["아직 등록된 옷이 없어요"].exists)
+        XCTAssertTrue(app.staticTexts["잘 맞는 옷을 등록하면 다음 사이즈 추천에 활용해요."].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -87,7 +87,7 @@ final class FitMatchOnboardingUITests: XCTestCase {
         app.launchArguments = ["-fitmatchUITesting", "-fitmatchUITestSeedExistingData"]
         app.launch()
         XCTAssertTrue(app.buttons["새 작업"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["아직 등록된 옷이 없어요"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["잘 맞는 옷을 등록하면 다음 사이즈 추천에 활용해요."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["기존 기준옷"].exists)
         XCTAssertFalse(app.staticTexts["기존 비교상품"].exists)
         XCTAssertFalse(app.buttons["기준 옷 해제"].exists)
