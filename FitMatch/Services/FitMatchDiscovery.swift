@@ -157,6 +157,12 @@ enum FitMatchDiscovery {
         }
     }
 
+    struct SizeAvailability: Identifiable, Codable, Hashable, Sendable {
+        let id: String
+        let label: String
+        let stock: Stock
+    }
+
     struct Item: Identifiable, Hashable, Codable {
         let id: String
         let familyID: String
@@ -173,6 +179,8 @@ enum FitMatchDiscovery {
         // Price is the unconditional KRW amount for ranking. A conditional
         // reduction is display-only and must never lower the user's price band.
         var discount: Discount? = nil
+        // Availability for the exact retailer option selected in this card's URL.
+        var sizeInventory: [SizeAvailability]? = nil
 
         func commerce(at now: Date) -> Self {
             guard let checkedAt, (0...900).contains(now.timeIntervalSince(checkedAt)) else {
@@ -180,6 +188,7 @@ enum FitMatchDiscovery {
                 copy.price = nil
                 copy.discount = nil
                 copy.stock = .unknown
+                copy.sizeInventory = nil
                 copy.checkedAt = nil
                 return copy
             }

@@ -41,8 +41,20 @@ struct FitMatchTasteProfileTests {
         ]
     }
 
-    @Test func unchangedElevenProductQACatalogShowsLimitsWithSameFiveProfiles() {
-        let catalog = FitMatchDiscoveryCatalog.initial
+    @Test func originalAndExpandedCatalogsUseOnlyRealCandidatesForFiveProfiles() {
+        let originalIDs: Set<String> = [
+            "04424807", "996178", "E422992", "08618829", "854337", "E450259",
+            "00774360", "4780660", "E470542", "3775960", "E482514"
+        ]
+        let all = FitMatchDiscoveryCatalog.initial
+        let catalog = all.filter { originalIDs.contains($0.id) }
+        #expect(Set(all.map(\.id)).count == 25)
+        let expanded = compare(all, inputs: profiles(anchoredAt: sampleProducts()), source: "Expanded QA catalog")
+        for result in expanded {
+            #expect(Set(result.scores.map(\.id)) == Set(all.map(\.id)))
+            #expect(result.scores.allSatisfy { $0.pick.item.price == nil && $0.pick.item.stock == .unknown })
+        }
+        #expect(expanded[3].matchedCount == 0)
         let results = compare(catalog, inputs: profiles(anchoredAt: sampleProducts()), source: "QA catalog")
         #expect(catalog.count == 11)
         let available = Set(catalog.map(\.id))

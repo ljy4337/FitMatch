@@ -328,7 +328,7 @@ final class FitMatchLiveUserJourneyUITests: XCTestCase {
         XCTAssertTrue(urlField.waitForExistence(timeout: 8))
         urlField.tap()
         urlField.typeText(uniqloComparisonURL)
-        tapHittableButton(named: "비교하기", timeout: 8)
+        tapHittableButton(named: "내 사이즈 찾기", timeout: 8)
 
         let registrationButton = app.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "등록하기")
@@ -392,7 +392,7 @@ final class FitMatchLiveUserJourneyUITests: XCTestCase {
         XCTAssertTrue(urlField.waitForExistence(timeout: 8))
         urlField.tap()
         urlField.typeText(url)
-        tapHittableButton(named: "비교하기", timeout: 8)
+        tapHittableButton(named: "내 사이즈 찾기", timeout: 8)
 
         let resultTitle = app.navigationBars["비교 결과"]
         let insufficient = app.staticTexts["추천하기에 실측 정보가 부족해요"]

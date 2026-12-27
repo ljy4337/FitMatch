@@ -1033,10 +1033,9 @@ private struct ScreenshotMeasure: View {
 #endif
 
 private struct MainTabView: View {
-    #if FITMATCH_QA
     @StateObject private var discovery = FitMatchDiscoveryModel()
+    @State private var productFromHome: FitMatchDiscovery.Item?
     @Environment(\.scenePhase) private var phase
-    #endif
     @Environment(\.modelContext) private var modelContext
     @Binding var selectedTab: AppTab
     let sharedHandoff: SharedURLStore.PendingProductURLHandoff?
@@ -1050,7 +1049,6 @@ private struct MainTabView: View {
 
     var body: some View {
         currentTabContent
-        #if FITMATCH_QA
         .environmentObject(discovery)
         .task(id: phase) {
             guard phase == .active else { return }
@@ -1059,7 +1057,6 @@ private struct MainTabView: View {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
             }
         }
-        #endif
         .environmentObject(tabBarVisibilityController)
         .overlay(alignment: .bottom) {
             bottomNavigationOverlay
@@ -1185,7 +1182,11 @@ private struct MainTabView: View {
                     },
                     onRecompare: presentHistoryRecompare,
                     onLogout: onLogout,
-                    onShop: { selectedTab = .recommend }
+                    onShop: { selectedTab = .recommend },
+                    onOpenShopProduct: { item in
+                        productFromHome = item
+                        selectedTab = .recommend
+                    }
                 )
             }
         case .history:
@@ -1200,7 +1201,7 @@ private struct MainTabView: View {
             }
         case .recommend:
             NavigationStack {
-                RecommendView(onLogout: onLogout) { url in
+                RecommendView(onLogout: onLogout, productFromHome: $productFromHome) { url in
                     presentCompareFlow(initialURL: url)
                 }
             }

@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct RecommendationHistoryView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var authSession: FitMatchAuthSessionStore
     @Environment(\.openURL) private var openURL
     @Environment(\.modelContext) private var modelContext
@@ -124,23 +125,35 @@ struct RecommendationHistoryView: View {
     }
 
     private var historyControls: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Button { showPersonalHistory = true } label: {
-                HStack {
+                HStack(spacing: 10) {
                     Label("개인화 추천 기록", systemImage: "ruler")
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-                .font(.subheadline.bold())
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                #if FITMATCH_QA
-                .contentShape(Rectangle())
-                #endif
+                .font(.headline)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 52)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
-            Text("직접 비교").font(.headline).padding(.horizontal, 20)
+            .accessibilityLabel("개인화 추천 기록")
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+
+            Text("직접 비교")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 20)
             ContentFilterBar(filters: historyFilterItems, layout: historyLayoutBinding)
         }
+        .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -350,10 +363,7 @@ struct RecommendationHistoryView: View {
     }
 
     private var gridColumns: [GridItem] {
-        [
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12)
-        ]
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2)
     }
 
     private var selectedHistoryForDetail: RecommendationHistory? {
@@ -511,6 +521,7 @@ private struct EmptyRecommendationHistoryView: View {
 }
 
 private struct HistoryCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let history: RecommendationHistory
     let isFavorite: Bool
     let isPreparingClosetRegistration: Bool
@@ -529,19 +540,18 @@ private struct HistoryCard: View {
 
     var body: some View {
         let comparedKinds = resolvedComparedMeasurementKinds
-        FitMatchCard(shadowRadius: 8) {
-            currentCardContent(comparedKinds: comparedKinds)
-                .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .onTapGesture(perform: onShowDetail)
-                .overlay(alignment: .topTrailing) {
-                    if isPreparingClosetRegistration {
-                        ProgressView()
-                            .padding(14)
-                            .background(.regularMaterial, in: Circle())
-                            .padding(8)
-                    }
+        currentCardContent(comparedKinds: comparedKinds)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onShowDetail)
+            .accessibilityAction(named: "비교 결과 보기") { onShowDetail() }
+            .overlay(alignment: .trailing) {
+                if isPreparingClosetRegistration {
+                    ProgressView()
+                        .padding(14)
+                        .background(.regularMaterial, in: Circle())
                 }
-        }
+            }
         .contextMenu {
             Button {
                 onAddToCloset()
@@ -552,6 +562,10 @@ private struct HistoryCard: View {
                 )
             }
             .disabled(isClosetRegistrationBusy)
+            Button("쇼핑몰에서 보기", systemImage: "arrow.up.right", action: onOpen)
+                .disabled(history.product.sourceURLString == nil)
+            Button("다시 비교", systemImage: "arrow.clockwise", action: onRecompare)
+                .disabled(history.product.sourceURLString == nil)
         }
         .accessibilityAction(named: "보유한 옷으로 등록") {
             onAddToCloset()
@@ -559,113 +573,51 @@ private struct HistoryCard: View {
     }
 
     private func currentCardContent(comparedKinds: [MeasurementKind]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .topTrailing) {
-                HStack(alignment: .top, spacing: 14) {
-                    ProductThumbnailView(
-                        imageURLString: history.productImageURLStringForDisplay,
-                        category: history.product.category,
-                        width: 104,
-                        height: 112,
-                        cornerRadius: 16
-                    )
+        let decision = history.sizeComparisonDecision
+        let large = typeSize.isAccessibilitySize
+        let layout = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(historyBrandText)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+        return VStack(alignment: .leading, spacing: 10) {
+            layout {
+                ProductThumbnailView(imageURLString: history.productImageURLStringForDisplay,
+                                     category: history.product.category, width: 66, height: 82,
+                                     cornerRadius: 13)
+                    .accessibilityHidden(true)
 
-                        Text(history.productNameForDisplay)
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        Text(historySourceCategoryText)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-
-                        Text(relativeDateText)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(.primary.opacity(0.07), in: Capsule())
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 38)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(historyBrandText)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(history.productNameForDisplay)
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(formattedHistoryDate)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button(action: onToggleFavorite) {
                     Image(systemName: isFavorite ? "heart.fill" : "heart")
-                        .font(.title3.weight(.semibold))
+                        .font(.headline.weight(.semibold))
                         .foregroundStyle(isFavorite ? .red : .primary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isFavorite ? "관심 해제" : "관심 등록")
             }
 
-            let decision = history.sizeComparisonDecision
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 0) {
-                    RecommendationMetricColumn(
-                        title: decision.sizeTitle,
-                        value: history.recommendedSizeForDisplay,
-                        detail: nil,
-                        isPrimary: true,
-                        style: .historyCompact,
-                        leadingPadding: 0
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
-                    Divider().frame(height: 88)
-                    RecommendationMetricColumn(
-                        title: decision.scoreTitle,
-                        value: decision.scoreText,
-                        detail: decision.badge,
-                        isPrimary: decision.overallScore != nil,
-                        style: .historyCompact
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
-                    Divider().frame(height: 88)
-                    reliabilityMetric(comparedKinds: comparedKinds)
-                        .padding(.leading, 12)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HistoryResultRows(history: history)
-                    Text(decision.badge)
-                        .font(.caption2.bold())
-                        .foregroundStyle(.green)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
-                        .background(.green.opacity(0.1), in: Capsule())
-                    Divider()
-                    reliabilityMetric(comparedKinds: comparedKinds)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            HStack(spacing: 8) {
-                Image(systemName: "ruler")
-                    .rotationEffect(.degrees(-38))
-                Text(measurementSummaryText(comparedKinds: comparedKinds))
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                Text(formattedHistoryDate)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary.opacity(0.72))
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
-            .foregroundStyle(.secondary)
+            HistoryResultRows(history: history)
+            Text(decision.badge)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text(measurementSummaryText(comparedKinds: comparedKinds))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Divider()
         }
     }
 
@@ -677,21 +629,6 @@ private struct HistoryCard: View {
             isPrimary: title == history.sizeComparisonDecision.sizeTitle,
             style: .historyCompact
         )
-    }
-
-    private func reliabilityMetric(comparedKinds: [MeasurementKind]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("확인 범위")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(.secondary)
-            Text("사용한 실측 \(comparedKinds.count)개")
-                .font(.subheadline.weight(.bold))
-            Text(measurementSummaryText(comparedKinds: comparedKinds))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary.opacity(0.8))
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // TODO: Legacy UI, 삭제 금지. currentCardContent 대신 연결하면 기존 목록 카드로 즉시 원복할 수 있습니다.
@@ -747,22 +684,6 @@ private struct HistoryCard: View {
                 history.recommendedSize.measurements.value(for: $0) > 0
                     && history.userFit.measurements.value(for: $0) > 0
             }
-    }
-
-    private var relativeDateText: String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(history.createdAt) {
-            return "오늘"
-        }
-        if calendar.isDateInYesterday(history.createdAt) {
-            return "어제"
-        }
-        let days = calendar.dateComponents(
-            [.day],
-            from: calendar.startOfDay(for: history.createdAt),
-            to: calendar.startOfDay(for: Date())
-        ).day ?? 0
-        return days > 0 ? "\(days)일 전" : history.createdAt.formatted(date: .abbreviated, time: .omitted)
     }
 
     private var historyBrandText: String {
@@ -878,9 +799,7 @@ private struct HistoryGridCard: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Button(action: onShowDetail) {
-                CardView(radius: 20, padding: 12, shadowRadius: 8) {
-                    currentGridContent
-                }
+                currentGridContent
             }
             .buttonStyle(.plain)
 
@@ -888,34 +807,30 @@ private struct HistoryGridCard: View {
                 Image(systemName: isFavorite ? "heart.fill" : "heart")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(isFavorite ? .red : .primary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
+                    .background(Color(.systemBackground), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .padding(10)
+            .padding(7)
+            .accessibilityLabel(isFavorite ? "관심 해제" : "관심 등록")
         }
     }
 
     private var currentGridContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            GeometryReader { geometry in
-                ProductThumbnailView(
-                    imageURLString: history.productImageURLStringForDisplay,
-                    category: history.product.category,
-                    width: geometry.size.width,
-                    height: 150,
-                    cornerRadius: 16
-                )
-                .overlay(alignment: .bottomTrailing) {
+            AtelierProductImage(imageURLString: history.productImageURLStringForDisplay,
+                                category: history.product.category)
+                .aspectRatio(0.87, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) {
                     Text(relativeDateText)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(Color(.systemBackground).opacity(0.9), in: Capsule())
+                        .background(Color(.systemBackground), in: Capsule())
                         .padding(8)
                 }
-            }
-            .frame(height: 150)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(history.productBrandNameForDisplay)
@@ -926,9 +841,7 @@ private struct HistoryGridCard: View {
                 Text(history.productNameForDisplay)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .frame(minHeight: 38, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()

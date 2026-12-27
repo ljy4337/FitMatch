@@ -14,10 +14,8 @@ struct ClosetItemDetailView: View {
         cachedUserFits.filter(\.isActiveClosetItem)
     }
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
-    #if FITMATCH_QA
     @State private var showsFeedback = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    #endif
     @State private var isShowingEdit = false
     @State private var saveErrorMessage: String?
 
@@ -32,18 +30,10 @@ struct ClosetItemDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                #if FITMATCH_QA
                 garmentSummary
                 feedbackSummary
                 measurementCard
                 sourceDetails
-                #else
-                heroCard
-                quickSummaryCard
-                basicInfoCard
-                wearFeedbackCard
-                measurementCard
-                #endif
 
                 if !item.fitMemo.isEmpty {
                     memoCard
@@ -149,144 +139,89 @@ struct ClosetItemDetailView: View {
         }
     }
 
-    #if FITMATCH_QA
     private var garmentSummary: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
-        return FitMatchCard(shadowRadius: 0) {
-            layout {
-                ProductThumbnailView(imageURLString: imageURLString, category: item.category,
-                                     width: 96, height: 128, cornerRadius: 16,
-                                     diagnosticContext: "closet_item_detail")
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(item.brandName).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                    Text(item.productName).font(.headline).fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("\(comparisonGroupDisplayName) · \(item.sizeName.fitMatchKoreanSizeDisplayName)")
-                        .font(.subheadline.weight(.semibold)).padding(.top, 3)
+        VStack(alignment: .leading, spacing: 16) {
+            if let imageURLString, !imageURLString.isEmpty {
+                AtelierProductImage(imageURLString: imageURLString, category: item.category,
+                                    diagnosticContext: "closet_item_detail")
+                    .aspectRatio(typeSize.isAccessibilitySize ? 1.75 : 1.29, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .lastTextBaseline, spacing: 16) {
+                    garmentIdentity
+                    Spacer(minLength: 0)
+                    garmentSize.fixedSize()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 10) {
+                    garmentIdentity
+                    garmentSize
+                }
             }
         }
     }
 
+    private var garmentIdentity: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(item.brandName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(item.productName)
+                .font(.title2.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var garmentSize: some View {
+        Text(item.sizeName.fitMatchKoreanSizeDisplayName)
+            .font(.title2.bold())
+            .accessibilityLabel("보유 사이즈 \(item.sizeName.fitMatchKoreanSizeDisplayName)")
+    }
+
     private var feedbackSummary: some View {
-        FitMatchCard(shadowRadius: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("입어 본 느낌").font(.headline).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button(item.wearFeedback.comfort == nil ? "기록하기" : "수정") { showsFeedback = true }
-                        .font(.subheadline.bold()).padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
-                        .frame(minHeight: 44)
-                        .buttonStyle(.plain).accessibilityIdentifier("closet.wear.edit")
-                }
-                LabeledContent("착용감", value: item.wearFeedback.comfort?.title ?? "미선택")
-                LabeledContent("실제 착용 핏", value: item.wearFeedback.fit?.title ?? "미선택")
-                if item.wearFeedback.comfort == nil {
-                    Text("잘 맞는 옷을 알려주시면 다음 사이즈 추천에 먼저 반영해요.")
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("입어 본 느낌")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(item.wearFeedback.comfort == nil ? "기록하기" : "수정") { showsFeedback = true }
+                    .font(.subheadline.bold())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("closet.wear.edit")
             }
-            .font(.subheadline)
+            CardView(radius: 16, padding: 16, background: Color(.secondarySystemGroupedBackground), shadowRadius: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    LabeledContent("착용감", value: item.wearFeedback.comfort?.title ?? "미선택")
+                    LabeledContent("실제 착용 핏", value: item.wearFeedback.fit?.title ?? "미선택")
+                }
+                .font(.subheadline)
+            }
         }
         .sheet(isPresented: $showsFeedback) {
             NavigationStack {
                 FitMatchClosetWearFeedbackEditor(item: item, showCancel: true) { showsFeedback = false }
             }
+            .presentationDragIndicator(.visible)
         }
     }
 
     private var sourceDetails: some View {
-        FitMatchCard(shadowRadius: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionHeader(title: "상품 정보")
+        DisclosureGroup("상품 정보") {
+            VStack(alignment: .leading, spacing: 14) {
+                DetailInfoRow(title: "비교 그룹", value: comparisonGroupDisplayName)
                 DetailInfoRow(title: "선호 핏", value: item.fitPreference.rawValue)
                 DetailInfoRow(title: "출처", value: item.sourceName.hasSuffix(item.sourceType.displayName)
                     ? item.sourceName : sourceDescription)
                 DetailInfoRow(title: "원본 카테고리", value: item.sourceCategoryDisplayText)
             }
+            .padding(.top, 12)
         }
-    }
-    #endif
-
-    private var heroCard: some View {
-        FitMatchCard {
-            VStack(alignment: .leading, spacing: 16) {
-                if let imageURLString, !imageURLString.isEmpty {
-                    ProductThumbnailView(
-                        imageURLString: imageURLString,
-                        category: item.category,
-                        width: 320,
-                        height: 260,
-                        cornerRadius: 22,
-                        diagnosticContext: "closet_item_detail"
-                    )
-                    .frame(maxWidth: .infinity)
-                } else {
-                    ClosetDetailPlaceholderImage(category: item.category)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(item.brandName)
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.secondary)
-                            Text(item.productName)
-                                .font(.title3.weight(.black))
-                                .foregroundStyle(.primary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer()
-                    }
-
-                    HStack(spacing: 8) {
-                        ClosetDetailChip(title: comparisonGroupDisplayName)
-                        ClosetDetailChip(title: item.sizeName.fitMatchKoreanSizeDisplayName)
-                        ClosetDetailChip(title: item.fitPreference.rawValue)
-                    }
-                }
-            }
-        }
-    }
-
-    private var quickSummaryCard: some View {
-        HStack(spacing: 10) {
-            ClosetSummaryTile(title: "비교 그룹", value: comparisonGroupDisplayName)
-            ClosetSummaryTile(title: "사이즈", value: item.sizeName.fitMatchKoreanSizeDisplayName)
-            ClosetSummaryTile(title: "선호 핏", value: item.fitPreference.rawValue)
-        }
-    }
-
-    private var wearFeedbackCard: some View {
-        FitMatchCard {
-            VStack(alignment: .leading, spacing: 12) {
-                LabeledContent("착용감", value: item.wearFeedback.comfort?.title ?? "미선택")
-                LabeledContent("실제 착용 핏", value: item.wearFeedback.fit?.title ?? "미선택")
-            }
-            .font(.subheadline)
-        }
-    }
-
-    private var basicInfoCard: some View {
-        FitMatchCard {
-            VStack(alignment: .leading, spacing: 16) {
-                SectionHeader(title: "기본 정보")
-
-                VStack(spacing: 11) {
-                    DetailInfoRow(title: "브랜드", value: item.brandName)
-                    DetailInfoRow(title: "상품명", value: item.productName)
-                    DetailInfoRow(title: "출처", value: sourceDescription)
-                    DetailInfoRow(title: "비교 그룹", value: comparisonGroupDisplayName)
-                    DetailInfoRow(title: "원본 카테고리", value: item.sourceCategoryDisplayText)
-                }
-            }
-        }
+        .font(.headline)
+        .tint(.primary)
     }
 
     private var comparisonGroupDisplayName: String {
@@ -297,25 +232,22 @@ struct ClosetItemDetailView: View {
         let sourceRows = MeasurementResolver.sourceDisplayRows(
             records: item.measurementRecords
         )
-        return FitMatchCard {
-            VStack(alignment: .leading, spacing: 16) {
-                SectionHeader(title: sourceRows.isEmpty ? "실측값" : "플랫폼 사이즈표")
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(sourceRows.isEmpty ? "실측값" : "플랫폼 사이즈표")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
 
-                LazyVGrid(columns: measurementGridColumns, spacing: 10) {
-                    if sourceRows.isEmpty {
-                        ForEach(item.category.measurementKinds(detailCategory: item.detailCategory, gender: item.gender)) { kind in
-                            MeasurementValueTile(
-                                title: MeasurementResolver.title(
-                                    for: kind,
-                                    records: item.measurementRecords
-                                ),
-                                value: measurementText(for: kind)
-                            )
-                        }
-                    } else {
-                        ForEach(sourceRows) { row in
-                            MeasurementValueTile(title: row.title, value: row.valueText)
-                        }
+            LazyVGrid(columns: measurementGridColumns, spacing: 10) {
+                if sourceRows.isEmpty {
+                    ForEach(item.category.measurementKinds(detailCategory: item.detailCategory, gender: item.gender)) { kind in
+                        MeasurementValueTile(
+                            title: MeasurementResolver.title(for: kind, records: item.measurementRecords),
+                            value: measurementText(for: kind)
+                        )
+                    }
+                } else {
+                    ForEach(sourceRows) { row in
+                        MeasurementValueTile(title: row.title, value: row.valueText)
                     }
                 }
             }
@@ -323,9 +255,7 @@ struct ClosetItemDetailView: View {
     }
 
     private var measurementGridColumns: [GridItem] {
-        #if FITMATCH_QA
         if typeSize.isAccessibilitySize { return [GridItem(.flexible())] }
-        #endif
         let columnCount = item.category.serviceGroup == .bottom ? 3 : 2
         return Array(repeating: GridItem(.flexible(), spacing: 10), count: columnCount)
     }
@@ -428,78 +358,6 @@ struct ClosetItemDetailView: View {
 private extension String {
     var normalizedForClosetDetail: String {
         trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-}
-
-private struct ClosetDetailPlaceholderImage: View {
-    let category: ClothingCategory
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: iconName)
-                .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(.secondary)
-                .frame(width: 82, height: 82)
-                .background(Color(.systemBackground), in: Circle())
-
-            Text("이미지 없음")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 190)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    private var iconName: String {
-        switch category.serviceGroup {
-        case .shoes:
-            return "shoe.2"
-        case .accessory:
-            return "watch.analog"
-        default:
-            return "tshirt"
-        }
-    }
-}
-
-private struct ClosetDetailChip: View {
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .font(.caption.weight(.bold))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
-    }
-}
-
-private struct ClosetSummaryTile: View {
-    let title: String
-    let value: String
-
-    var body: some View {
-        VStack(spacing: 7) {
-            Text(title)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.subheadline.weight(.black))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(.primary.opacity(0.06), lineWidth: 1)
-        }
     }
 }
 
@@ -1047,8 +905,8 @@ private struct MeasurementValueTile: View {
             Text(value)
                 .font(.headline.weight(.bold))
                 .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

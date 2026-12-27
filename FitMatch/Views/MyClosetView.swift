@@ -4,6 +4,7 @@ import SwiftData
 struct MyClosetView: View {
     var onLogout: (() -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.modelContext) private var modelContext
     @Environment(\.fitMatchClosetSyncCoordinator) private var closetSync
     @Environment(\.fitMatchComparisonSyncCoordinator) private var comparisonSync
@@ -86,6 +87,17 @@ struct MyClosetView: View {
             case .wearFeedback:
                 FitMatchClosetWearFeedbackSheet(items: unratedItems)
                     .presentationDragIndicator(.visible)
+            case .wearItem(let itemID):
+                NavigationStack {
+                    if let item = userFits.first(where: { $0.id == itemID }) {
+                        FitMatchClosetWearFeedbackEditor(item: item, showCancel: true) {
+                            dismissActiveSheet()
+                        }
+                    } else {
+                        ContentUnavailableView("옷장에 없는 옷이에요", systemImage: "tshirt")
+                    }
+                }
+                .presentationDragIndicator(.visible)
             }
         }
         .alert("요청을 완료하지 못했어요", isPresented: Binding(
@@ -142,18 +154,14 @@ struct MyClosetView: View {
             ContentFilterBar(filters: closetFilterItems, layout: closetLayoutBinding)
             if !wearProgressItems.isEmpty {
                 wearProgressCard
-                    #if FITMATCH_QA
-                    // Two controls share the List header. Do not let a tap select the entire row.
                     .buttonStyle(.borderless)
-                    #endif
                     .padding(.horizontal, 20)
             }
         }
     }
 
     private var wearProgressItems: [UserFit] {
-        guard let selectedComparisonGroup else { return userFits }
-        return userFits.filter { $0.comparisonGroup == selectedComparisonGroup }
+        displayedItems
     }
 
     private var unratedItems: [UserFit] {
@@ -161,30 +169,51 @@ struct MyClosetView: View {
     }
 
     private var wearProgressCard: some View {
-        let group = selectedComparisonGroup?.displayName ?? "내 옷"
         let rated = wearProgressItems.count - unratedItems.count
-        return FitMatchCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("\(group) \(wearProgressItems.count)벌 중 \(rated)벌의 착용감을 알려주셨어요.")
-                    .font(.subheadline.weight(.semibold))
-                #if FITMATCH_QA
-                NavigationLink("옷장 분석 보기") { StyleProfileView(group: selectedComparisonGroup) }
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("qa.style.closet")
-                #endif
-                if !unratedItems.isEmpty {
-                    Text("잘 맞는 옷을 알려주시면 사이즈 추천에 도움이 돼요.")
-                        .font(.footnote)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+
+        return VStack(alignment: .leading, spacing: 0) {
+            layout {
+                Text("\(wearProgressItems.count)벌")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if !typeSize.isAccessibilitySize {
+                    Spacer(minLength: 0)
+                }
+                if unratedItems.isEmpty {
+                    Label("착용감 \(rated) / \(wearProgressItems.count)", systemImage: "checkmark.circle")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Button("착용감 추가") {
+                        .accessibilityLabel("착용감 기록 완료, \(rated)벌")
+                } else {
+                    Button {
                         presentActiveSheet(.wearFeedback)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.circle").accessibilityHidden(true)
+                            Text("착용감 \(rated) / \(wearProgressItems.count)")
+                            Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .accessibilityLabel("착용감 추가")
+                    .accessibilityValue("\(wearProgressItems.count)벌 중 \(rated)벌 기록")
                     .accessibilityIdentifier("fitmatch-add-wear-feedback")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            #if FITMATCH_QA
+            NavigationLink("옷장 분석 보기") { StyleProfileView(group: selectedComparisonGroup) }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("qa.style.closet")
+            #endif
         }
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -280,21 +309,37 @@ struct MyClosetView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 36)
                 } else {
-                    LazyVGrid(columns: gridColumns, spacing: 14) {
-                    ForEach(displayedItems) { item in
-                        NavigationLink {
-                            ClosetItemDetailView(item: item)
-                        } label: {
-                            ClosetGridCard(item: item)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
+                        ForEach(displayedItems) { item in
+                            VStack(alignment: .leading, spacing: 0) {
+                                NavigationLink {
+                                    ClosetItemDetailView(item: item)
+                                } label: {
+                                    ClosetGridCard(item: item)
+                                }
+                                .buttonStyle(.plain)
 
-                    if displayedItems.isEmpty {
-                        EmptyFilterResultView()
-                            .gridCellColumns(2)
-                            .padding(.top, 24)
-                    }
+                                Button {
+                                    presentActiveSheet(.wearItem(item.id))
+                                } label: {
+                                    Label(item.wearFeedback.comfort?.title ?? "착용감 기록하기",
+                                          systemImage: item.wearFeedback.comfort == nil ? "plus.circle" : "checkmark.circle")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("\(item.productName)의 착용감을 편집합니다.")
+                            }
+                            .frame(maxHeight: .infinity, alignment: .topLeading)
+                        }
+
+                        if displayedItems.isEmpty {
+                            EmptyFilterResultView()
+                                .gridCellColumns(gridColumns.count)
+                                .padding(.top, 24)
+                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
@@ -373,10 +418,7 @@ struct MyClosetView: View {
     }
 
     private var gridColumns: [GridItem] {
-        [
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12)
-        ]
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2)
     }
 
     private var availableComparisonGroups: [FitMatchComparisonGroup] {
@@ -468,9 +510,11 @@ private enum ClosetActiveSheet: Identifiable {
     case manualAdd
     case linkRegistration
     case wearFeedback
+    case wearItem(UUID)
 
     var id: String {
-        logName
+        if case .wearItem(let itemID) = self { return "wearItem.\(itemID)" }
+        return logName
     }
 
     var logName: String {
@@ -483,6 +527,8 @@ private enum ClosetActiveSheet: Identifiable {
             return "linkRegistration"
         case .wearFeedback:
             return "wearFeedback"
+        case .wearItem:
+            return "wearItem"
         }
     }
 }
@@ -681,42 +727,35 @@ private struct ClosetItemCard: View {
     let item: UserFit
 
     var body: some View {
-        FitMatchCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    ProductThumbnailView(
-                        imageURLString: item.imageURLStringForDisplay,
-                        category: item.category,
-                        width: 72,
-                        height: 88,
-                        cornerRadius: 16
-                    )
+        HStack(spacing: 14) {
+            ProductThumbnailView(imageURLString: item.imageURLStringForDisplay,
+                                 category: item.category, width: 68, height: 84, cornerRadius: 13)
+                .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(brandDisplayText)
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-
-                        Text(item.productName)
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                            .truncationMode(.tail)
-
-                        Text("\(item.comparisonGroup?.displayName ?? "미지정") / \(item.sizeName.fitMatchKoreanSizeDisplayName)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-                }
-
-                ClosetMeasurementGrid(item: item)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(brandDisplayText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(item.productName)
+                    .font(.subheadline.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(item.sizeName.fitMatchKoreanSizeDisplayName)
+                    .font(.subheadline.weight(.semibold))
+                Text([item.wearFeedback.comfort?.title ?? "착용감 미등록", item.wearFeedback.fit?.title]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .frame(minHeight: 44)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 
     private var brandDisplayText: String {
@@ -924,38 +963,29 @@ private struct ClosetGridCard: View {
     let item: UserFit
 
     var body: some View {
-        CardView(radius: 20, padding: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                ZStack(alignment: .topTrailing) {
-                    ProductThumbnailView(
-                        imageURLString: item.imageURLStringForDisplay,
-                        category: item.category,
-                        width: 126,
-                        height: 142,
-                        cornerRadius: 16
-                    )
-                    .frame(maxWidth: .infinity)
-
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.brandName)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Text(item.productName)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
+        VStack(alignment: .leading, spacing: 8) {
+            AtelierProductImage(imageURLString: item.imageURLStringForDisplay, category: item.category)
+                .aspectRatio(0.81, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) {
+                    Text(item.sizeName.fitMatchKoreanSizeDisplayName)
+                        .font(.caption.bold())
                         .fixedSize(horizontal: false, vertical: true)
-
-                    Text("\(item.sizeName.fitMatchKoreanSizeDisplayName) · \(item.comparisonGroup?.displayName ?? "미지정")")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color(.systemBackground), in: Capsule())
+                        .padding(8)
                 }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.brandName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(item.productName)
+                    .font(.subheadline.bold())
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }

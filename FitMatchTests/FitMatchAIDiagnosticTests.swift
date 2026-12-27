@@ -14,7 +14,8 @@ struct FitMatchAIDiagnosticTests {
 
     @Test func skipUnusableCatalogCallsButAllowUnknownPublicStyles() throws {
         let catalog = FitMatchDiscoveryCatalog.initial
-        #expect(catalog.filter { $0.features.style == nil }.count == 7)
+        // Missing an explicit style is insufficient evidence to call a paid model.
+        #expect(catalog.filter { $0.features.style == nil }.count == 21)
         #expect(catalog.filter(FitMatchDiscoveryCatalogAI.needsAutomaticClassification).isEmpty)
         let original = try #require(catalog.first)
         var item = FitMatchDiscovery.Item(id: original.id, familyID: original.familyID, shop: original.shop,

@@ -27,12 +27,16 @@ struct FitMatchDiscoveryTests {
     @Test func realCatalogUsesDistinctOfficialRetailerDestinations() throws {
         let products = FitMatchDiscoveryCatalog.initial
         #expect(Set(products.map(\.shop)) == Set(FitMatchDiscovery.Shop.allCases))
+        #expect(products.count >= 25)
+        let garmentKinds = Set(products.compactMap { FitMatchDiscovery.ShoppingTraits.from($0).garmentType })
+        #expect(garmentKinds.isSuperset(of: ["down", "fleece", "chino", "skirt", "training", "cardigan"]))
         #expect(Set(products.map(\.id)).count == products.count)
         #expect(Set(products.map(\.familyID)).count == products.count)
         for product in products {
             #expect(product.shop.familyID(of: product.url) == product.familyID)
             #expect(product.price == nil)
             #expect(product.stock == .unknown)
+            #expect(product.sizeInventory == nil)
         }
     }
 
@@ -97,13 +101,17 @@ struct FitMatchDiscoveryTests {
         let store = FitMatchDiscoveryRecentStore(defaults: defaults, namespace: "qa-tests")
         let first = UUID()
         let other = UUID()
-        let card = item("opened", shop: .zara, kind: "tee")
+        var card = item("opened", shop: .zara, kind: "tee")
+        card.sizeInventory = [.init(id: "inventory", label: "M", stock: .inStock)]
+        #expect(card.commerce(at: now).sizeInventory == card.sizeInventory)
+        #expect(card.commerce(at: now.addingTimeInterval(901)).sizeInventory == nil)
         store.record(card, owner: nil, now: now)
         store.record(card, owner: first, now: now)
         store.record(card, owner: first, now: now.addingTimeInterval(1))
         let rows = store.entries(owner: first, now: now.addingTimeInterval(1))
         #expect(rows.count == 1)
         #expect(rows[0].item.price == nil && rows[0].item.stock == .unknown)
+        #expect(rows[0].item.sizeInventory == nil)
         #expect(store.entries(owner: other, now: now).isEmpty)
         #expect(store.entries(owner: nil, now: now).isEmpty)
         let production = FitMatchDiscoveryRecentStore(defaults: defaults, namespace: "prod-tests")
@@ -247,6 +255,41 @@ extension FitMatchDiscoveryTests {
         #expect(FitMatchDiscoveryCatalog.decodeMusinsaOffer(["data": data], id: "854337") == nil)
     }
 
+    @Test func musinsaInventoryRequiresTheSameProductAndExactSizeVariants() throws {
+        let optionValues: [[String: Any]] = [
+            ["no": 11, "name": "M", "sequence": 0, "isDeleted": false],
+            ["no": 12, "name": "L", "sequence": 1, "isDeleted": false]
+        ]
+        let group: [String: Any] = ["name": "사이즈", "isDeleted": false, "optionValues": optionValues]
+        let items: [[String: Any]] = [
+            ["goodsNo": 854337, "no": 22, "optionValueNos": [12], "isDeleted": false, "activated": true],
+            ["goodsNo": 854337, "no": 21, "optionValueNos": [11], "isDeleted": false, "activated": true]
+        ]
+        func options(_ groups: [[String: Any]]) -> [String: Any] {
+            ["meta": ["result": "SUCCESS"], "data": ["basic": groups, "optionItems": items]]
+        }
+        func row(_ id: Int, variant: Int, soldOut: Bool, country: String) -> [String: Any] {
+            ["productId": id, "productVariantId": variant, "outOfStock": soldOut, "isRedirect": false,
+             "promiseFacet": ["fulfillmentCountryCode": country]]
+        }
+        func decode(_ rows: [[String: Any]], groups: [[String: Any]]) -> [FitMatchDiscovery.SizeAvailability]? {
+            FitMatchDiscoveryCatalog.decodeMusinsaSizeInventory(
+                ["meta": ["result": "SUCCESS"], "data": rows], options: options(groups), productID: "854337")
+        }
+        let medium = row(854337, variant: 21, soldOut: true, country: "KR")
+        let large = row(854337, variant: 22, soldOut: false, country: "KR")
+        #expect(decode([large, medium], groups: [group]) == [
+            .init(id: "21", label: "M", stock: .soldOut),
+            .init(id: "22", label: "L", stock: .inStock)
+        ])
+        #expect(decode([medium, row(996178, variant: 22, soldOut: false, country: "KR")],
+                       groups: [group])?.last?.stock == .unknown)
+        #expect(decode([medium, row(854337, variant: 22, soldOut: false, country: "US")],
+                       groups: [group])?.last?.stock == .unknown)
+        #expect(decode([medium, large, large], groups: [group])?.last?.stock == .unknown)
+        #expect(decode([medium, large], groups: [group, ["name": "컬러"]]) == nil)
+    }
+
     @Test func uniqloComparesOnlyPurchasableSizesOfSelectedColorAndLength() throws {
         func row(_ id: String, _ color: String, _ length: String, _ price: Int, _ sale: Int) -> [String: Any] {
             let visible = ["showFlag": true]
@@ -254,7 +297,8 @@ extension FitMatchDiscoveryTests {
             let prices: [String: Any] = ["base": ["currency": currency, "value": price],
                                          "promo": ["currency": currency, "value": sale]]
             return ["l2Id": id, "color": ["displayCode": color, "display": visible] as [String: Any],
-                    "pld": ["displayCode": length], "size": ["display": visible], "prices": prices]
+                    "pld": ["displayCode": length], "size": ["name": id, "display": visible],
+                    "prices": prices, "sales": true]
         }
         let rows = [row("A", "69", "000", 39_900, 29_900), row("B", "69", "000", 39_900, 39_900),
                     row("C", "00", "000", 14_900, 14_900), row("D", "69", "001", 12_900, 12_900)]
@@ -268,9 +312,15 @@ extension FitMatchDiscoveryTests {
         let discount = try offer("LOW_STOCK", "STOCK_OUT")
         #expect(discount.price == 29_900 && discount.stock == .inStock)
         #expect(discount.discount == .init(regular: 39_900, sale: 29_900))
+        #expect(discount.sizeInventory == [
+            .init(id: "A", label: "A", stock: .inStock),
+            .init(id: "B", label: "B", stock: .soldOut)
+        ])
         #expect(try offer("IN_STOCK", "IN_STOCK").price == nil)
         #expect(try offer("STOCK_OUT", "STOCK_OUT").stock == .soldOut)
-        #expect(try offer("STOCK_OUT", "UNKNOWN").stock == .unknown)
+        let unknown = try offer("STOCK_OUT", "UNKNOWN")
+        #expect(unknown.stock == .unknown)
+        #expect(unknown.sizeInventory?.last?.stock == .unknown)
         #expect(try offer("IN_STOCK", "IN_STOCK", color: "00").discount == nil)
     }
 
@@ -283,7 +333,8 @@ extension FitMatchDiscoveryTests {
           {"id":"800","productId":605259818,"price":49900,"sizes":[{"availability":"in_stock"}]},
           {"id":"251","productId":605259822,"price":59900,"oldPrice":79900,
            "pricing":{"price":{"value":59900,"currency":{"code":"KRW","exponent":0}}},
-           "sizes":[{"price":59900,"oldPrice":79900,"availability":"low_on_stock"}]}]}}}
+           "sizes":[{"sku":1,"name":"EU 36 (KR 29)","price":59900,"oldPrice":79900,"availability":"low_on_stock"},
+                    {"sku":2,"name":"EU 38 (KR 30)","price":59900,"oldPrice":79900,"availability":"out_of_stock"}]}]}}}
         """
         func decode(_ text: String) throws -> FitMatchDiscoveryCatalog.Offer? {
             let result = try JSONSerialization.jsonObject(with: Data(text.utf8))
@@ -293,6 +344,11 @@ extension FitMatchDiscoveryTests {
         let offer = try #require(try decode(source))
         #expect(offer.price == 59_900 && offer.stock == .inStock)
         #expect(offer.discount?.regular == 79_900)
+        #expect(offer.sizeInventory == [
+            .init(id: "1", label: "EU 36 (KR 29)", stock: .inStock),
+            .init(id: "2", label: "EU 38 (KR 30)", stock: .soldOut)
+        ])
+        #expect(try decode(source.replacingOccurrences(of: #""sku":2"#, with: #""sku":1"#))?.sizeInventory == nil)
         #expect(try decode(source.replacingOccurrences(of: "251", with: "800")) == nil)
         #expect(try decode(source.replacingOccurrences(of: "605259822", with: "605255603")) == nil)
         #expect(try decode(source.replacingOccurrences(of: "low_on_stock", with: "out_of_stock"))?.stock == .soldOut)

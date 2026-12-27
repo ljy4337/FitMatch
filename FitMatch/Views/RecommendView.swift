@@ -4,6 +4,7 @@ import SwiftData
 @MainActor
 struct RecommendView: View {
     var onLogout: (() -> Void)?
+    @Binding var productFromHome: FitMatchDiscovery.Item?
     let onCompare: (String) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -11,17 +12,30 @@ struct RecommendView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Query private var closet: [UserFit]
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var history: [RecommendationHistory]
-    #if FITMATCH_QA
     @EnvironmentObject private var model: FitMatchDiscoveryModel
     private var selectedShop: FitMatchDiscovery.Shop? {
         get { model.selectedShop }
         nonmutating set { model.selectedShop = newValue }
     }
-    #else
-    @StateObject private var model = FitMatchDiscoveryModel()
-    @State private var selectedShop: FitMatchDiscovery.Shop?
-    #endif
     @State private var activeSheet: Sheet?
+    @State private var order: Order = .recommended
+    @State private var favoritesOnly = false
+    @ObservedObject private var favorites = FavoriteProductStore.shared
+
+    private enum Order: String, CaseIterable {
+        case recommended = "추천순", low = "낮은 가격순", high = "높은 가격순"
+    }
+
+    private func display(_ picks: [FitMatchDiscovery.Pick]) -> [FitMatchDiscovery.Pick] {
+        let visible = favoritesOnly ? picks.filter { favorites.isFavorite($0.item.url.absoluteString) } : picks
+        guard order != .recommended else { return visible }
+        // The unconditional price is the comparable price. Keep unknowns last.
+        return visible.sorted {
+            guard let left = $0.item.price else { return false }
+            guard let right = $1.item.price else { return true }
+            return order == .low ? left < right : left > right
+        }
+    }
     @State private var pendingComparison: (owner: UUID, url: String)?
     @State private var isTopChromeVisible = true
 
@@ -32,6 +46,7 @@ struct RecommendView: View {
                 .padding(20)
                 .padding(.bottom, 112)
             }
+            .refreshable { await model.refreshOffers(force: true) }
             .contentMargins(.top, FitMatchTopChromeMetrics.height, for: .scrollContent)
             .hidesBottomTabBarOnScroll(tab: .recommend, topChrome: $isTopChromeVisible)
 
@@ -40,11 +55,11 @@ struct RecommendView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 18)
                     .padding(.bottom, 12)
-                    .background(Color(.systemGroupedBackground))
+                    .background(Color(.systemBackground))
             }
             .zIndex(1)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(.systemBackground))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
@@ -71,16 +86,23 @@ struct RecommendView: View {
                 #endif
                 case .recent(let owner):
                     recentProducts(owner: owner)
-                case .product(let item, let owner):
-                    productDetail(item, owner: owner)
+                case .product(let item, let owner, let reason):
+                    productDetail(item, owner: owner, reason: reason)
                 }
             }
         }
+        .onChange(of: productFromHome?.id, initial: true) { _, _ in
+            guard let item = productFromHome else { return }
+            productFromHome = nil
+            guard let owner = authSession.authenticatedUserID else { return }
+            activeSheet = .product(item, owner: owner, reason: nil)
+        }
         .onChange(of: authSession.authenticatedUserID) { _, _ in
-            #if FITMATCH_QA
+            productFromHome = nil
             selectedShop = nil
-            #endif
             pendingComparison = nil
+            favoritesOnly = false
+            order = .recommended
             activeSheet = nil
         }
     }
@@ -93,7 +115,9 @@ struct RecommendView: View {
             shop: selectedShop
         )
 
-        return LazyVStack(alignment: .leading, spacing: 20) {
+        let recent = display(feed.recent)
+        let taste = display(feed.taste)
+        return LazyVStack(alignment: .leading, spacing: 16) {
             #if FITMATCH_QA
             VStack(alignment: .leading, spacing: 8) {
                 heading
@@ -111,32 +135,38 @@ struct RecommendView: View {
             shopFilters
             #endif
 
-            if !feed.recent.isEmpty {
+            if favoritesOnly && recent.isEmpty && taste.isEmpty {
+                ContentUnavailableView {
+                    Label("저장한 추천 상품이 없어요", systemImage: "heart")
+                } actions: {
+                    Button("전체 추천 보기") { favoritesOnly = false; selectedShop = nil }
+                }
+            }
+            if !recent.isEmpty {
                 let anchor = feed.anchorName.map { "\($0)와 비슷한 상품" }
                 productSection(
                     title: "최근 본 옷과 비슷해요",
                     subtitle: anchor,
                     subtitleID: "discovery.recent.anchor",
-                    picks: feed.recent
+                    picks: recent, showsOrder: true
                 )
             }
-            if !feed.taste.isEmpty {
-                if !feed.recent.isEmpty { Divider() }
+            if !taste.isEmpty {
+                if !recent.isEmpty { Divider() }
                 productSection(
                     title: feed.hasSignals ? "취향에 맞는 상품" : "쇼핑몰별 둘러보기",
                     subtitle: feed.highlights,
                     subtitleID: "discovery.taste.highlights",
-                    picks: feed.taste
+                    picks: taste, showsOrder: recent.isEmpty
                 )
             }
-            if feed.recent.isEmpty && feed.taste.isEmpty {
+            if !favoritesOnly && recent.isEmpty && taste.isEmpty {
                 emptyFeed
             }
         }
     }
 
     private var heading: some View {
-        #if FITMATCH_QA
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 headingTitle.fixedSize()
@@ -148,44 +178,8 @@ struct RecommendView: View {
                 headingActions
             }
         }
-        #else
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 8))
-
-        return layout {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("추천")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("discovery.title")
-                Text("요즘 관심 있는 스타일을 모았어요.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-            Button {
-                guard let owner = authSession.authenticatedUserID else { return }
-                activeSheet = .recent(owner)
-            } label: {
-                Label("최근 본 옷", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 9)
-                    .frame(minHeight: 44)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 9)
-                            .strokeBorder(Color(.separator).opacity(0.35))
-                    }
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("discovery.recent")
-        }
-        #endif
     }
 
-    #if FITMATCH_QA
     private var headingTitle: some View {
         Text("추천")
             .font(.largeTitle.bold())
@@ -193,24 +187,31 @@ struct RecommendView: View {
             .accessibilityIdentifier("discovery.title")
     }
 
-    private var headingActions: some View {
+    @ViewBuilder private var headingActions: some View {
         Button {
             guard let owner = authSession.authenticatedUserID else { return }
             activeSheet = .recent(owner)
         } label: {
-            Label("최근 본 옷", systemImage: "clock.arrow.circlepath")
+            Label("최근 본 옷", systemImage: "clock.arrow.circlepath").labelStyle(.iconOnly)
                 .font(.subheadline.weight(.medium))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("discovery.recent")
+        .frame(minWidth: 44, minHeight: 44)
+        Button { favoritesOnly.toggle() } label: {
+            Image(systemName: favoritesOnly ? "heart.fill" : "heart")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("관심 상품만 보기")
+        .accessibilityAddTraits(favoritesOnly ? .isSelected : [])
+        .accessibilityIdentifier("discovery.favorites")
     }
-    #endif
 
     private var shopFilters: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: 16) {
                 shopFilter(nil, title: "전체")
                 ForEach(FitMatchDiscovery.Shop.allCases) { shop in
                     shopFilter(shop, title: shop.title)
@@ -229,18 +230,11 @@ struct RecommendView: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(isSelected ? Color(.systemBackground) : Color.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                #if FITMATCH_QA
-                .background(isSelected ? Color.primary : Color(.secondarySystemGroupedBackground), in: Capsule())
-                #else
-                .background(
-                    isSelected ? Color.primary : Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 8)
-                )
-                #endif
-                .frame(minHeight: 44)
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .overlay(alignment: .bottom) {
+                    if isSelected { Rectangle().frame(height: 2).accessibilityHidden(true) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -252,15 +246,29 @@ struct RecommendView: View {
         title: String,
         subtitle: String?,
         subtitleID: String,
-        picks: [FitMatchDiscovery.Pick]
+        picks: [FitMatchDiscovery.Pick], showsOrder: Bool
     ) -> some View {
         let column = GridItem(.flexible(minimum: 0), spacing: 10, alignment: .top)
         return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text(title).font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if showsOrder {
+                        Spacer()
+                        Menu {
+                            Picker("상품 정렬", selection: $order) {
+                                ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            Label(order.rawValue, systemImage: "arrow.up.arrow.down")
+                                .font(.caption.weight(.medium)).frame(minHeight: 44)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("discovery.sort")
+                    }
+                }
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.footnote)
@@ -278,7 +286,7 @@ struct RecommendView: View {
                     let owner = authSession.authenticatedUserID
                     TasteDiscoveryProductCard(item: pick.item, reason: pick.reason, loading: model.isLoading) {
                         guard let owner, authSession.authenticatedUserID == owner else { return }
-                        activeSheet = .product(pick.item, owner: owner)
+                        activeSheet = .product(pick.item, owner: owner, reason: pick.reason)
                     } onShopOpened: {
                         guard let owner, authSession.authenticatedUserID == owner else { return }
                         model.recordView(pick.item, owner: owner)
@@ -371,8 +379,8 @@ struct RecommendView: View {
         }
     }
 
-    private func productDetail(_ item: FitMatchDiscovery.Item, owner: UUID) -> some View {
-        TasteDiscoveryDetail(item: model.detailItem(item)) {
+    private func productDetail(_ item: FitMatchDiscovery.Item, owner: UUID, reason: String? = nil) -> some View {
+        TasteDiscoveryDetail(item: model.detailItem(item), reason: reason) {
             guard authSession.authenticatedUserID == owner else { return }
             pendingComparison = (owner, item.url.absoluteString)
             activeSheet = nil
@@ -402,7 +410,7 @@ struct RecommendView: View {
         case intent(UUID)
         #endif
         case recent(UUID)
-        case product(FitMatchDiscovery.Item, owner: UUID)
+        case product(FitMatchDiscovery.Item, owner: UUID, reason: String?)
 
         var id: String {
             switch self {
@@ -410,7 +418,7 @@ struct RecommendView: View {
             case .intent(let owner): "intent.\(owner)"
             #endif
             case .recent(let owner): "recent.\(owner)"
-            case .product(let item, let owner): "product.\(owner).\(item.id)"
+            case .product(let item, let owner, _): "product.\(owner).\(item.id)"
             }
         }
     }
@@ -430,33 +438,28 @@ private struct TasteDiscoveryProductCard: View {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 0) {
                     TasteDiscoveryPhoto(item: item)
-                    #if FITMATCH_QA
                         .clipShape(RoundedRectangle(cornerRadius: 16))
-                    #endif
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.shop.title)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Text(item.name)
                             .font(.subheadline.weight(.semibold))
-                            #if FITMATCH_QA
                             .lineLimit(2...)
-                            #endif
                             .fixedSize(horizontal: false, vertical: true)
                         TasteDiscoveryPrice(item: item, loading: loading)
                             .padding(.top, 2)
                     }
-                    #if FITMATCH_QA
                     .padding(.horizontal, 4).padding(.top, 10)
-                    #else
-                    .padding(9)
-                    #endif
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("discovery.product.\(item.id)")
+            .overlay(alignment: .topTrailing) {
+                DiscoveryHeart(item: item).padding(4)
+            }
 
             let preference = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
@@ -480,11 +483,7 @@ private struct TasteDiscoveryProductCard: View {
                 .accessibilityLabel("\(item.name) 쇼핑몰에서 보기")
                 .accessibilityIdentifier("discovery.shop.link.\(item.id)")
             }
-            #if FITMATCH_QA
             .padding(.horizontal, 4)
-            #else
-            .padding(.horizontal, 9)
-            #endif
 
             if let reason, !reason.isEmpty {
                 Text(reason)
@@ -492,28 +491,29 @@ private struct TasteDiscoveryProductCard: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    #if FITMATCH_QA
                     .lineSpacing(2)
                     .padding(.horizontal, 4)
                     .padding(.bottom, 10)
-                    #else
-                    .padding(.vertical, 5)
-                    .padding(.horizontal, 7)
-                    .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 5))
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
-                    #endif
             }
         }
-        #if !FITMATCH_QA
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color(.separator).opacity(0.26))
-                .allowsHitTesting(false)
+    }
+}
+
+private struct DiscoveryHeart: View {
+    let item: FitMatchDiscovery.Item
+    @ObservedObject private var store = FavoriteProductStore.shared
+
+    var body: some View {
+        let saved = store.isFavorite(item.url.absoluteString)
+        Button { _ = store.toggle(item.url.absoluteString) } label: {
+            Image(systemName: saved ? "heart.fill" : "heart")
+                .font(.body.weight(.medium)).frame(width: 32, height: 32)
+                .background(.regularMaterial, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
-    #endif
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.name + (saved ? " 관심 해제" : " 관심 등록"))
+        .accessibilityIdentifier("discovery.favorite." + item.id)
     }
 }
 
@@ -530,46 +530,64 @@ private struct TasteDiscoveryPhoto: View {
                 cornerRadius: 0
             )
         }
-        #if FITMATCH_QA
         .aspectRatio(0.82, contentMode: .fit)
-        #else
-        .aspectRatio(1.18, contentMode: .fit)
-        #endif
         .accessibilityHidden(true)
     }
 }
 
-private struct TasteDiscoveryPrice: View {
+struct TasteDiscoveryPrice: View {
     let item: FitMatchDiscovery.Item
     var loading = false
     var detail = false
 
+    private var percentage: Int? {
+        guard let offer = item.discount, !offer.conditional, offer.regular > offer.sale,
+              offer.sale > 0 else { return nil }
+        let difference = offer.regular - offer.sale
+        guard difference <= Int.max / 100 else { return nil }
+        return difference * 100 / offer.regular
+    }
+
+    private var amount: Int? { item.discount?.sale ?? item.price }
+    private var price: String {
+        amount == nil && loading ? "가격 확인 중" : TasteDiscoveryPresentation.price(amount)
+    }
+    private var spokenPrice: String {
+        guard let offer = item.discount else { return price }
+        return (offer.conditional ? "조건부 할인가 " : "할인가 ") + price
+    }
+    private var currentPrice: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if let percentage, percentage > 0 {
+                Text(String(percentage) + "%").foregroundStyle(.red).accessibilityHidden(true)
+            }
+            Text(item.discount?.conditional == true ? "조건부 " + price : price)
+        }
+        .font(amount == nil ? Font.subheadline.weight(.medium) : Font.headline)
+        .foregroundStyle(amount == nil ? Color.secondary : Color.primary)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(spokenPrice)
+        .accessibilityIdentifier(detail ? "discovery.detail.price" : "discovery.price.\(item.id)")
+    }
+
     var body: some View {
-        let discount = item.discount
-        let amount = discount?.sale ?? item.price
-        let price = amount == nil && loading ? "가격 확인 중" : TasteDiscoveryPresentation.price(amount)
-        let conditional = discount?.conditional == true
         VStack(alignment: .leading, spacing: 2) {
-            if let discount {
+            if let discount = item.discount {
                 let regular = TasteDiscoveryPresentation.price(discount.regular)
                 Text(regular)
-                    .strikethrough(!conditional)
+                    .strikethrough(!discount.conditional)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("정가 \(regular)")
+                    .accessibilityLabel("정가 " + regular)
             }
-            Text(conditional ? "조건부 \(price)" : price)
-                .font(amount == nil ? .subheadline.weight(.medium) : .headline)
-                .foregroundStyle(amount == nil ? Color.secondary : Color.primary)
-                .accessibilityLabel(discount == nil ? price : (conditional ? "조건부 할인가 \(price)" : "할인가 \(price)"))
-                .accessibilityIdentifier(detail ? "discovery.detail.price" : "discovery.price.\(item.id)")
+            currentPrice
         }
         .monospacedDigit()
         .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct TasteDiscoveryStock: View {
+struct TasteDiscoveryStock: View {
     let item: FitMatchDiscovery.Item
     var loading = false
 
@@ -589,13 +607,15 @@ private struct TasteDiscoveryStock: View {
 
 private struct TasteDiscoveryDetail: View {
     let item: FitMatchDiscovery.Item
+    let reason: String?
     let onCompare: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                TasteDiscoveryPhoto(item: item)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                AtelierProductImage(imageURLString: item.imageURL, category: item.category)
+                    .aspectRatio(1.14, contentMode: .fit)
+                    .overlay(alignment: .topTrailing) { DiscoveryHeart(item: item).padding(8) }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.shop.title)
                         .font(.footnote.weight(.semibold))
@@ -619,27 +639,56 @@ private struct TasteDiscoveryDetail: View {
                     }
                 }
 
-                Button("사이즈 비교", action: onCompare)
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("discovery.detail.compare")
+                if let options = item.sizeInventory, !options.isEmpty {
+                    Divider()
+                    Text("옵션별 온라인 재고").font(.headline)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96))], spacing: 8) {
+                        ForEach(options) { size in
+                            VStack(spacing: 4) {
+                                Text(size.label).font(.subheadline.bold())
+                                Text(size.stock.title).font(.caption)
+                                    .foregroundStyle(size.stock == .inStock ? Color.primary : .secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 56)
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    .accessibilityIdentifier("discovery.detail.inventory")
+                } else if item.stock == .inStock {
+                    Text("상품 기준 재고예요. 사이즈별 재고는 쇼핑몰에서 확인해 주세요.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let reason, !reason.isEmpty {
+                    Divider()
+                    Text("추천 이유").font(.headline)
+                    Text(reason).font(.subheadline).accessibilityIdentifier("discovery.detail.reason")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(18)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(.systemBackground))
         .navigationTitle("상품 상세")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            Link(destination: item.url) {
-                Label("쇼핑몰에서 보기", systemImage: "arrow.up.right")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color(.systemBackground))
-                    .frame(maxWidth: .infinity, minHeight: 47)
-                    .background(Color.primary, in: RoundedRectangle(cornerRadius: 10))
+            HStack(spacing: 10) {
+                Link(destination: item.url) {
+                    Label("쇼핑몰", systemImage: "arrow.up.right")
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15))
+                }
+                .accessibilityIdentifier("discovery.detail.shop")
+                Button(action: onCompare) {
+                    Text("내 사이즈 찾기")
+                        .foregroundStyle(Color(.systemBackground))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(Color.primary, in: RoundedRectangle(cornerRadius: 15))
+                }
+                .accessibilityIdentifier("discovery.detail.compare")
             }
+            .font(.subheadline.bold())
             .buttonStyle(.plain)
-            .accessibilityIdentifier("discovery.detail.shop")
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(.regularMaterial)

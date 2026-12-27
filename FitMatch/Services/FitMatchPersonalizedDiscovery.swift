@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import Foundation
 
 extension FitMatchDiscovery {
@@ -24,6 +23,7 @@ extension FitMatchDiscovery {
         var id: String { pick.id }
     }
 
+    #if FITMATCH_QA
     struct Diagnostics {
         let catalogCount: Int
         let profile: FitMatchTasteProfile
@@ -37,6 +37,8 @@ extension FitMatchDiscovery {
         var generatedAt: Date { profile.generatedAt }
     }
 
+    #endif
+
     private struct ScoredSignal {
         let similarity: Double
         let description: String?
@@ -44,13 +46,43 @@ extension FitMatchDiscovery {
         let weight: Double
     }
 
-    /// Rule-based 50/32/18 is retained in feed(items:signals:). This policy
-    /// ranks the same catalog and lets verified public styles fill unknowns.
+    #if FITMATCH_QA
     static func personalizedRanking(
         items: [Item], signals: [ShoppingSignal], shop: Shop? = nil,
-        recentName: String? = nil, now: Date = .now,
-        feedback: ShoppingTarget? = nil, analysis: ShoppingAggregate.Answer? = nil,
-        aggregate: ShoppingAggregate? = nil
+        recentName: String? = nil, now: Date = .now, feedback: ShoppingTarget? = nil,
+        analysis: ShoppingAggregate.Answer?, aggregate: ShoppingAggregate?
+    ) -> Ranking {
+        let verified = analysis.flatMap { aggregate?.validate($0) }
+        let multiple = (aggregate?.recent.filter { $0.distinct >= 2 }.count ?? 0) > 1
+        return personalizedRanking(items: items, signals: signals, shop: shop, recentName: recentName,
+                                   now: now, feedback: feedback) { traits in
+            guard let verified, let target = verified.target, target.matches(traits) else { return nil }
+            let fitMatch = verified.preferredFit.map { fit in
+                traits.designFit == fit && signals.contains {
+                    $0.source == .goodFit && $0.traits.category == traits.category && $0.actualFit?.rawValue == fit
+                }
+            } ?? false
+            let shift = verified.longTerm.map { $0 != target.type } ?? false
+            guard fitMatch || multiple || shift else { return nil }
+            return fitMatch
+                ? "AI · 최근 관심사와 잘 맞던 옷의 핏을 함께 반영했어요."
+                : "AI · 최근 관심을 보인 " + target.title + " 유형이에요."
+        }
+    }
+    #endif
+
+    /// Ranking based exclusively on device-local evidence and retailer offers.
+    static func personalizedRanking(
+        items: [Item], signals: [ShoppingSignal], shop: Shop? = nil,
+        recentName: String? = nil, now: Date = .now, feedback: ShoppingTarget? = nil
+    ) -> Ranking {
+        personalizedRanking(items: items, signals: signals, shop: shop, recentName: recentName,
+                            now: now, feedback: feedback, qaExplanation: nil)
+    }
+
+    private static func personalizedRanking(
+        items: [Item], signals: [ShoppingSignal], shop: Shop?, recentName: String?, now: Date,
+        feedback: ShoppingTarget?, qaExplanation: ((ShoppingTraits) -> String?)?
     ) -> Ranking {
         var buckets: [ShoppingSignal.Source: [(ShoppingSignal, Double)]] = [:]
         for source in ShoppingSignal.Source.allCases {
@@ -80,9 +112,6 @@ extension FitMatchDiscovery {
             if let reason { exclusions[reason, default: 0] += 1; return nil }
             return item
         }
-        // Apply only a validated interaction. A single repeated signal already contributed to the base score.
-        let verified = analysis.flatMap { aggregate?.validate($0) }
-        let multiple = (aggregate?.recent.filter { $0.distinct >= 2 }.count ?? 0) > 1
         let hasChoice = feedback.map { target in eligible.contains { target.matches(.from($0)) } } ?? false
         let anchor = hasChoice ? nil : buckets[.view]?.first?.0
         var recent: [ScoredProduct] = []
@@ -95,21 +124,10 @@ extension FitMatchDiscovery {
                 row = ScoredProduct(pick: Pick(item: item, reason: "선택한 관심사 · " + feedback.title),
                                     contributions: base.contributions, availability: base.availability)
                 row.feedbackDelta = feedback.bonus
-            } else if feedback == nil, let verified, let target = verified.target, target.matches(traits) {
-                let fitMatch = verified.preferredFit.map { fit in
-                    traits.designFit == fit && signals.contains {
-                        $0.source == .goodFit && $0.traits.category == traits.category && $0.actualFit?.rawValue == fit
-                    }
-                } ?? false
-                let shift = verified.longTerm.map { $0 != target.type } ?? false
-                if fitMatch || multiple || shift {
-                    let reason = fitMatch
-                        ? "AI · 최근 관심사와 잘 맞던 옷의 핏을 함께 반영했어요."
-                        : "AI · 최근 관심을 보인 " + target.title + " 유형이에요."
-                    row = ScoredProduct(pick: Pick(item: item, reason: reason),
-                                        contributions: base.contributions, availability: base.availability)
-                    row.aiDelta = ShoppingPolicy.experimentBonus
-                }
+            } else if feedback == nil, let reason = qaExplanation?(traits) {
+                row = ScoredProduct(pick: Pick(item: item, reason: reason),
+                                    contributions: base.contributions, availability: base.availability)
+                row.aiDelta = ShoppingPolicy.experimentBonus
             }
             if let anchor, anchor.traits.category == traits.category,
                match(anchor, candidate: traits).similarity >= 0.54 {
@@ -258,4 +276,3 @@ extension FitMatchDiscovery {
         return result
     }
 }
-#endif

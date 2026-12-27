@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if FITMATCH_QA
 struct PersonalSizePresentation {
     enum NextAction: Equatable {
         case addGarment, checkMeasurements
@@ -214,11 +213,31 @@ struct PersonalSizeCard: View {
                 purchaseCard(pick)
                 PersonalSizePreviewCard(preview: .init(snapshot: snapshot, pick: pick), imageURL: imageURL)
                     .id(snapshot.requestId)
+                Divider()
+                Button { showEvidence = true } label: {
+                    HStack {
+                        if highlight != nil {
+                            Label(onDeviceInsight ? "FitMatch AI 옷장 분석" : "FitMatch AI 비교 포인트", systemImage: "sparkles")
+                                .accessibilityIdentifier("personal-ai-focus")
+                        } else {
+                            Label("추천 근거 자세히 보기", systemImage: "ruler")
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.bold())
+                    }
+                    .font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("personal-size-evidence")
+                .buttonStyle(.plain)
             }
             .sheet(isPresented: $showEvidence) {
                 NavigationStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
+                            Text(presentation.purchaseTitle).font(.title2.bold())
+                            Text(presentation.explanation).font(.subheadline)
+                            if let note = presentation.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                            Divider()
                             if let links = snapshot.matches, !links.isEmpty {
                                 Text("내 옷별로 가장 가까운 사이즈").font(.headline)
                                 matchRows(links)
@@ -242,10 +261,10 @@ struct PersonalSizeCard: View {
     }
 
     private func purchaseCard(_ pick: PersonalSizeSnapshot.Result) -> some View {
-        FitMatchCard(shadowRadius: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+        Group {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(presentation.purchaseTitle)
-                    .font(.title.weight(.heavy))
+                    .font(.title.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("personal-size-decision")
                 Text(presentation.explanation)
@@ -258,22 +277,6 @@ struct PersonalSizeCard: View {
                         .font(.subheadline.bold()).buttonStyle(.plain).frame(minHeight: 44)
                         .accessibilityIdentifier("personal-size-rate")
                 }
-                Divider().padding(.top, 6)
-                Button { showEvidence = true } label: {
-                    HStack {
-                        if highlight != nil {
-                            Label(onDeviceInsight ? "FitMatch AI 옷장 분석" : "FitMatch AI 비교 포인트", systemImage: "sparkles")
-                                .accessibilityIdentifier("personal-ai-focus")
-                        } else {
-                            Label("추천 근거 자세히 보기", systemImage: "ruler")
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.bold())
-                    }
-                    .font(.headline).frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("personal-size-evidence")
-                .buttonStyle(.plain)
                 if let highlight {
                     Text(highlight)
                     if let alternative = snapshot.fitAlternative { Text(alternative).bold() }
@@ -493,164 +496,6 @@ struct PersonalSizeCard: View {
     }
 }
 
-#else
-struct PersonalSizeCard: View {
-    let snapshot: PersonalSizeSnapshot
-    var highlight: String? = nil
-    @State private var showEvidence = false
-    @State private var showSizes = false
-
-    var body: some View {
-        FitMatchCard {
-            VStack(alignment: .leading, spacing: 15) {
-                if let selection = snapshot.selection {
-                    if highlight != nil {
-                        Label("FitMatch AI", systemImage: "sparkles").font(.subheadline.bold())
-                            .accessibilityIdentifier("personal-ai-focus")
-                    }
-                    Text("\(selection.label) 사이즈를 추천해요")
-                        .font(.title2.weight(.heavy))
-                        .accessibilityIdentifier("personal-size-decision")
-                    Text(basis).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(highlight ?? snapshot.briefing(focus: nil) ?? reason)
-                        if let tradeoff = snapshot.sizeTradeoff {
-                            Text(tradeoff)
-                        }
-                    }.lineSpacing(3)
-                    let warnings = selection.metrics.filter(\.warning)
-                    if !warnings.isEmpty {
-                        Label(warnings.map { snapshot.caution(for: $0) }.joined(separator: " "),
-                              systemImage: "exclamationmark.triangle")
-                            .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                    }
-                    if let alternative = snapshot.fitAlternative {
-                        Text(alternative).font(.footnote)
-                    }
-                    Divider()
-                } else {
-                    Text("기준 옷 선택이 필요해요").font(.title3.bold())
-                    Text(reason).font(.subheadline).foregroundStyle(.secondary)
-                }
-                if !snapshot.results.isEmpty {
-                    DisclosureGroup("다른 사이즈 확인", isExpanded: $showSizes) {
-                        if let links = snapshot.matches, !links.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("내 옷별로 가장 가까운 사이즈").bold()
-                                ForEach(links) { match in
-                                    if let item = snapshot.garments.first(where: { $0.id == match.id }),
-                                       let size = snapshot.sizes.first(where: { $0.id == match.sizeId }) {
-                                        HStack(alignment: .firstTextBaseline) {
-                                            Text(item.caption)
-                                            Spacer()
-                                            Text(size.label).bold().fixedSize(horizontal: true, vertical: false)
-                                        }
-                                    }
-                                }
-                                Divider()
-                            }.padding(.vertical, 10)
-                        }
-                        ForEach(snapshot.sizes) { size in
-                            if let row = snapshot.results.first(where: { $0.id == size.id }) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Text(row.label).bold()
-                                        if row.id == snapshot.selectedSizeId {
-                                            Text(snapshot.status == .recommended ? "추천" : "실측 추천")
-                                                .font(.caption.bold())
-                                        } else if snapshot.status == .tie && row.ranking == 1 {
-                                            Text("공동 1순위").font(.caption)
-                                        }
-                                        Spacer()
-                                        Text("유사도 \(row.score)점").monospacedDigit()
-                                    }
-                                    Text(row.metrics.map(\.summary).joined(separator: " · "))
-                                        .foregroundStyle(.secondary).font(.footnote)
-                                }
-                                .padding(.vertical, 8)
-                            }
-                        }
-                    }
-                }
-                if !snapshot.garments.isEmpty {
-                    DisclosureGroup("추천 근거 자세히 보기", isExpanded: $showEvidence) {
-                        details
-                    }
-                }
-            }
-            .font(.subheadline.weight(.medium))
-            .tint(.primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var basis: String {
-        let group = FitMatchComparisonGroup(rawValue: snapshot.groupCode)?.displayName ?? "옷"
-        let source = snapshot.status == .recommended ? "잘 맞는" : "내"
-        let note = snapshot.status == .reference ? " · 실측 기준" : " 기준"
-        return "\(source) \(group) \(snapshot.used.count)벌\(note)"
-    }
-
-    private var reason: String {
-        let count = snapshot.used.count
-        let group = FitMatchComparisonGroup(rawValue: snapshot.groupCode)?.displayName ?? "옷"
-        switch snapshot.status {
-        case .recommended, .reference:
-            if count == 1 { return "잘 맞는 \(group) 한 벌과 치수가 가장 가까워요." }
-            return "내 \(group) \(count)벌과 비교했을 때 전체적으로 치수 차이가 가장 작아요."
-        case .dispersed: return "보유한 옷의 실측 차이가 커요. 원하는 핏에 가까운 옷을 골라 주세요."
-        case .tie: return "두 가지 이상 사이즈가 같은 거리로 가까워요. 다른 사이즈에서 부위별 차이를 확인해 보세요."
-        case .mixedFit: return "착용 핏이 서로 다르거나 일부만 입력되어 있어요. 원하는 핏의 옷을 골라 주세요."
-        case .unratedSingle: return "비교할 수 있는 한 벌의 착용감을 아직 몰라요. 잘 맞는 옷이라면 옷장에서 알려 주세요."
-        case .missingCore: return "모든 사이즈에서 같은 기준으로 확인한 핵심 치수가 부족해요."
-        case .noGarments: return "같은 종류의 옷을 등록하거나 실측을 직접 입력해 주세요."
-        case .largeDifference: return "가장 가까운 사이즈도 차이가 큰 부위가 있어요. 다른 사이즈에서 차이를 확인해 보세요."
-        case .directionOnly:
-            let ratings = Set(snapshot.garments.compactMap(\.comfort))
-            if ratings == [.small] { return "작게 느낀 옷만 있어요. 답답했던 부위가 더 여유로운지 확인해 보세요." }
-            if ratings == [.large] { return "크게 느낀 옷만 있어요. 남았던 부위가 더 작은지 확인해 보세요." }
-            return "작거나 크게 느낀 옷만 있어요. 어느 부위가 달랐는지 직접 비교해 보세요."
-        }
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let row = snapshot.selection {
-                Text("치수 유사도 \(row.score)점 · 공통 실측 \(row.metrics.count)개").bold()
-                Text("모든 사이즈에 같은 실측 기준을 적용했어요. 점수는 치수가 가까운 정도를 나타내요.")
-                ForEach(row.metrics) { m in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(m.title).bold()
-                        Text("내 옷 기준 \(m.center.cm) → 상품 \(m.target.cm) cm")
-                        Text("내 옷 범위 \(m.lo.cm)~\(m.hi.cm) cm · 가중치 \(m.weight.cm)")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Divider()
-            Text(snapshot.selection == nil ? "검토한 내 옷" : "추천에 사용한 내 옷").bold()
-            ForEach(snapshot.used) { item in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text([item.name, item.size].compactMap { $0 }.joined(separator: " · "))
-                    Text([item.comfort?.title ?? "착용감 미선택", item.fit?.title ?? "핏 미선택"].joined(separator: " · "))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            ForEach(snapshot.excluded) { exclusion in
-                if let item = snapshot.garments.first(where: { $0.id == exclusion.id }) {
-                    Text("\(item.name ?? "내 옷") · 제외 (\(exclusion.title))")
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .font(.footnote)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 12)
-    }
-}
-
-#endif
 extension PersonalSizeSnapshot.Garment {
     var caption: String {
         let parts = [name, size].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -666,9 +511,7 @@ extension PersonalSizeSnapshot {
         guard let pick = selection else { return nil }
         let metrics = focus?.compactMap { code in pick.metrics.first { $0.code == code } } ?? pick.metrics
         guard !metrics.isEmpty else { return nil }
-        #if FITMATCH_QA
         if focus != nil { return purchaseBriefing(for: pick, metrics: metrics) }
-        #endif
         let support = supporting
         let count = usedIds.count
         let majority = support.count * 2 > count && count > 1
@@ -710,25 +553,16 @@ extension PersonalSizeSnapshot {
                 }
             } else {
                 if count > 1 && facts.isEmpty {
-                    #if FITMATCH_QA
                     let reason = balance != nil ? "내 옷 \(count)벌의 실측 분포를 고려해 \(pick.label) 사이즈를 골랐어요."
                         : "\(count)벌의 실측을 종합하면 \(pick.label) 쪽이 가장 가까워요."
                     facts.append(reason)
-                    #else
-                    facts.append("\(count)벌의 실측을 종합하면 \(pick.label) 쪽이 가장 가까워요.")
-                    #endif
                 }
-                #if FITMATCH_QA
                 facts.append("비교에 사용한 \(PersonalSizePresentation(snapshot: self).comparisonBasis) 기준으로 \(metric.differenceSentence)")
-                #else
-                facts.append("내 옷 기준 " + metric.summary)
-                #endif
             }
         }
         return facts.joined(separator: " ")
     }
 
-    #if FITMATCH_QA
     var shoulderCaution: String? {
         guard let pick = selection,
               let shoulder = pick.metrics.first(where: { $0.code == "shoulder_width" && $0.warning })
@@ -806,7 +640,6 @@ extension PersonalSizeSnapshot {
         }
         return advice.joined(separator: " ")
     }
-    #endif
 
     var fitAlternative: String? {
         guard let pick = selection, let matches, let preferred = used.first?.fit,
@@ -846,26 +679,6 @@ extension PersonalSizeSnapshot {
     }
 }
 
-#if !FITMATCH_QA
-extension PersonalSizeSnapshot {
-    func caution(for metric: Metric) -> String {
-        guard let selectedSizeId else { return metric.summary }
-        let facts = used.compactMap { item in
-            item.measurements.first { $0.sizeId == selectedSizeId && $0.code == metric.code && $0.basis == metric.basis }?.owned
-        }
-        guard facts.count == usedIds.count else { return metric.summary }
-        if metric.code == "shoulder_width", metric.target == metric.hi, facts.count > 1 {
-            return "어깨는 내 옷 중 가장 넓은 옷과 같아요."
-        }
-        if metric.code == "back_length" && metric.delta < 0 && facts.count > 1 {
-            let longer = facts.filter { $0 > metric.target }.count
-            return "뒷기장은 내 옷 \(facts.count)벌 중 \(longer)벌보다 짧아요."
-        }
-        return "내 옷 기준 " + metric.summary
-    }
-}
-
-#endif
 private extension PersonalSizeSnapshot.Exclusion {
     var title: String {
         switch reason {
@@ -896,7 +709,6 @@ extension Double {
     var cm: String { formatted(.number.precision(.fractionLength(0...2))) }
 }
 
-#if FITMATCH_QA
 extension PersonalSizeSnapshot.Garment {
     func comparableEvidence(for metric: PersonalSizeSnapshot.Metric, size: UUID) -> PersonalSizeSnapshot.Evidence? {
         measurements.first {
@@ -985,47 +797,6 @@ extension PersonalSizeSnapshot.Metric {
     }
 }
 
-#else
-extension PersonalSizeSnapshot.Metric {
-    var title: String {
-        switch code {
-        case "chest_width": "가슴단면"
-        case "chest_circumference": "가슴둘레"
-        case "back_length": "뒷기장"
-        case "front_length_shoulder_to_hem": "앞기장"
-        case "total_length","source_total_length": "총장"
-        case "sleeve_center_back_length": "등 중심부터 소매 끝"
-        case "sleeve_length": "소매길이"
-        case "shoulder_width": "어깨너비"
-        case "waist_width": "허리단면"
-        case "waist_circumference": "허리둘레"
-        case "hip_width": "엉덩이단면"
-        case "hip_circumference": "엉덩이둘레"
-        case "inseam": "안쪽 다리길이"
-        case "outseam": "바지 바깥길이"
-        case "hem_width": "밑단단면"
-        case "hem_circumference": "밑단둘레"
-        case "thigh_width": "허벅지단면"
-        case "thigh_circumference": "허벅지둘레"
-        case "front_rise","source_rise_length": "밑위"
-        case "back_width": "등너비"
-        case "upper_arm_width": "팔 단면"
-        default: code
-        }
-    }
-    var particle: String {
-        guard let last = title.unicodeScalars.last, (0xAC00...0xD7A3).contains(last.value) else { return "" }
-        return (last.value - 0xAC00) % 28 == 0 ? "가" : "이"
-    }
-    var summary: String {
-        if delta == 0 { return title + " 같음" }
-        let length = code.contains("length") || code == "outseam" || code == "inseam" || code.contains("rise")
-        let direction = length ? (delta > 0 ? "길어요" : "짧아요") : (delta > 0 ? "커요" : "작아요")
-        return "\(title) \(abs(delta).cm)cm \(direction)"
-    }
-}
-
-#endif
 struct PersonalSizeHistoryView: View {
     let owner: UUID
     @EnvironmentObject private var auth: FitMatchAuthSessionStore
@@ -1050,24 +821,19 @@ struct PersonalSizeHistoryView: View {
                                     #else
                                     PersonalSizeCard(snapshot: record, isHistory: true)
                                     #endif
+                                    FitMatchPurchaseFeedback(snapshot: record)
+                                        .id(record.requestId)
                                 }.padding()
                             }
                             .navigationTitle("추천 당시의 결과")
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(record.productName).font(.headline)
-                                #if FITMATCH_QA
                                 Text(PersonalSizePresentation(snapshot: record).title)
                                     .font(.subheadline)
                                 Text([String(record.createdAt.prefix(10)), record.color.map { "색상 \($0)" }]
                                     .compactMap { $0 }.joined(separator: " · "))
                                     .font(.footnote).foregroundStyle(.secondary)
-                                #else
-                                Text([String(record.createdAt.prefix(10)), record.color.map { "색상 \($0)" },
-                                      record.status == .recommended ? "추천" : "참고", record.selection?.label]
-                                    .compactMap { $0 }.joined(separator: " · "))
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                #endif
                             }
                         }
                     }
@@ -1096,7 +862,7 @@ struct PersonalSizeHistoryView: View {
                 loading = true
                 defer { if isCurrent() { loading = false } }
                 do {
-                    let batch = try await loadPage(offset: records.count)
+                    let batch = try await Self.loadPage(owner: owner, offset: records.count)
                     guard isCurrent() else { return }
                     let ids = Set(records.map(\.id))
                     records += batch.filter { !ids.contains($0.id) }
@@ -1118,16 +884,20 @@ struct PersonalSizeHistoryView: View {
     }
     #endif
 
-    private func loadPage(offset: Int) async throws -> [PersonalSizeSnapshot] {
-        #if DEBUG && FITMATCH_QA
+    static func loadPage(owner: UUID, offset: Int) async throws -> [PersonalSizeSnapshot] {
+        #if DEBUG
         let process = ProcessInfo.processInfo
-        if process.arguments.contains("-fitmatchUITesting"),
-           let fixture = process.environment["FITMATCH_UI_TEST_PERSONAL_SIZE_HISTORY"] {
-            guard offset == 0 else { return [] }
-            let payload = fixture.replacingOccurrences(of: "UI_TEST_OWNER", with: owner.uuidString)
-            let page = try PersonalSizeService.decode([PersonalSizeSnapshot].self, data: Data(payload.utf8))
-            for record in page { try record.validate(owner: owner) }
-            return page
+        if process.arguments.contains("-fitmatchUITesting") {
+            #if FITMATCH_QA
+            if let fixture = process.environment["FITMATCH_UI_TEST_PERSONAL_SIZE_HISTORY"] {
+                guard offset == 0 else { return [] }
+                let payload = fixture.replacingOccurrences(of: "UI_TEST_OWNER", with: owner.uuidString)
+                let page = try PersonalSizeService.decode([PersonalSizeSnapshot].self, data: Data(payload.utf8))
+                for record in page { try record.validate(owner: owner) }
+                return page
+            }
+            #endif
+            return []
         }
         #endif
         return try await PersonalSizeService.history(owner: owner, offset: offset)

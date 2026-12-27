@@ -213,6 +213,10 @@ Home, History, Global Search and Result observe `FavoriteProductStore.shared`. U
 
 ### FLOW-DISCOVERY — 상품 추천
 
+2026-12-27 · QA 통합 후보. 홈 추천 상품과 추천 탭은 같은 DiscoveryModel을 사용한다. 상품 상세 진입 시에만 열람 신호를 남긴다. 정가·할인과 재고는 판매처 조회 결과다. 관심·쇼핑몰 필터와 가격 정렬을 적용할 수 있다. QA 진단은 설정에서만 접근한다.
+
+홈 최근 추천 / 기록 → 개인화 추천 기록 → 당시 결과 → 구매 후 착용감. 구매 사이즈와 착용감을 직접 선택한 뒤에만 이 기기의 계정별 후기에 반영한다. 서버의 추천·직접 비교·내 옷장 실측은 변경하지 않는다. 추천과 기록 RPC는 두 빌드 모두 v2이며 운영 적용 전 별도 서버 검증이 필요하다.
+
 2026-12-26 · QA 26 이후 · 추천 목록 또는 상품 상세 → FitMatchDiscoveryModel.refreshOffers / refreshOpened → FitMatchDiscoveryCatalog → 쇼핑몰 공개 응답 → applyOffer → 조회 시점 기준 유효성 검사 → TasteDiscoveryPrice / TasteDiscoveryStock. 품절·판매 중지는 추천에서 제외한다. 상세 판매 정책은 [DISCOVERY](Docs/Completion/DISCOVERY.md)를 따른다.
 
 

@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import Foundation
 
 enum ShoppingPolicy {
@@ -107,6 +106,7 @@ struct ShoppingInsight {
         if let recent { return "최근 \(recent.objectName) 살펴봤어요." }
         return nil
     }
+    #if FITMATCH_QA
     var aggregate: ShoppingAggregate { ShoppingAggregate(owned: longTypes, activity: recentTypes, fits: profile.displayFits) }
+    #endif
 }
-#endif

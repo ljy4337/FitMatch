@@ -30,6 +30,8 @@ enum FitMatchDiscoveryCatalogAI {
         isRequesting = false
     }
 
+    #endif
+
     // Cost gate only. This does not assign a style or approve a response.
     // Check public cues alongside styleCues in fitmatch-advice/core.mjs.
     static func needsAutomaticClassification(_ item: FitMatchDiscovery.Item) -> Bool {
@@ -43,7 +45,6 @@ enum FitMatchDiscoveryCatalogAI {
         ]
         return title.range(of: cues.joined(separator: "|"), options: .regularExpression) != nil
     }
-    #endif
 
     static func styleTags(for items: [FitMatchDiscovery.Item], bypass: Bool = false) async -> [String: String] {
         guard !Task.isCancelled,
@@ -53,18 +54,17 @@ enum FitMatchDiscoveryCatalogAI {
         #if FITMATCH_QA
         let ticket = FitMatchAIDiagnostics.shared.generation
         guard FitMatchAIDiagnostics.shared.owner == owner.id else { return [:] }
+        #endif
         let publicRows = items.compactMap(candidate)
         let candidates = bypass ? publicRows : items.filter(needsAutomaticClassification).compactMap(candidate)
         if candidates.isEmpty {
+            #if FITMATCH_QA
             FitMatchAIDiagnostics.shared.add(.init(started: .now, feature: .catalog, edgeStatus: nil, roundTrip: 0,
                 meta: nil, failure: nil, output: "미분류 상품 중 새로 확인할 스타일 단서가 없어요.",
                 applied: "기존 상품 속성으로 정렬", skipped: true), for: owner.id)
+            #endif
             return verifiedCachedTags(for: publicRows, owner: owner.id, currentOwner: client.auth.currentUser?.id)
         }
-        #else
-        let candidates = items.compactMap(candidate)
-        guard !candidates.isEmpty else { return [:] }
-        #endif
         let now = Date()
         titles = titles.filter { $0.value.validUntil > now }
         let names = Set(candidates.map(\.title))

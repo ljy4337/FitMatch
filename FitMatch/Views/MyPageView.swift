@@ -2,6 +2,8 @@ import SwiftUI
 import SwiftData
 
 struct MyPageView: View {
+    @AppStorage(AtelierAppearance.storageKey) private var appearance = AtelierAppearance.system
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.modelContext) private var modelContext
     @Environment(\.fitMatchClosetSyncCoordinator) private var closetSync
     @Environment(\.fitMatchComparisonSyncCoordinator) private var comparisonSync
@@ -32,12 +34,15 @@ struct MyPageView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 20) {
+                appearanceSection
+
                 #if FITMATCH_QA
                 if FitMatchAIDiagnostics.available, let owner = authSession.authenticatedUserID {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("개발자 도구").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                            .padding(.leading, 8)
+                        Text("개발자 도구")
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
                         Button { showsDiagnostics = true } label: {
                             HStack {
                                 Label("AI 진단", systemImage: "waveform.path.ecg")
@@ -46,8 +51,8 @@ struct MyPageView: View {
                             }
                             .font(.body.weight(.semibold))
                             .padding(.horizontal, 18)
-                            .frame(minHeight: 58)
-                            .background(.background, in: RoundedRectangle(cornerRadius: 18))
+                            .frame(minHeight: 52)
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -62,34 +67,13 @@ struct MyPageView: View {
                     }
                     .onChange(of: authSession.authenticatedUserID) { _, _ in showsDiagnostics = false }
                 }
-                #else
-                FitMatchCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("안녕하세요! 핏매치입니다.")
-                            .font(.title3.weight(.bold))
-                        Text("내 옷과 쇼핑 상품의 실측을 비교해 나에게 맞는 사이즈를 찾도록 도와드려요.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
                 #endif
-                // 계정 기능을 다시 사용할 때 함께 복구합니다.
-                // FitMatchCard {
-                //     VStack(alignment: .leading, spacing: 16) {
-                //         SectionHeader(title: "내 Fit 데이터", subtitle: "옷장과 비교 기록 요약")
-                //
-                //         HStack(spacing: 10) {
-                //             MyStatPill(title: "내 옷", value: "\(userFits.count)")
-                //             MyStatPill(title: "비교 그룹", value: "\(userFits.compactMap(\.comparisonGroup).count)")
-                //             MyStatPill(title: "비교 기록", value: "\(histories.count)")
-                //         }
-                //     }
-                // }
 
-                FitMatchCard {
+                Text("지원 및 계정")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+
+                FitMatchCard(shadowRadius: 0) {
                     VStack(spacing: 0) {
                         ForEach(menuItems.indices, id: \.self) { index in
                             let item = menuItems[index]
@@ -161,13 +145,9 @@ struct MyPageView: View {
             .padding(20)
         }
         .background(Color(.systemGroupedBackground))
-        #if FITMATCH_QA
         .navigationTitle("설정")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        #else
-        .navigationTitle("My")
-        #endif
         .alert(
             "FitMatch 계정을 삭제할까요?",
             isPresented: $isShowingAccountDeletionConfirmation
@@ -191,6 +171,29 @@ struct MyPageView: View {
             Text(accountDeletionErrorMessage
                 ?? "계정 삭제 서비스에 문제가 있어요. 문제가 계속되면 문의해 주세요.")
         }
+    }
+
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("화면 모드")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+
+            if typeSize.isAccessibilitySize {
+                appearancePicker.pickerStyle(.menu)
+            } else {
+                appearancePicker.pickerStyle(.segmented)
+            }
+        }
+    }
+
+    private var appearancePicker: some View {
+        Picker("화면 모드", selection: $appearance) {
+            ForEach(AtelierAppearance.allCases) { option in
+                Text(option.title).tag(option)
+            }
+        }
+        .accessibilityIdentifier("settings.appearance")
     }
 
     private func menuRow(_ item: MyMenuItem) -> some View {

@@ -90,6 +90,10 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
             filter.tap()
             for id in ids {
                 let card = app.buttons["discovery.product.\(id)"]
+                for _ in 0..<6 {
+                    if card.exists { break }
+                    app.swipeUp(velocity: .slow)
+                }
                 let price = NSPredicate(format: "exists == true AND label CONTAINS %@", "원")
                 let visible = XCTNSPredicateExpectation(predicate: price, object: card)
                 let result = XCTWaiter.wait(for: [visible], timeout: 22)
@@ -98,10 +102,16 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
             }
             XCTAssertTrue(app.staticTexts["재고 있음"].exists)
             capture(app, "offers-\(shop)")
+            for _ in 0..<6 {
+                if filter.isHittable { break }
+                app.swipeDown()
+            }
         }
         let shirt = app.buttons["discovery.product.08618829"]
-        // The first few pixels of the photo can be hittable with its price still below the fold.
-        app.swipeUp()
+        for _ in 0..<5 {
+            if shirt.exists && shirt.isHittable && shirt.frame.maxY < app.frame.height - 80 { break }
+            app.swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(shirt.isHittable)
         capture(app, "offers-zara-shirt")
     }
@@ -153,7 +163,7 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         }
         app.launch()
         // A cold launch can still be transitioning to the populated home screen.
-        XCTAssertTrue(app.staticTexts["내 옷장 현황"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["내 옷장"].waitForExistence(timeout: 20))
         let tab = app.buttons["기록"]
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         XCTAssertTrue(tab.isHittable)
@@ -316,7 +326,7 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("http://")
-        app.buttons["비교하기"].tap()
+        app.buttons["내 사이즈 찾기"].tap()
         XCTAssertTrue(app.staticTexts["올바른 상품 URL을 입력해 주세요."].waitForExistence(timeout: 3))
         capture(app, "Malformed link recovery")
         app.terminate()

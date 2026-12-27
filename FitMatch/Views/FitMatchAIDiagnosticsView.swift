@@ -23,6 +23,7 @@ struct FitMatchAIDiagnosticsView: View {
         List {
             if log.owner == owner {
                 dashboard(model.diagnostics(owner: owner, closet: closet, history: history, shop: shop))
+            if owner == log.owner { outcomeSection }
             }
         }
         .listSectionSpacing(16)
@@ -194,6 +195,22 @@ struct FitMatchAIDiagnosticsView: View {
         }
     }
 
+    private var outcomeSection: some View {
+        Section("구매 후 착용감 · 이 기기") {
+            if let sample = try? FitMatchPurchaseOutcome().sample(owner: owner) {
+                LabeledContent("제안한 사이즈 구매", value: String(sample.followed.count) + "건")
+                ForEach(FitMatchWearComfort.allCases, id: \.self) { value in
+                    LabeledContent(value.title, value: String(sample.count(value)) + "건")
+                }
+                LabeledContent("다른 사이즈 구매", value: String(sample.different) + "건")
+                Text("추천 기록에서 남긴 상품 옵션별 마지막 평가예요. 다른 사이즈 구매는 착용감 집계에서 제외해요.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("착용감 기록을 읽지 못했어요.")
+            }
+        }
+    }
+
     private func lines(_ values: [String]) -> some View {
         ForEach(values.indices, id: \.self) { i in
             Text(values[i]).font(.subheadline).fixedSize(horizontal: false, vertical: true)
@@ -224,7 +241,7 @@ struct FitMatchAIDiagnosticsView: View {
         let last = log.events.first?.id
         Task {
             defer { busy = false }
-            await model.refreshQAStyles(bypass: true)
+            await model.refreshCatalogStyles(bypass: true)
             guard owner == log.owner else { return }
             note = log.events.first?.id == last ? "분류할 상품이 없거나 다른 요청이 진행 중이에요." :
                 log.events.first?.source ?? "미확인"

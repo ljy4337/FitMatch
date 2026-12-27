@@ -35,14 +35,12 @@ struct CompareFlowSheet: View {
     @State private var personalResult: PersonalSizeSnapshot?
     @State private var personalRequestID = UUID()
     @State private var personalFailed = false
-    #if FITMATCH_QA
     @ObservedObject private var comparisonFavorites = FavoriteProductStore.shared
     @State private var onDeviceInsight = false
     @State private var showsPersonalFeedback = false
     @State private var garmentEvent: UUID?
     @State private var garmentHighlight: String?
     @State private var garmentAttempt: UUID?
-    #endif
     @State private var showDirect = false
     @State private var showManualCloset = false
     @State private var showProductCloset = false
@@ -374,7 +372,7 @@ private extension CompareFlowSheet {
 
     var startContent: some View {
         VStack(alignment: .leading, spacing: 20) {
-            sheetHeader(title: "상품 비교 시작", subtitle: "새 상품을 내 옷과 비교해 가장 비슷한 사이즈를 찾아보세요.")
+            sheetHeader(title: "어떤 옷을 보고 계세요?", subtitle: "사이즈표와 내 옷장의 실측을 비교해요.")
 
             directURLInputCard
             shoppingShortcutCard
@@ -578,7 +576,6 @@ private extension CompareFlowSheet {
         let rows = comparisonSummaryRows
         return VStack(alignment: .leading, spacing: 16) {
             if let product = currentProduct {
-                #if FITMATCH_QA
                 FitMatchCard(shadowRadius: 0) {
                     HStack(alignment: .top, spacing: 4) {
                         productCompactRow(product: product)
@@ -594,12 +591,8 @@ private extension CompareFlowSheet {
                         }
                     }
                 }
-                #else
-                productCompactCard(product)
-                #endif
             }
             if let personalResult, personalResult.ownerId == authSession.authenticatedUserID {
-                #if FITMATCH_QA
                 let onNextAction: (PersonalSizePresentation.NextAction) -> Void = { action in
                     switch action {
                     case .addGarment: showManualCloset = true
@@ -631,6 +624,7 @@ private extension CompareFlowSheet {
                         }
                     }
                     .task(id: personalResult.requestId) { await explainGarment(personalResult) }
+                    #if FITMATCH_QA
                     .onChange(of: garmentHighlight) { _, value in
                         guard let value, isCurrentPersonalRequest(personalResult.requestId, owner: personalResult.ownerId,
                                                                   generation: generation) else { return }
@@ -641,16 +635,11 @@ private extension CompareFlowSheet {
                             FitMatchAIDiagnostics.shared.applied(event, message: "AI가 고른 비교 포인트 · " + value)
                         }
                     }
-                #else
-                PersonalSizeCard(snapshot: personalResult)
-                #endif
+                    #endif
             } else if personalFailed {
                 FitMatchCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("개인화 추천을 불러오지 못했어요.").font(.headline)
-                        #if !FITMATCH_QA
-                        Text("아래에서 한 벌을 골라 직접 비교할 수 있어요.").font(.subheadline)
-                        #endif
                         Button("추천 다시 시도") { personalFailed = false }
                     }
                 }
@@ -660,7 +649,6 @@ private extension CompareFlowSheet {
                     .task(id: personalRequestID) { await loadPersonalSize() }
             }
             if let product = currentProduct {
-                #if FITMATCH_QA
                 if FitMatchProductURLOpeningAction.destination(for: product) != nil {
                     HStack(spacing: 10) {
                         Button { showProductCloset = true } label: {
@@ -681,31 +669,9 @@ private extension CompareFlowSheet {
                 } else {
                     PrimaryButton(title: "내 옷으로 등록", systemImage: "plus") { showProductCloset = true }
                 }
-                #else
-                HStack(spacing: 14) {
-                    if FitMatchProductURLOpeningAction.destination(for: product) != nil {
-                        Button { openPersonalProduct(product) } label: {
-                            Label("쇼핑몰에서 보기", systemImage: "arrow.up.right")
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Button { showProductCloset = true } label: {
-                        Label("내 옷으로 등록", systemImage: "plus")
-                    }
-                }
-                .font(.subheadline.bold()).foregroundStyle(.primary)
-                .padding(.horizontal, 4)
-                #endif
             }
             if !rows.isEmpty {
-                #if FITMATCH_QA
-                let canToggleDirect = true
-                let showsDirectRows = showDirect
-                #else
-                let canToggleDirect = hasPersonalOptions || personalResult == nil && !personalFailed
-                let showsDirectRows = showDirect || personalFailed || personalResult != nil && !hasPersonalOptions
-                #endif
-                if canToggleDirect {
+                Group {
                     Button {
                         withAnimation { showDirect.toggle() }
                     } label: {
@@ -715,22 +681,15 @@ private extension CompareFlowSheet {
                             Image(systemName: showDirect ? "chevron.up" : "chevron.down")
                                 .accessibilityHidden(true)
                         }
-                        #if FITMATCH_QA
                         .font(.subheadline.bold()).padding(16).foregroundStyle(.primary)
                         .background(.background, in: RoundedRectangle(cornerRadius: 18))
-                        #else
-                        .font(.headline).padding(18).foregroundStyle(Color(.systemBackground))
-                            .background(Color.primary, in: RoundedRectangle(cornerRadius: 18))
-                        #endif
                     }
-                    #if FITMATCH_QA
                     .buttonStyle(.plain)
                     .tint(.primary)
-                    #endif
                     .accessibilityValue(showDirect ? "펼쳐짐" : "접힘")
                     .accessibilityIdentifier("personal-size-direct")
                 }
-                if showsDirectRows {
+                if showDirect {
                     CompareSheetSectionTitle(
                         title: comparisonSummarySectionTitle(itemCount: rows.count),
                         subtitle: "한 벌씩 비교한 결과예요. 원하는 옷을 선택하면 상세 비교를 볼 수 있어요."
@@ -759,21 +718,13 @@ private extension CompareFlowSheet {
     }
 
     private var showEmptyManualAction: Bool {
-        #if FITMATCH_QA
         personalResult == nil
-        #else
-        true
-        #endif
     }
 
     var hasPersonalOptions: Bool {
         guard let personalResult else { return false }
-        #if FITMATCH_QA
         return personalResult.ownerId == authSession.authenticatedUserID
             && PersonalSizePresentation(snapshot: personalResult).selection != nil
-        #else
-        return personalResult.selection != nil
-        #endif
     }
 
     private var personalSessionGeneration: UUID? {
@@ -789,7 +740,6 @@ private extension CompareFlowSheet {
             authSession.authenticatedUserID == owner && personalSessionGeneration == generation
     }
 
-    #if FITMATCH_QA
     func explainGarment(_ snapshot: PersonalSizeSnapshot) async {
         guard garmentAttempt != snapshot.requestId, hasPersonalOptions,
               personalRequestID == snapshot.requestId, snapshot.ownerId == authSession.authenticatedUserID,
@@ -797,7 +747,6 @@ private extension CompareFlowSheet {
               target.id == snapshot.productId, ["uniqlo","zara","musinsa"].contains(target.sourceCode),
               target.productName == snapshot.productName else { return }
         garmentAttempt = snapshot.requestId
-        let log = FitMatchAIDiagnostics.shared
         let generation = personalSessionGeneration
         // Only the local model may see wardrobe distributions. This does not
         // gate the size decision, history save or manual comparison.
@@ -809,6 +758,8 @@ private extension CompareFlowSheet {
             garmentHighlight = local
             return
         }
+        #if FITMATCH_QA
+        let log = FitMatchAIDiagnostics.shared
         let rows = FitMatchAIDiagnostics.publicRows(name: target.productName, category: currentProduct?.sourceCategoryPath)
         guard !rows.isEmpty else { return }
         do {
@@ -822,8 +773,8 @@ private extension CompareFlowSheet {
             // Transport, quota, cancellation and invalid output are journaled by call().
             // The independently validated result stays visible.
         }
+        #endif
     }
-    #endif
 
     func loadPersonalSize() async {
         guard let plan = serverReferenceSelectionPlan, let user = authSession.authenticatedUserID else {
@@ -843,10 +794,11 @@ private extension CompareFlowSheet {
             guard isCurrentPersonalRequest(request, owner: user, generation: generation),
                   result.requestId == request, result.ownerId == user, step == .comparisonSummary else { return }
             personalResult = result
-            #if FITMATCH_QA
             if PersonalSizePresentation(snapshot: result).selection != nil {
+                NotificationCenter.default.post(name: Notification.Name("FitMatch.personalSizeSaved"), object: user)
                 FitMatchDiscoveryRecentStore.shared.recordCompletion(viewModel, owner: user)
             }
+            #if FITMATCH_QA
             FitMatchAIDiagnostics.shared.recordSize(result, for: user)
             #endif
         } catch {
@@ -859,7 +811,6 @@ private extension CompareFlowSheet {
         }
     }
 
-    #if FITMATCH_QA
     private func unratedItem(for snapshot: PersonalSizeSnapshot) -> UserFit? {
         guard snapshot.status == .unratedSingle || snapshot.singleReference != nil,
               snapshot.ownerId == authSession.authenticatedUserID, snapshot.requestId == personalRequestID,
@@ -868,17 +819,14 @@ private extension CompareFlowSheet {
               candidates.count == 1, let candidate = candidates.first else { return nil }
         return userFits.first { $0.id == candidate.clientItemID }
     }
-    #endif
 
     func resetPersonalSize() {
         personalRequestID = UUID()
-        #if FITMATCH_QA
         onDeviceInsight = false
         showsPersonalFeedback = false
         garmentAttempt = nil
         garmentHighlight = nil
         garmentEvent = nil
-        #endif
         personalResult = nil
         personalFailed = false
         showDirect = false
@@ -1307,8 +1255,8 @@ private extension CompareFlowSheet {
         FitMatchCard {
             VStack(alignment: .leading, spacing: 16) {
                 CompareSheetSectionTitle(
-                    title: "직접 링크 입력",
-                    subtitle: "상품 URL을 붙여넣고 바로 비교합니다."
+                    title: "상품 링크",
+                    subtitle: "자라, 무신사, 유니클로의 상품 링크를 지원해요."
                 )
 
                 HStack(spacing: 10) {
@@ -1354,7 +1302,7 @@ private extension CompareFlowSheet {
                 .accessibilityIdentifier("compare.scanTag")
                 .disabled(viewModel.isLoadingProductInfo)
 
-                PrimaryButton(title: "비교하기", systemImage: "sparkles") {
+                PrimaryButton(title: "내 사이즈 찾기", systemImage: "ruler") {
                     isURLFocused = false
                     startCompareTask(with: productURL)
                 }

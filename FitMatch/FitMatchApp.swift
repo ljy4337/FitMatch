@@ -11,6 +11,7 @@ import UIKit
 
 @main
 struct FitMatchApp: App {
+    @AppStorage(AtelierAppearance.storageKey) private var appearance = AtelierAppearance.system
     private let modelContainer: ModelContainer?
     private let modelContainerError: Error?
 
@@ -180,22 +181,25 @@ struct FitMatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let modelContainer {
+            Group {
+                if let modelContainer {
                 #if DEBUG
-                if let zaraAuditURL = ZARAWebViewAuditFeature.requestedURL {
-                    ZARAWebViewAuditScreen(requestedURL: zaraAuditURL)
-                        .modelContainer(modelContainer)
-                } else {
+                    if let zaraAuditURL = ZARAWebViewAuditFeature.requestedURL {
+                        ZARAWebViewAuditScreen(requestedURL: zaraAuditURL)
+                            .modelContainer(modelContainer)
+                    } else {
+                        ContentView()
+                            .modelContainer(modelContainer)
+                    }
+                #else
                     ContentView()
                         .modelContainer(modelContainer)
-                }
-                #else
-                ContentView()
-                    .modelContainer(modelContainer)
                 #endif
-            } else {
-                ModelContainerRecoveryView(error: modelContainerError)
+                } else {
+                    ModelContainerRecoveryView(error: modelContainerError)
+                }
             }
+            .preferredColorScheme(appearance.colorScheme)
         }
     }
 }

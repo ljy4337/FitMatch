@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import SwiftData
 import UIKit
@@ -9,10 +10,13 @@ struct HomeView: View {
     let onRecompare: (FitMatchHistoryRecompareAction.StartRequest) -> Void
     var onLogout: (() -> Void)?
     var onShop: () -> Void = {}
-    #if FITMATCH_QA
+    var onOpenShopProduct: ((FitMatchDiscovery.Item) -> Void)? = nil
+
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var discovery: FitMatchDiscoveryModel
     @EnvironmentObject private var session: FitMatchAuthSessionStore
 
+    #if FITMATCH_QA
     @ViewBuilder private var styleBriefing: some View {
         if let owner = session.authenticatedUserID {
             let snapshot = discovery.sharedInput(owner: owner, closet: cachedUserFits, history: histories).snapshot
@@ -34,6 +38,13 @@ struct HomeView: View {
     @ObservedObject private var favoriteStore = FavoriteProductStore.shared
     @State private var isTopChromeVisible = true
     @State private var recompareErrorMessage: String?
+    @State private var latestPersonalSize: PersonalSizeSnapshot?
+    @State private var personalHistoryRevision = UUID()
+
+    private struct PersonalHistoryRequest: Equatable {
+        let owner: UUID?
+        let revision: UUID
+    }
 
     private var userFits: [UserFit] {
         cachedUserFits.filter(\.isActiveClosetItem)
@@ -42,11 +53,20 @@ struct HomeView: View {
     var body: some View {
         ZStack(alignment: .top) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 24) {
+                    if let snapshot = latestPersonalSize,
+                       snapshot.ownerId == session.authenticatedUserID,
+                       let pick = snapshot.selection {
+                        latestPersonalSizeCard(snapshot, pick: pick)
+                    } else if let latestComparison = recentHistories.first {
+                        latestComparisonCard(latestComparison)
+                    }
+                    compareLink
                     closetDashboardSection
                     #if FITMATCH_QA
                     styleBriefing
                     #endif
+                    productRecommendations
                     recentComparisonSection
                 }
                 .padding(.horizontal, 20)
@@ -68,6 +88,16 @@ struct HomeView: View {
         .background(Color(.systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FitMatch.personalSizeSaved"))) { notice in
+            guard let owner = session.authenticatedUserID, notice.object as? UUID == owner else { return }
+            personalHistoryRevision = UUID()
+        }
+        .task(id: PersonalHistoryRequest(owner: session.authenticatedUserID, revision: personalHistoryRevision)) {
+            await loadLatestPersonalSize(owner: session.authenticatedUserID)
+        }
+        .task {
+            await discovery.refreshOffers()
+        }
         .alert("다시 비교할 수 없습니다", isPresented: Binding(
             get: { recompareErrorMessage != nil },
             set: { if !$0 { recompareErrorMessage = nil } }
@@ -80,160 +110,280 @@ struct HomeView: View {
         }
     }
 
-    private var closetDashboardSection: some View {
-        let items = recentClosetItems
+    private func loadLatestPersonalSize(owner: UUID?) async {
+        if latestPersonalSize?.ownerId != owner { latestPersonalSize = nil }
+        guard let owner else { return }
+        do {
+            let history = try await PersonalSizeHistoryView.loadPage(owner: owner, offset: 0)
+            guard !Task.isCancelled, session.authenticatedUserID == owner else { return }
+            latestPersonalSize = history.first
+        } catch {
+            // The latest direct comparison remains available if the saved
+            // recommendation cannot be refreshed.
+        }
+    }
 
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionHeader(
-                    title: "내 옷장 현황",
-                    subtitle: items.isEmpty
-                        ? "등록한 옷을 한눈에 확인하세요"
-                        : "최근 등록한 옷을 최대 5개까지 보여드려요"
-                )
-                Spacer()
-                Button(action: onOpenCloset) {
-                    HStack(spacing: 4) {
-                        Text("전체보기")
-                        Image(systemName: "chevron.right")
-                        .fitMatchInlineAction()
+    private func latestPersonalSizeCard(_ snapshot: PersonalSizeSnapshot, pick: PersonalSizeSnapshot.Result) -> some View {
+        NavigationLink {
+            if snapshot.ownerId == session.authenticatedUserID {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(snapshot.productName).font(.title3.bold())
+                        PersonalSizeCard(snapshot: snapshot, isHistory: true)
+                        FitMatchPurchaseFeedback(snapshot: snapshot).id(snapshot.requestId)
                     }
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.primary)
+                    .padding(20)
+                    .padding(.bottom, 112)
                 }
-                .buttonStyle(.plain)
+                .navigationTitle("추천 당시의 결과")
+                .navigationBarTitleDisplayMode(.inline)
             }
+        } label: {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("최근 사이즈 추천", systemImage: "clock.arrow.circlepath")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(snapshot.productName)
+                        .font(.title3.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pick.label.fitMatchKoreanSizeDisplayName)
+                            .font(.largeTitle.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(snapshot.status == .recommended ? "추천 사이즈" : "참고 사이즈")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    Label("추천 근거", systemImage: "arrow.right")
+                        .font(.subheadline.bold())
+                        .padding(.top, 5)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            if !items.isEmpty {
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "ruler")
+                        .font(.largeTitle.weight(.light))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 66, height: 86)
+                        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14))
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            .contentShape(RoundedRectangle(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.latestPersonalSize")
+    }
+
+    private func latestComparisonCard(_ history: RecommendationHistory) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+
+        return NavigationLink {
+            RecommendationResultView(result: history)
+        } label: {
+            layout {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("최근 직접 비교", systemImage: "clock.arrow.circlepath")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    Text(history.product.name)
+                        .font(.title3.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 4)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(history.recommendedSizeForDisplay)
+                            .font(.largeTitle.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(history.sizeComparisonDecision.sizeTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    Label("비교 근거", systemImage: "arrow.right")
+                        .font(.subheadline.bold())
+                        .padding(.top, 5)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
+
+                if let imageURL = history.product.imageURLStringForDisplay, !imageURL.isEmpty {
+                    AtelierProductImage(imageURLString: imageURL, category: history.product.category)
+                        .frame(height: typeSize.isAccessibilitySize ? 155 : 196)
+                        .frame(minWidth: typeSize.isAccessibilitySize ? 0 : 110, maxWidth: .infinity)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            .contentShape(RoundedRectangle(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.latestComparison")
+    }
+
+    private var compareLink: some View {
+        Button(action: onStartCompare) {
+            HStack(spacing: 10) {
+                Image(systemName: "link").accessibilityHidden(true)
+                Text("상품 링크로 사이즈 찾기").fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.right").accessibilityHidden(true)
+            }
+            .font(.headline)
+            .padding(14)
+            .frame(minHeight: 52)
+            .foregroundStyle(Color(.systemBackground))
+            .background(Color.primary, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(recentHistories.isEmpty ? "첫 상품 비교 시작하기" : "상품 링크로 사이즈 찾기")
+        .accessibilityIdentifier("home.compareLink")
+    }
+
+    private var closetDashboardSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("내 옷장", count: userFits.count, actionTitle: "전체보기", action: onOpenCloset)
+            if userFits.isEmpty {
+                Text("잘 맞는 옷을 등록하면 다음 사이즈 추천에 활용해요.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(items) { item in
+                    LazyHStack(alignment: .top, spacing: 10) {
+                        ForEach(userFits.prefix(5)) { item in
                             HomeClosetPreviewCard(item: item)
-                                .frame(width: 204)
+                                .frame(width: typeSize.isAccessibilitySize ? 150 : 105)
                         }
                     }
                     .scrollTargetLayout()
-                    .padding(.vertical, 2)
                 }
                 .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            } else {
-                Button(action: onOpenCloset) {
-                    CardView(radius: 22, padding: 18) {
-                        HStack(spacing: 14) {
-                            Image(systemName: "tshirt")
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(Color(.systemBackground))
-                                .frame(width: 44, height: 44)
-                                .background(.primary, in: Circle())
-
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("아직 등록된 옷이 없어요")
-                                    .font(.headline.weight(.bold))
-                                Text("잘 맞는 내 옷을 등록하면 새 상품과 사이즈를 비교할 수 있어요.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right")
-                        .fitMatchInlineAction()
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                }
-                .buttonStyle(.plain)
             }
         }
     }
 
-    private var recentClosetItems: [UserFit] {
-        Array(userFits.prefix(5))
+    private var productRecommendations: some View {
+        let feed = discovery.feed(owner: session.authenticatedUserID, closet: cachedUserFits,
+                                  history: histories, shop: nil)
+        let picks = Array((feed.recent + feed.taste).prefix(2))
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("취향에 맞는 상품", actionTitle: "더보기", action: onShop)
+
+            if picks.isEmpty {
+                Text(discovery.isLoading ? "상품을 불러오는 중이에요." : "추천 탭에서 지금 판매 중인 옷을 살펴보세요.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                    ForEach(picks) { pick in
+                        Button {
+                            if let onOpenShopProduct { onOpenShopProduct(pick.item) } else { onShop() }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                AtelierProductImage(imageURLString: pick.item.imageURL, category: pick.item.category)
+                                    .aspectRatio(0.87, contentMode: .fit)
+                                Text(pick.item.shop.title)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Text(pick.item.name)
+                                    .font(.subheadline.bold())
+                                    .fixedSize(horizontal: false, vertical: true)
+                                TasteDiscoveryPrice(item: pick.item, loading: discovery.isLoading)
+                                TasteDiscoveryStock(item: pick.item, loading: discovery.isLoading)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.product.\(pick.item.id)")
+                    }
+                }
+            }
+        }
     }
 
     private var recentComparisonSection: some View {
-        let items = recentHistories
+        VStack(alignment: .leading, spacing: 6) {
+            sectionHeader("최근 비교", actionTitle: "전체보기", action: onOpenHistory)
 
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionHeader(
-                    title: "최근 비교 결과",
-                    subtitle: items.isEmpty
-                        ? "아직 비교 기록이 없습니다"
-                        : "최근 비교한 상품을 최대 5개까지 보여드려요"
-                )
-                Spacer()
-                Button(action: onOpenHistory) {
-                    HStack(spacing: 4) {
-                        Text("전체보기")
-                        Image(systemName: "chevron.right")
-                        .fitMatchInlineAction()
-                    }
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.primary)
-                }
-                .buttonStyle(.plain)
-            }
-
-            if !items.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(items) { history in
-                            RecentProductPreviewCard(
-                                history: history,
-                                isFavorite: isFavorite(history),
-                                layout: .carousel,
-                                onToggleFavorite: { toggleFavorite(history) },
-                                onRecompare: {
-                                    switch FitMatchHistoryRecompareAction.outcome(for: history) {
-                                    case .openCompare(let request):
-                                        onRecompare(request)
-                                    case .unavailable(let message):
-                                        recompareErrorMessage = message
-                                    }
-                                }
-                            )
-                            .frame(width: 204)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .padding(.vertical, 2)
-                }
-                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            } else {
-                Button(action: onStartCompare) {
-                    CardView(radius: 22, padding: 18) {
-                        HStack(spacing: 14) {
-                            Image(systemName: "arrow.left.arrow.right")
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(Color(.systemBackground))
-                                .frame(width: 44, height: 44)
-                                .background(.primary, in: Circle())
-
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("첫 상품을 비교해 보세요")
-                                    .font(.headline.weight(.bold))
-                                Text("상품 링크를 가져오면 내 옷과 가장 비슷한 사이즈를 찾아드려요.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-
-                            Spacer(minLength: 4)
-
-                            Image(systemName: "chevron.right")
-                        .fitMatchInlineAction()
-                                .font(.caption.weight(.bold))
+            ForEach(recentHistories.prefix(3)) { history in
+                NavigationLink {
+                    RecommendationResultView(result: history)
+                } label: {
+                    HStack(spacing: 12) {
+                        ProductThumbnailView(imageURLString: history.product.imageURLStringForDisplay,
+                                             category: history.product.category, width: 48, height: 58,
+                                             cornerRadius: 10)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(history.product.brand?.name ?? history.product.sourceDisplayName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(history.product.name)
+                                .font(.subheadline.bold())
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("\(history.sizeComparisonDecision.sizeTitle) \(history.recommendedSizeForDisplay)")
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                        .contentShape(Rectangle())
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("첫 상품 비교 시작하기")
-                .accessibilityHint("상품 비교 화면을 엽니다")
+                .contextMenu {
+                    Button(isFavorite(history) ? "관심 해제" : "관심", systemImage: isFavorite(history) ? "heart.slash" : "heart") {
+                        _ = favoriteStore.toggle(history.product.sourceURLString)
+                    }
+                    Button("다시 비교", systemImage: "arrow.trianglehead.clockwise") {
+                        recompare(history)
+                    }
+                    .disabled(history.product.sourceURLString == nil)
+                }
+                Divider()
             }
+        }
+    }
+
+    private func sectionHeader(_ title: String, count: Int? = nil, actionTitle: String,
+                               action: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let count {
+                Text("\(count)벌")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button(action: action) {
+                Label(actionTitle, systemImage: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .labelStyle(HomeTrailingIconStyle())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("\(title) 화면을 엽니다.")
         }
     }
 
@@ -245,109 +395,54 @@ struct HomeView: View {
         favoriteStore.isFavorite(history.product.sourceURLString)
     }
 
-    private func toggleFavorite(_ history: RecommendationHistory) {
-        _ = favoriteStore.toggle(history.product.sourceURLString)
-    }
-
-    private var homeGuideSection: some View {
-        CardView(radius: 22, padding: 18, background: Color(.secondarySystemGroupedBackground)) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("지금 찾는 상품인가요?")
-                    .font(.headline.weight(.bold))
-                Text("상품 링크를 붙여넣고 내 옷과 사이즈를 비교해보세요.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private func recompare(_ history: RecommendationHistory) {
+        switch FitMatchHistoryRecompareAction.outcome(for: history) {
+        case .openCompare(let request):
+            onRecompare(request)
+        case .unavailable(let message):
+            recompareErrorMessage = message
         }
     }
+}
 
+private struct HomeTrailingIconStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.title
+            configuration.icon.font(.caption.bold()).accessibilityHidden(true)
+        }
+    }
 }
 
 private struct HomeClosetPreviewCard: View {
     let item: UserFit
 
     var body: some View {
-        CardView(radius: 20, padding: 14, background: Color(.secondarySystemGroupedBackground)) {
-            VStack(alignment: .leading, spacing: 8) {
-                NavigationLink {
-                    ClosetItemDetailView(item: item)
-                } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center, spacing: 12) {
-                            summaryValue(title: "등록 사이즈", value: item.sizeName)
-                            Spacer()
-                            summaryValue(title: "분류", value: detailCategoryName, alignment: .trailing)
-                        }
-                        .padding(9)
-                        .background(Color(.systemBackground).opacity(0.82), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                        ProductThumbnailView(
-                            imageURLString: item.imageURLStringForDisplay,
-                            category: item.category,
-                            width: 168,
-                            height: 78,
-                            cornerRadius: 15
-                        )
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.brandName)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Text(item.productName)
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                                .truncationMode(.tail)
-                        }
+        NavigationLink {
+            ClosetItemDetailView(item: item)
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                AtelierProductImage(imageURLString: item.imageURLStringForDisplay, category: item.category)
+                    .aspectRatio(0.81, contentMode: .fit)
+                    .overlay(alignment: .bottomLeading) {
+                        Text(item.sizeName.fitMatchKoreanSizeDisplayName)
+                            .font(.caption.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(Color(.systemBackground), in: Capsule())
+                            .padding(6)
                     }
-                }
-                .buttonStyle(.plain)
-
-                NavigationLink {
-                    ClosetItemDetailView(item: item)
-                } label: {
-                    Text("수정")
-                        .fitMatchActionText()
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color(.systemBackground))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 32)
-                        .background(.primary, in: Capsule())
-                }
-                .buttonStyle(.plain)
+                Text(item.productName)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(item.productName), \(item.sizeName.fitMatchKoreanSizeDisplayName)")
         }
-    }
-
-    private var detailCategoryName: String {
-        if let group = item.comparisonGroup {
-            return group.displayName
-        }
-        guard let categoryCode = item.resolvedCategoryCode,
-              let detailCode = item.resolvedDetailCategoryCode else {
-            return item.detailCategory.rawValue
-        }
-        return FitMatchTaxonomyProvider.shared.displayName(forDetail: detailCode, categoryCode: categoryCode)
-            ?? item.detailCategory.rawValue
-    }
-
-    private func summaryValue(
-        title: String,
-        value: String,
-        alignment: HorizontalAlignment = .leading
-    ) -> some View {
-        VStack(alignment: alignment, spacing: 3) {
-            Text(title)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title3.weight(.black))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
+        .buttonStyle(.plain)
     }
 }
 

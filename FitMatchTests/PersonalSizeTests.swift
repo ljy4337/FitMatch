@@ -58,6 +58,34 @@ final class PersonalSizeTests: XCTestCase {
         """
     }
 
+    func testPurchaseFeedbackIsExplicitScopedAndDoesNotChangeTheDecision() throws {
+        let suite = "purchase-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FitMatchPurchaseOutcome(defaults: defaults)
+        let result = try snapshot()
+        let choice = try XCTUnwrap(result.selection?.id)
+        let other = UUID()
+        XCTAssertEqual(try store.sample(owner: user).observations.count, 0)
+        XCTAssertThrowsError(try store.save(result, owner: other, bought: choice, comfort: .good))
+        XCTAssertThrowsError(try store.save(result, owner: user, bought: UUID(), comfort: .good))
+        try store.save(result, owner: user, bought: choice, comfort: .small)
+        try store.save(result, owner: user, bought: choice, comfort: .good)
+        XCTAssertEqual(try store.sample(owner: user).count(.good), 1)
+        XCTAssertEqual(try store.sample(owner: user).count(.small), 0)
+        XCTAssertEqual(try store.sample(owner: other).observations.count, 0)
+        XCTAssertThrowsError(try store.remove(result, owner: other))
+        XCTAssertThrowsError(try store.entry(for: result, owner: other))
+        let fresh = FitMatchPurchaseOutcome(defaults: defaults)
+        XCTAssertEqual(try fresh.entry(for: result, owner: user)?.comfort, .good)
+        XCTAssertEqual(result.selectedSizeId, choice)
+        try fresh.remove(result, owner: user)
+        XCTAssertNil(try store.entry(for: result, owner: user))
+        try store.save(result, owner: user, bought: choice, comfort: .large)
+        store.clear(owner: user)
+        XCTAssertEqual(try store.sample(owner: user).observations.count, 0)
+    }
+
     func testOwnerEvidenceAndRecalculation() async throws {
         let value = try snapshot()
         try value.validate(owner: user)

@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import Foundation
 #if canImport(FoundationModels)
 import FoundationModels
@@ -139,4 +138,3 @@ enum FitMatchWardrobeInsight {
         value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))
     }
 }
-#endif

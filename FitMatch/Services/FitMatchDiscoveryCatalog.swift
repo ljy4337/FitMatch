@@ -1,12 +1,13 @@
 import Foundation
 import CoreFoundation
 
-/// Small QA starting catalog drawn from Korean retailer product pages. Prices and
+/// Curated catalog drawn from Korean retailer product pages. Prices and
 /// stock are checked separately and never inferred from a listed product name.
 enum FitMatchDiscoveryCatalog {
     private typealias Item = FitMatchDiscovery.Item
     private typealias Features = FitMatchDiscovery.Features
     private typealias Stock = FitMatchDiscovery.Stock
+    private typealias SizeAvailability = FitMatchDiscovery.SizeAvailability
     private typealias Shop = FitMatchDiscovery.Shop
 
     static let initial: [FitMatchDiscovery.Item] = [
@@ -34,11 +35,43 @@ enum FitMatchDiscoveryCatalog {
                 category: .bottom, .init(kind: "denim", fit: "relaxed", color: "blue", fabric: "denim")),
         uniqlo("E470542", color: "66", name: "와이드스트레이트진", category: .bottom,
                features: .init(kind: "denim", fit: "relaxed", color: "blue", fabric: "denim")),
+        musinsa("1337094", name: "릴렉스드 데님 트러커 재킷 [워시드 블랙]",
+                image: "20200305/1337094/1337094_17514465029686_500.jpg",
+                category: .outer, .init(kind: "denim_jacket", fit: "relaxed", color: "black", fabric: "denim")),
+        musinsa("2124226", name: "헤비웨이트 속기모 와이드 히든 밴딩 슬랙스 [미디엄 그레이]",
+                image: "20210910/2124226/2124226_16722981193162_500.jpg",
+                category: .bottom, .init(kind: "slacks", fit: "wide", color: "gray")),
         musinsa("3775960", name: "릴렉스드 베이식 블레이저 [블랙]",
                 image: "20240104/3775960/3775960_17258472259102_big.jpg",
                 category: .outer, .init(kind: "blazer", fit: "relaxed", style: "minimal", color: "black")),
         uniqlo("E482514", color: "69", name: "AIRism크루넥T", category: .top,
-               features: .init(kind: "tee", color: "navy", fabric: "polyester"))
+               features: .init(kind: "tee", color: "navy", fabric: "polyester")),
+        zara("04661533", variant: "595680183", slug: "미디-스커트", name: "미디 스커트",
+             image: "https://static.zara.net/assets/public/e05c/d51d/52754808963f/0a2511a73eae/04661533800-p/04661533800-p.jpg?w=560",
+             category: .bottom, .init(kind: "skirt", color: "black")),
+        zara("03920133", variant: "553966053", slug: "울-버튼-재킷", name: "울 버튼 재킷",
+             image: "https://static.zara.net/assets/public/9aaf/7a48/e9c5452792a3/6cb682a6057b/03920133704-p/03920133704-p.jpg?w=560",
+             category: .top, .init(kind: "cardigan", color: "beige")),
+        uniqlo("E492561", color: "19", name: "심리스다운재킷", category: .outer,
+               features: .init(kind: "down", color: "red")),
+        uniqlo("E450195", color: "30", name: "후리스풀집재킷", category: .outer,
+               features: .init(kind: "fleece")),
+        uniqlo("E470549", color: "09", name: "와이드치노팬츠(다리길이72.5~74.5cm)", category: .bottom,
+               features: .init(kind: "chino", fit: "wide", color: "black", fabric: "cotton")),
+        uniqlo("E479620", color: "03", name: "스웨트와이드팬츠(다리길이70~73cm)", category: .bottom,
+               features: .init(kind: "training", fit: "wide", color: "gray")),
+        uniqlo("E486471", color: "34", name: "코듀로이이지앵클팬츠", category: .bottom,
+               features: .init(kind: "pants", color: "brown")),
+        uniqlo("E488364", color: "32", name: "와이드플리츠미디스커트(치마길이67~71cm·짧은기장)", category: .bottom,
+               features: .init(kind: "skirt", color: "beige")),
+        uniqlo("E486080", color: "65", name: "수플레얀크루넥스웨터", category: .top,
+               features: .init(kind: "knit", color: "blue")),
+        uniqlo("E487005", color: "16", name: "스무드코튼풀집가디건", category: .top,
+               features: .init(kind: "cardigan", color: "red", fabric: "cotton")),
+        uniqlo("E469411", color: "69", name: "메리노크루넥가디건", category: .top,
+               features: .init(kind: "cardigan", color: "navy", fabric: "wool")),
+        uniqlo("E488228", color: "09", name: "터틀넥롱T(긴팔)", category: .top,
+               features: .init(kind: "long_tee", color: "black"))
     ]
 
     private static func zara(
@@ -93,7 +126,7 @@ enum FitMatchDiscoveryCatalog {
     }()
 
     static func refresh(
-        _ items: [FitMatchDiscovery.Item],
+        _ items: [FitMatchDiscovery.Item], force: Bool = false,
         onOffer: @escaping @MainActor @Sendable (FitMatchDiscovery.Item) -> Void
     ) async {
         // Do not hold completed quotes behind another retailer's slower page.
@@ -103,7 +136,7 @@ enum FitMatchDiscoveryCatalog {
                 group.addTask {
                     for item in entries {
                         guard !Task.isCancelled else { break }
-                        let loaded = await refreshed(item)
+                        let loaded = await refreshed(item, force: force)
                         guard !Task.isCancelled else { break }
                         await onOffer(loaded)
                     }
@@ -116,10 +149,18 @@ enum FitMatchDiscoveryCatalog {
         let price: Int?
         let stock: FitMatchDiscovery.Stock
         var discount: FitMatchDiscovery.Discount? = nil
+        var sizeInventory: [FitMatchDiscovery.SizeAvailability]? = nil
         var checkedAt: Date? { price != nil || stock != .unknown ? Date() : nil }
     }
 
     static func refreshOpened(_ item: FitMatchDiscovery.Item) async -> FitMatchDiscovery.Item {
+        if item.shop == .musinsa {
+            var loaded = await refreshed(item)
+            if loaded.stock == .inStock, loaded.sizeInventory == nil, !Task.isCancelled {
+                loaded.sizeInventory = await musinsaInventory(for: loaded.id)
+            }
+            return loaded
+        }
         guard item.shop == .zara else { return await refreshed(item) }
         if let offer = await zaraOffer(for: item) {
             return applying(offer, to: item)
@@ -133,8 +174,8 @@ enum FitMatchDiscoveryCatalog {
         return applying(offer, to: item)
     }
 
-    private static func refreshed(_ item: Item) async -> Item {
-        if let checked = item.checkedAt, (0..<300).contains(Date().timeIntervalSince(checked)),
+    private static func refreshed(_ item: Item, force: Bool = false) async -> Item {
+        if !force, let checked = item.checkedAt, (0..<300).contains(Date().timeIntervalSince(checked)),
            item.price != nil, item.stock != .unknown { return item }
         let offer: Offer?
         switch item.shop {
@@ -149,15 +190,22 @@ enum FitMatchDiscoveryCatalog {
         return .init(id: item.id, familyID: item.familyID, shop: item.shop, name: item.name, brand: item.brand,
                      url: item.url, imageURL: item.imageURL, category: item.category, features: item.features,
                      price: offer?.price, stock: offer?.stock ?? .unknown, checkedAt: offer?.checkedAt,
-                     discount: offer?.discount)
+                     discount: offer?.discount, sizeInventory: offer?.sizeInventory)
     }
 
-    private static func fetch(_ url: URL, accept: String, referer: String? = nil) async -> (Data, URL)? {
+    private static func fetch(
+        _ url: URL, accept: String, referer: String? = nil, body: Data? = nil
+    ) async -> (Data, URL)? {
         var request = URLRequest(url: url)
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("FitMatch/1.0 (iPhone)", forHTTPHeaderField: "User-Agent")
         request.setValue("ko-KR,ko;q=0.9", forHTTPHeaderField: "Accept-Language")
         if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         guard let (data, response) = try? await session.data(for: request),
               let response = response as? HTTPURLResponse, response.statusCode == 200,
               let finalURL = response.url, finalURL.scheme == "https",
@@ -165,8 +213,8 @@ enum FitMatchDiscoveryCatalog {
         return (data, finalURL)
     }
 
-    private static func json(_ url: URL, referer: String) async -> [String: Any]? {
-        guard let (data, _) = await fetch(url, accept: "application/json", referer: referer) else { return nil }
+    private static func json(_ url: URL, referer: String, body: Data? = nil) async -> [String: Any]? {
+        guard let (data, _) = await fetch(url, accept: "application/json", referer: referer, body: body) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
@@ -203,12 +251,17 @@ enum FitMatchDiscoveryCatalog {
         guard !selected.isEmpty else { return nil }
         let statuses = inventory?["result"] as? [String: [String: Any]]
         let rows = selected.map { variant in
-            let status = (variant["l2Id"] as? String).flatMap { statuses?[$0]?["statusCode"] as? String }
+            let id = variant["l2Id"] as? String
+            let label = (variant["size"] as? [String: Any])?["name"] as? String
+            let status = id.flatMap { statuses?[$0]?["statusCode"] as? String }
+            let reported = stockStatus(status)
+            let stock = reported == .inStock && boolean(variant["sales"]) == false ? Stock.unknown : reported
             let prices = variant["prices"] as? [String: Any]
             let regular = uniqloPrice(prices?["base"])
             let promo = prices?["promo"]
             let price = promo == nil || promo is NSNull ? regular : uniqloPrice(promo)
-            return (stock: stockStatus(status), price: price, regular: regular)
+            return (stock: stock, price: price, regular: regular,
+                    option: sizeAvailability(id: id, label: label, stock: stock))
         }
         // Only claim a single price if it is shared by all applicable sizes.
         let purchasable = rows.filter { $0.stock == .inStock }
@@ -216,7 +269,8 @@ enum FitMatchDiscoveryCatalog {
         let price = uniformPrice(applicable.map(\.price))
         let regular = uniformPrice(applicable.map(\.regular))
         return Offer(price: price, stock: aggregateStock(rows.map(\.stock)),
-                     discount: .init(regular: regular, sale: price))
+                     discount: .init(regular: regular, sale: price),
+                     sizeInventory: verifiedInventory(rows.map(\.option)))
     }
 
     private static func uniqloPrice(_ quote: Any?) -> Int? {
@@ -232,10 +286,81 @@ enum FitMatchDiscoveryCatalog {
         return decodeMusinsaOffer(envelope, id: item.id)
     }
 
+    private struct MusinsaSizeOption {
+        let valueID: Int
+        let variantID: Int
+        let label: String
+        let sequence: Int
+    }
+
+    private static func musinsaInventory(for id: String) async -> [SizeAvailability]? {
+        guard id.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil,
+              let url = URL(string: "https://goods-detail.musinsa.com/api2/goods/\(id)/options"),
+              let options = await json(url, referer: "https://www.musinsa.com") else { return nil }
+        let sizes = musinsaSizeOptions(options, productID: id)
+        // The storefront queries options' value IDs. Responses are keyed by
+        // the distinct variant ID. That mapping is needed to name a result.
+        guard !sizes.isEmpty, sizes.count <= 50,
+              let quoteBody = try? JSONEncoder().encode(["optionValueNos": sizes.map(\.valueID)]),
+              let quote = await json(url.appendingPathComponent("v2/prioritized-inventories"),
+                                     referer: "https://www.musinsa.com", body: quoteBody) else { return nil }
+        return decodeMusinsaSizeInventory(quote, sizes: sizes, productID: id)
+    }
+
+    static func decodeMusinsaSizeInventory(
+        _ quote: [String: Any], options: [String: Any], productID: String
+    ) -> [FitMatchDiscovery.SizeAvailability]? {
+        decodeMusinsaSizeInventory(quote, sizes: musinsaSizeOptions(options, productID: productID), productID: productID)
+    }
+
+    private static func decodeMusinsaSizeInventory(
+        _ quote: [String: Any], sizes: [MusinsaSizeOption], productID: String
+    ) -> [SizeAvailability]? {
+        guard (quote["meta"] as? [String: Any])?["result"] as? String == "SUCCESS",
+              let inventory = quote["data"] as? [[String: Any]] else { return nil }
+        return verifiedInventory(sizes.map { size in
+            let matches = inventory.filter { row in
+                positiveAmount(row["productVariantId"]) == size.variantID
+                    && positiveAmount(row["productId"]).map(String.init) == productID
+            }
+            let state: Stock
+            if matches.count == 1, let row = matches.first, boolean(row["isRedirect"]) == false,
+               let soldOut = boolean(row["outOfStock"]) {
+                let country = (row["promiseFacet"] as? [String: Any])?["fulfillmentCountryCode"] as? String
+                state = soldOut ? .soldOut : country == "KR" ? .inStock : .unknown
+            } else { state = .unknown }
+            return sizeAvailability(id: String(size.variantID), label: size.label, stock: state)
+        })
+    }
+
+    private static func musinsaSizeOptions(_ envelope: [String: Any], productID: String) -> [MusinsaSizeOption] {
+        guard (envelope["meta"] as? [String: Any])?["result"] as? String == "SUCCESS",
+              let data = envelope["data"] as? [String: Any],
+              let groups = data["basic"] as? [[String: Any]], groups.count == 1,
+              let group = groups.first, group["name"] as? String == "사이즈", boolean(group["isDeleted"]) == false,
+              let values = group["optionValues"] as? [[String: Any]],
+              let items = data["optionItems"] as? [[String: Any]] else { return [] }
+
+        // The catalog's Musinsa products each identify one color. With
+        // several option axes we cannot assign stock to a size alone.
+        return values.compactMap { value -> MusinsaSizeOption? in
+            guard boolean(value["isDeleted"]) == false,
+                  let id = positiveAmount(value["no"]), let label = value["name"] as? String,
+                  let sequence = value["sequence"] as? Int else { return nil }
+            let matches = items.filter { item in
+                positiveAmount(item["goodsNo"]).map(String.init) == productID
+                    && (item["optionValueNos"] as? [Int]) == [id]
+                    && boolean(item["isDeleted"]) == false && boolean(item["activated"]) == true
+            }
+            guard matches.count == 1, let variant = matches.first.flatMap({ positiveAmount($0["no"]) }) else { return nil }
+            return MusinsaSizeOption(valueID: id, variantID: variant, label: label, sequence: sequence)
+        }.sorted { $0.sequence == $1.sequence ? $0.valueID < $1.valueID : $0.sequence < $1.sequence }
+    }
+
     static func decodeMusinsaOffer(_ envelope: [String: Any], id: String) -> Offer? {
         guard let product = envelope["data"] as? [String: Any],
               let goodsNo = positiveAmount(product["goodsNo"]), String(goodsNo) == id else { return nil }
-        // Aggregate stock only. This is not a claim about the shopper's size.
+        // The listing quote gives aggregate stock. Size inventory is verified separately on detail open.
         let status = product["goodsSaleType"] as? String
         let soldOut = boolean(product["isOutOfStock"])
         let stock: Stock
@@ -266,7 +391,9 @@ enum FitMatchDiscoveryCatalog {
 
     // These are the displayed colours in the curated catalog, not defaults
     // for arbitrary product links. A season code in productRef is not a colour.
-    private static let zaraColors = ["04424807": "250", "08618829": "330", "00774360": "251"]
+    private static let zaraColors = [
+        "04424807": "250", "08618829": "330", "00774360": "251", "04661533": "800", "03920133": "704"
+    ]
 
     private static func zaraOffer(for item: Item) async -> Offer? {
         guard let variant = ZARAProductPageParser.variantID(from: item.url),
@@ -300,6 +427,10 @@ enum FitMatchDiscoveryCatalog {
         let sizes = selected["sizes"] as? [[String: Any]] ?? []
         let states = sizes.map { stockStatus($0["availability"] as? String) }
         let stock = aggregateStock(states)
+        let inventory = verifiedInventory(zip(sizes, states).map { row, state in
+            sizeAvailability(id: positiveAmount(row["sku"]).map(String.init),
+                             label: row["name"] as? String, stock: state)
+        })
         let available = zip(sizes, states).compactMap { $1 == .inStock ? $0 : nil }
         let rows = available.isEmpty ? sizes : available
         guard page["currency"] as? String == "KRW",
@@ -310,11 +441,12 @@ enum FitMatchDiscoveryCatalog {
               let price = positiveAmount(quote["value"]), price == positiveAmount(analytics["mainPrice"]),
               price == positiveAmount(selected["price"]),
               rows.allSatisfy({ positiveAmount($0["price"]) == price })
-        else { return Offer(price: nil, stock: stock) }
+        else { return Offer(price: nil, stock: stock, sizeInventory: inventory) }
         let previous = positiveAmount(selected["oldPrice"])
         let matched = rows.allSatisfy { positiveAmount($0["oldPrice"]) == previous }
         return Offer(price: price, stock: stock,
-                     discount: .init(regular: matched ? previous : nil, sale: price))
+                     discount: .init(regular: matched ? previous : nil, sale: price),
+                     sizeInventory: inventory)
     }
 
     static func zaraOffer(in html: String, finalURL: URL, for item: FitMatchDiscovery.Item) -> Offer? {
@@ -381,6 +513,22 @@ enum FitMatchDiscoveryCatalog {
         case "STOCK_OUT", "OUT_OF_STOCK", "SOLD_OUT", "OUTOFSTOCK", "SOLDOUT": return .soldOut
         default: return .unknown
         }
+    }
+
+    private static func sizeAvailability(id: String?, label: String?, stock: Stock) -> SizeAvailability? {
+        guard let id, !id.isEmpty, let label = label?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !label.isEmpty else { return nil }
+        return SizeAvailability(id: id, label: label, stock: stock)
+    }
+
+    /// Keep an unknown status for an individual option. Ambiguous option IDs
+    /// or labels would make the same status look applicable to two sizes.
+    private static func verifiedInventory(_ values: [SizeAvailability?]) -> [SizeAvailability]? {
+        let rows = values.compactMap { $0 }
+        guard rows.count == values.count, rows.contains(where: { $0.stock != .unknown }),
+              Set(rows.map(\.id)).count == rows.count,
+              Set(rows.map { $0.label.lowercased() }).count == rows.count else { return nil }
+        return rows
     }
 
     private static func aggregateStock(_ states: [Stock]) -> Stock {

@@ -19,6 +19,7 @@ final class FitMatchDiscoveryRetailerSmokeTests: XCTestCase {
         XCTAssertGreaterThan(price, 0)
         XCTAssertNotEqual(offer.stock, .unknown)
         XCTAssertNotNil(offer.checkedAt)
+        XCTAssertTrue(try XCTUnwrap(offer.sizeInventory).contains { $0.stock == .inStock })
     }
 
     func testMusinsaCommonPublicPrice() async throws {
@@ -27,6 +28,7 @@ final class FitMatchDiscoveryRetailerSmokeTests: XCTestCase {
         let price = try XCTUnwrap(offer.price, "No verified common MUSINSA price.")
         XCTAssertGreaterThan(price, 0)
         XCTAssertNotNil(offer.checkedAt)
+        XCTAssertTrue(try XCTUnwrap(offer.sizeInventory).contains { $0.stock == .inStock })
     }
 
     func testZaraOpenedPublicPage() async throws {
@@ -36,6 +38,7 @@ final class FitMatchDiscoveryRetailerSmokeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(price, 1_000, "The observed storefront offer uses whole Korean won.")
         XCTAssertNotEqual(offer.stock, .unknown, "No exact-option availability in the public product page.")
         XCTAssertNotNil(offer.checkedAt)
+        XCTAssertFalse(try XCTUnwrap(offer.sizeInventory).isEmpty)
     }
 
     #if FITMATCH_QA
@@ -43,7 +46,12 @@ final class FitMatchDiscoveryRetailerSmokeTests: XCTestCase {
         _ = try fixture(id: "00774360")
         let model = FitMatchDiscoveryModel()
         _ = model.sharedInput(owner: nil, closet: [], history: [])
+        let home = Task { @MainActor in await model.refreshOffers() }
+        await Task.yield()
+        home.cancel()
         await model.refreshOffers()
+        await home.value
+        XCTAssertFalse(model.isLoading)
         let feed = model.feed(owner: nil, closet: [], history: [], shop: nil)
         let visible = (feed.taste + feed.recent).map(\.item)
         for item in model.items {

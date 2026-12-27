@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import SwiftUI
 
 /// Read-only illustration of a frozen recommendation. Never starts a direct comparison.
@@ -320,4 +319,3 @@ private struct PersonalAxisIcon: View {
         }
     }
 }
-#endif

@@ -41,7 +41,6 @@ final class FitMatchDiscoveryRecentStore: ObservableObject {
     func record(_ item: FitMatchDiscovery.Item, owner: UUID?, now: Date = .now) {
         guard let owner, FitMatchDiscovery.Shop.retailer(for: item.url) == item.shop,
               item.name.isEmpty == false, item.familyID.isEmpty == false else { return }
-        #if FITMATCH_QA
         let existing = entries(owner: owner, now: now)
         let prior = existing.first { $0.item.familyID == item.familyID }
         var revised = existing.filter { $0.item.familyID != item.familyID }
@@ -61,10 +60,6 @@ final class FitMatchDiscoveryRecentStore: ObservableObject {
         revised.insert(Entry(item: item.withoutCommerce(), viewedAt: visits.first ?? now, visits: Array(visits.prefix(4)),
                              observedPriceBand: observedBand ?? priorBand,
                              observedPriceAt: observedBand == nil ? prior?.observedPriceAt : commerce.checkedAt), at: 0)
-        #else
-        var revised = entries(owner: owner, now: now).filter { $0.item.familyID != item.familyID }
-        revised.insert(Entry(item: item.withoutCommerce(), viewedAt: now), at: 0)
-        #endif
         guard let data = try? JSONEncoder().encode(Array(revised.prefix(40))) else { return }
         objectWillChange.send()
         defaults.set(data, forKey: key(for: owner))
@@ -74,17 +69,14 @@ final class FitMatchDiscoveryRecentStore: ObservableObject {
         guard let owner else { return }
         objectWillChange.send()
         defaults.removeObject(forKey: key(for: owner))
-        #if FITMATCH_QA
         defaults.removeObject(forKey: key(for: owner) + ".intent")
         defaults.removeObject(forKey: key(for: owner) + ".completed")
-        #endif
     }
 
     func record(_ product: ShoppingProductViewModel, owner: UUID?) {
         capture(product, owner: owner, completed: false)
     }
 
-    #if FITMATCH_QA
     func feedback(owner: UUID?, now: Date) -> ShoppingFeedback? {
         guard let owner else { return nil }
         let k = key(for: owner) + ".intent"
@@ -118,10 +110,11 @@ final class FitMatchDiscoveryRecentStore: ObservableObject {
     }
 
     func recordCompletion(_ product: ShoppingProductViewModel, owner: UUID) {
+        #if FITMATCH_QA
         guard FitMatchAIDiagnostics.shared.owner == owner else { return }
+        #endif
         capture(product, owner: owner, completed: true)
     }
-    #endif
 
     private func capture(_ product: ShoppingProductViewModel, owner: UUID?, completed: Bool) {
         guard product.hasLoadedProductInfo,
@@ -129,12 +122,8 @@ final class FitMatchDiscoveryRecentStore: ObservableObject {
               let shop = FitMatchDiscovery.Shop.retailer(for: url),
               let family = shop.familyID(of: url),
               let retainedURL = shop.retainedProductURL(url) else { return }
-        #if FITMATCH_QA
         let price = product.productMetadata.currencyCode?.uppercased() == "KRW"
             ? product.productMetadata.finalPrice : nil
-        #else
-        let price: Int? = nil
-        #endif
         let item = FitMatchDiscovery.Item(
             id: family, familyID: family, shop: shop, name: product.productName,
             brand: product.brand, url: retainedURL, imageURL: product.productImageURLString,
@@ -143,7 +132,6 @@ final class FitMatchDiscoveryRecentStore: ObservableObject {
                                 colorName: product.productMetadata.checkedColorName),
             price: price, stock: .unknown, checkedAt: price.map { _ in .now }
         )
-        #if FITMATCH_QA
         if completed, let owner {
             let now = Date.now
             let entries = [Entry(item: item.withoutCommerce(), viewedAt: now)] +
@@ -154,7 +142,6 @@ final class FitMatchDiscoveryRecentStore: ObservableObject {
             }
             return
         }
-        #endif
         record(item, owner: owner)
     }
 
@@ -170,20 +157,23 @@ final class FitMatchDiscoveryModel: ObservableObject {
     @Published private(set) var didFail = false
     @Published private var openedOffer: FitMatchDiscovery.Item?
 
-    private var refreshedAt: Date?
+    private var styleCheckDate: Date?
+    private var offerRefresh: Task<Void, Never>?
     private var recentObserver: AnyCancellable?
     private let store: FitMatchDiscoveryRecentStore
 
-    #if FITMATCH_QA
     @Published var selectedShop: FitMatchDiscovery.Shop?
     private var favoriteObserver: AnyCancellable?
+    private var lastProfile: ProfileCache?
+
     @Published private var catalogStyles: [String: String] = [:]
+    #if FITMATCH_QA
     let shadow = ShoppingShadow()
     private var shadowObserver: AnyCancellable?
     func interpretation(_ snapshot: ShoppingInsight, owner: UUID?) -> ShoppingAggregate.Answer? {
         shadow.answer(owner: owner, input: snapshot.aggregate, now: .now)
     }
-    private var lastProfile: ProfileCache?
+    #endif
     private var styleRequestRevision = UUID()
 
     private struct ProfileCache {
@@ -199,14 +189,15 @@ final class FitMatchDiscoveryModel: ObservableObject {
         let rating: FitMatchClosetWearFeedback
     }
     func choose(_ target: ShoppingTarget?, owner: UUID, action: ShoppingFeedback.Action = .choose, now: Date = .now) {
+        #if FITMATCH_QA
         guard owner == FitMatchAIDiagnostics.shared.owner else { return }
+        #endif
         store.choose(target, owner: owner, action: action, now: now)
         invalidateQAProfile()
     }
     func refreshTime() {
         objectWillChange.send()
     }
-    #endif
 
     init(store: FitMatchDiscoveryRecentStore? = nil) {
         let store = store ?? .shared
@@ -227,77 +218,89 @@ final class FitMatchDiscoveryModel: ObservableObject {
         shadowObserver = shadow.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        #endif
         favoriteObserver = FavoriteProductStore.shared.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
-        #endif
     }
 
     func applyOffer(_ loaded: FitMatchDiscovery.Item) {
         guard let index = items.firstIndex(where: { $0.id == loaded.id && $0.url == loaded.url }) else { return }
         // A detail screen may have received a newer offer during this request.
         let current = items[index].commerce(at: .now)
-        if let date = current.checkedAt, date >= (loaded.checkedAt ?? .distantPast) { return }
+        if let date = current.checkedAt {
+            let received = loaded.checkedAt ?? .distantPast
+            let addsSizeInventory = date == received && current.sizeInventory == nil && loaded.sizeInventory != nil
+            if date >= received && !addsSizeInventory { return }
+        }
         guard items[index] != loaded else { return }
         items[index] = loaded
     }
 
-    func refreshOffers() async {
+    func refreshOffers(force: Bool = false) async {
         #if DEBUG
         if Self.usesFixtureOffers { return }
         #endif
-        await FitMatchDiscoveryCatalog.refresh(items) { [weak self] loaded in
-            guard !Task.isCancelled else { return }
-            self?.applyOffer(loaded)
+        // Home and discovery share this catalog. Switching tabs must not cancel
+        // the retailer requests that the destination is about to display.
+        if let offerRefresh {
+            await offerRefresh.value
+            return
         }
-        guard !Task.isCancelled else { return }
-        let now = Date.now
-        didFail = items.allSatisfy { $0.commerce(at: now).checkedAt == nil }
-        refreshedAt = didFail ? nil : now
+        let needsRefresh = items.contains { item in
+            guard let date = item.checkedAt, item.price != nil, item.stock != .unknown else { return true }
+            return !(0..<300).contains(Date.now.timeIntervalSince(date))
+        }
+        guard force || needsRefresh else { return }
+        let current = items
+        let task = Task { @MainActor [weak self] in
+            await FitMatchDiscoveryCatalog.refresh(current, force: force) { [weak self] loaded in
+                guard !Task.isCancelled else { return }
+                self?.applyOffer(loaded)
+            }
+            guard let self else { return }
+            let now = Date.now
+            self.didFail = self.items.allSatisfy { $0.commerce(at: now).checkedAt == nil }
+            self.offerRefresh = nil
+            self.isLoading = false
+        }
+        offerRefresh = task
+        isLoading = true
+        await task.value
     }
 
     func load(force: Bool = false) async {
         #if DEBUG
         if Self.usesFixtureOffers { return }
         #endif
-        guard !isLoading, force || (refreshedAt.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true) else { return }
-        isLoading = true
-        defer { isLoading = false }
-        await refreshOffers()
+        await refreshOffers(force: force)
         guard !Task.isCancelled else { return }
         #if DEBUG
         if Self.isUITesting { return }
         #endif
-
-        #if FITMATCH_QA
-        await refreshQAStyles(bypass: false)
-        #else
-        let tags = await FitMatchDiscoveryCatalogAI.styleTags(for: items)
-        guard !Task.isCancelled, !tags.isEmpty else { return }
-        items = items.map { item in
-            var enriched = item
-            enriched.features.style = item.features.style ?? tags[item.id]
-            return enriched
-        }
-        #endif
+        // A home-only price refresh is not a catalog style check.
+        let now = Date.now
+        guard force || styleCheckDate.map({ now.timeIntervalSince($0) >= 300 }) != false else { return }
+        styleCheckDate = now
+        await refreshCatalogStyles(bypass: false)
+        if Task.isCancelled, styleCheckDate == now { styleCheckDate = nil }
     }
 
-    #if FITMATCH_QA
-    func refreshQAStyles(bypass: Bool) async {
+    func refreshCatalogStyles(bypass: Bool) async {
         #if DEBUG
         if Self.isUITesting { return }
         #endif
+        #if FITMATCH_QA
         let session = FitMatchAIDiagnostics.shared.generation
+        #endif
         let revision = UUID()
         styleRequestRevision = revision
         let tags = await FitMatchDiscoveryCatalogAI.styleTags(for: items, bypass: bypass)
-        guard !Task.isCancelled, styleRequestRevision == revision, session == FitMatchAIDiagnostics.shared.generation else { return }
+        guard !Task.isCancelled, styleRequestRevision == revision else { return }
+        #if FITMATCH_QA
+        guard session == FitMatchAIDiagnostics.shared.generation else { return }
+        #endif
         catalogStyles = tags
-    }
-
-    func invalidateQAProfile() {
-        lastProfile = nil
-        objectWillChange.send()
     }
 
     private var styledItems: [FitMatchDiscovery.Item] {
@@ -310,20 +313,26 @@ final class FitMatchDiscoveryModel: ObservableObject {
             return styled
         }
     }
-    #endif
+
+    func invalidateQAProfile() {
+        lastProfile = nil
+        objectWillChange.send()
+    }
 
     func feed(owner: UUID?, closet: [UserFit], history: [RecommendationHistory], shop: FitMatchDiscovery.Shop?) -> FitMatchDiscovery.Feed {
         let now = Date.now
-        #if FITMATCH_QA
         let input = sharedInput(owner: owner, closet: closet, history: history, now: now)
+        #if FITMATCH_QA
         return FitMatchDiscovery.personalizedRanking(items: styledItems, signals: input.signals, shop: shop,
                                                       recentName: input.anchor, now: now, feedback: input.snapshot.feedback?.target,
                                                       analysis: interpretation(input.snapshot, owner: owner), aggregate: input.snapshot.aggregate).feed
         #else
-        return originalFeed(owner: owner, closet: closet, history: history, shop: shop, now: now)
+        return FitMatchDiscovery.personalizedRanking(items: styledItems, signals: input.signals, shop: shop,
+                                                      recentName: input.anchor, now: now, feedback: input.snapshot.feedback?.target).feed
         #endif
     }
 
+    #if FITMATCH_QA
     private func originalFeed(owner: UUID?, closet: [UserFit], history: [RecommendationHistory],
                               shop: FitMatchDiscovery.Shop?, now: Date) -> FitMatchDiscovery.Feed {
         let local = owner.map { _ in FitMatchDiscovery.interests(closet: closet, history: history) } ?? []
@@ -334,15 +343,15 @@ final class FitMatchDiscoveryModel: ObservableObject {
         return FitMatchDiscovery.feed(items: items, signals: local + views, shop: shop, now: now)
     }
 
+    #endif
+
     func recordView(_ item: FitMatchDiscovery.Item, owner: UUID?) {
-        #if FITMATCH_QA
         // A model-generated catalog tag is a provisional attribute. Retain
         // only the base card's facts for a behavioural signal.
         if let base = items.first(where: { $0.id == item.id && $0.url == item.url }) {
             store.record(detailItem(base), owner: owner)
             return
         }
-        #endif
         store.record(item, owner: owner)
     }
 
@@ -361,7 +370,8 @@ final class FitMatchDiscoveryModel: ObservableObject {
         guard isCurrentOwner() else { return }
         let current = detailItem(selected)
         if let checked = current.checkedAt, Date.now.timeIntervalSince(checked) < 300,
-           current.price != nil && current.stock != .unknown { return }
+           current.price != nil, current.stock != .unknown,
+           current.shop != .musinsa || current.stock != .inStock || current.sizeInventory != nil { return }
         let loaded = await FitMatchDiscoveryCatalog.refreshOpened(current)
         guard !Task.isCancelled, isCurrentOwner(), loaded.checkedAt != nil else { return }
         openedOffer = loaded
@@ -402,7 +412,6 @@ final class FitMatchDiscoveryModel: ObservableObject {
     #endif
 }
 
-#if FITMATCH_QA
 extension FitMatchDiscoveryModel {
     private typealias Signal = FitMatchDiscovery.ShoppingSignal
     private typealias Traits = FitMatchDiscovery.ShoppingTraits
@@ -435,6 +444,7 @@ extension FitMatchDiscoveryModel {
         return SharedInput(snapshot: snapshot, signals: input.signals, anchor: entries.first?.item.name)
     }
 
+    #if FITMATCH_QA
     func diagnostics(
         owner: UUID?, closet: [UserFit], history: [RecommendationHistory],
         shop: FitMatchDiscovery.Shop? = nil
@@ -504,6 +514,8 @@ extension FitMatchDiscoveryModel {
                      rulesOrder: rules.scores.map(\.pick.item.name), appliedOrder: applied.scores.map(\.pick.item.name),
                      feedbackOrder: chosen.scores.map(\.pick.item.name), publicOrder: classified.scores.map(\.pick.item.name))
     }
+
+    #endif
 
     private func personalInput(
         owner: UUID?, closet: [UserFit], history: [RecommendationHistory],
@@ -589,4 +601,3 @@ extension FitMatchDiscoveryModel {
         return (shop, family)
     }
 }
-#endif

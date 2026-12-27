@@ -176,7 +176,7 @@ $before$;
   \quit
 \endif
 
-\ir ../../migrations/20261223060907_qa_retailer_comparison_authority.sql
+\ir ../qa/20261223060907_qa_retailer_comparison_authority.sql
 
 do $after$
 declare

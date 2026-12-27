@@ -96,6 +96,43 @@ final class PersonalSizeUITests: XCTestCase {
         """
         app.launch()
         defer { app.terminate() }
+        if !preview {
+            let homeResult = app.buttons["home.latestPersonalSize"]
+            XCTAssertTrue(homeResult.waitForExistence(timeout: 8))
+            XCTAssertTrue(homeResult.label.contains("합성 다운재킷"))
+            let homeShot = XCTAttachment(screenshot: app.screenshot())
+            homeShot.name = "qa27-personal-home"
+            homeShot.lifetime = .keepAlways
+            add(homeShot)
+            homeResult.tap()
+            let recommending = app.navigationBars["추천 당시의 결과"]
+            XCTAssertTrue(recommending.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["personal-size-decision"].label, "참고 사이즈 XL")
+            let edits = app.buttons.matching(identifier: "purchase.feedback.edit")
+            XCTAssertTrue(edits.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertEqual(edits.count, 1)
+            if !edits.firstMatch.isHittable { app.swipeUp() }
+            edits.firstMatch.tap()
+            let save = app.buttons["purchase.feedback.save"]
+            XCTAssertTrue(save.waitForExistence(timeout: 4))
+            XCTAssertFalse(save.isEnabled)
+            let choice = app.buttons["purchase.feedback.size"]
+            if !choice.isHittable { app.swipeUp() }
+            choice.tap()
+            app.buttons["XL"].firstMatch.tap()
+            XCTAssertFalse(save.isEnabled)
+            app.segmentedControls.firstMatch.buttons["잘 맞아요"].tap()
+            XCTAssertTrue(save.isEnabled)
+            save.tap()
+            let recorded = app.staticTexts["purchase.feedback.saved"]
+            XCTAssertTrue(recorded.waitForExistence(timeout: 5))
+            XCTAssertTrue(recorded.label.contains("XL") && recorded.label.contains("잘 맞아요"))
+            let feedbackShot = XCTAttachment(screenshot: app.screenshot())
+            feedbackShot.name = "qa27-purchase-feedback"
+            feedbackShot.lifetime = .keepAlways
+            add(feedbackShot)
+            recommending.buttons.firstMatch.tap()
+        }
         XCTAssertTrue(app.buttons["기록"].waitForExistence(timeout: 12))
         app.buttons["기록"].tap()
         let entry = app.buttons["개인화 추천 기록"]
@@ -141,6 +178,7 @@ final class PersonalSizeUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["비교에 사용한 내 옷"].waitForExistence(timeout: 5))
             return
         }
+        XCTAssertTrue(app.staticTexts["purchase.feedback.saved"].waitForExistence(timeout: 5))
         XCTAssertEqual(verdict.label, "참고 사이즈 XL")
         XCTAssertTrue(app.staticTexts["personal-size-fit-caution"].exists)
         XCTAssertTrue(app.staticTexts["뒷기장이 2cm 더 짧아요."].exists)

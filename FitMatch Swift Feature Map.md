@@ -1,5 +1,12 @@
 # FitMatch Swift Feature Map
 
+2026-12-27 · QA 통합 후보의 추가 진입점
+
+- HomeView.latestPersonalSizeCard, PersonalSizeHistoryView.loadPage → PersonalSizeService.history → fitmatch_personal_size_history_v2. CompareFlowSheet → PersonalSizeService.recommend → fitmatch_personal_size_v2.
+- FitMatchPurchaseFeedback → FitMatchPurchaseOutcome. 구매한 사이즈와 추천 사이즈를 분리한다. 기기 내 계정별 표본을 제품 옵션마다 최신 한 건으로 집계하고 QA 진단에서 확인한다.
+- RecommendView / HomeView → FitMatchDiscoveryModel.sharedInput → personalizedRanking. 공개 상품 스타일 후보는 FitMatchDiscoveryCatalogAI에서 검증한다. 선택 동의 기반 추가 분석과 FitMatchAIDiagnosticsView는 QA 전용이다.
+- FitMatchDiscoveryCatalog.refreshOpened → 옵션별 SizeAvailability → 상품 상세. AtelierAppearance는 FitMatchApp과 MyPageView의 화면 모드 설정을 잇는다.
+
 FLOW-RESULT · `FitMatch/Services/SizeComparisonDecision.swift` controls score scope and display across history, home, search and result. `MeasurementComparisonEngine.swift` owns per-row arithmetic. `RecommendationResultView.swift` presents the size, score, explanation and alternative sizes.
 
 This document is repository navigation for coding agents. It is not a chronological project log and does not override AGENTS.md.

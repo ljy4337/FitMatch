@@ -65,7 +65,7 @@ final class FitMatchUITests: XCTestCase {
         app.buttons["상품 비교"].tap()
 
         XCTAssertTrue(
-            app.staticTexts["상품 비교 시작"].waitForExistence(timeout: 5),
+            app.staticTexts["어떤 옷을 보고 계세요?"].waitForExistence(timeout: 5),
             "상품 비교 입력 화면으로 전환되어야 합니다."
         )
         XCTAssertTrue(
@@ -85,7 +85,7 @@ final class FitMatchUITests: XCTestCase {
         urlField.tap()
         urlField.typeText("https://example.com/not-supported")
 
-        let compareButton = app.buttons["비교하기"]
+        let compareButton = app.buttons["내 사이즈 찾기"]
         XCTAssertTrue(compareButton.exists)
         compareButton.tap()
 
@@ -121,7 +121,7 @@ final class FitMatchUITests: XCTestCase {
         urlField.tap()
         let suffix = productSuffix.map { "-\($0)" } ?? ""
         urlField.typeText("https://www.musinsa.com/products/fitmatch-ambiguous-category-ui\(suffix)")
-        app.buttons["비교하기"].tap()
+        app.buttons["내 사이즈 찾기"].tap()
     }
 
     private func waitForAny(

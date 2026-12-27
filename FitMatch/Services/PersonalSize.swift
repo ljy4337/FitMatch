@@ -88,7 +88,6 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
     }
     let balance: Balance?
     let decisionMethod: DecisionMethod?
-    #if FITMATCH_QA
     let singleReference: String?
 
     var hasReferenceEvidence: Bool {
@@ -121,9 +120,6 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
             abs(metric.delta) <= 2 * metric.step && (!widths.contains(metric.code) || !metric.warning)
         }
     }
-    #else
-    var hasReferenceEvidence: Bool { used.count >= 2 && used.allSatisfy { $0.comfort == nil } }
-    #endif
     let sensitivity: Sensitivity?
     let requestedGroup: String?
     let ownerId, requestId, productId, variantId: UUID
@@ -167,7 +163,6 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                       ["CANONICAL", "SOURCE_NATIVE_OVERRIDE"].contains(fact.mode)
                 else { throw PersonalSizeService.Failure.invalid }
                 let gap = abs(fact.target - fact.owned)
-                #if FITMATCH_QA
                 // With one observation the verified server delta is exactly that item's gap.
                 // Re-subtracting e.g. 40 - 39.3 in binary can turn 96.5 into 96.499999.
                 let scoreGap: Double
@@ -177,9 +172,6 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                 } else {
                     scoreGap = gap
                 }
-                #else
-                let scoreGap = gap
-                #endif
                 points += Double(MeasurementComparisonEngine.itemScore(absoluteDifference: scoreGap)) * fact.weight
                 difference += gap * fact.weight
                 weights += fact.weight
@@ -236,9 +228,7 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                 else { throw PersonalSizeService.Failure.invalid }
             }
         }
-        #if FITMATCH_QA
         if singleReference != nil && status != .reference { throw PersonalSizeService.Failure.invalid }
-        #endif
         if status.offersSize {
             guard selection?.ranking == 1, results.filter({ $0.ranking == 1 }).count == 1,
                   !used.isEmpty, Set(used.map(\.fit)).count == 1,
@@ -367,11 +357,7 @@ enum PersonalSizeService {
               variants.count == 1, let runtime = variants.first else { throw Failure.invalid }
         let params = Request(p_request_id: request, p_product_id: plan.target.productID,
                              p_variant_id: variant, p_requested_group: requestedGroup)
-        #if FITMATCH_QA
         let data = try await fetch("fitmatch_personal_size_v2", owner: owner, params: params)
-        #else
-        let data = try await fetch("fitmatch_personal_size_v1", owner: owner, params: params)
-        #endif
         let snapshot = try decode(PersonalSizeSnapshot.self, data: data)
         try snapshot.validate(owner: owner)
         guard snapshot.requestId == request, snapshot.productId == plan.target.productID,
@@ -405,11 +391,7 @@ enum PersonalSizeService {
     }
 
     static func history(owner: UUID, offset: Int) async throws -> [PersonalSizeSnapshot] {
-        #if FITMATCH_QA
         let data = try await fetch("fitmatch_personal_size_history_v2", owner: owner, params: ["p_offset": offset])
-        #else
-        let data = try await fetch("fitmatch_personal_size_history_v1", owner: owner, params: ["p_offset": offset])
-        #endif
         let page = try decode([PersonalSizeSnapshot].self, data: data)
         for record in page {
             try record.validate(owner: owner)
