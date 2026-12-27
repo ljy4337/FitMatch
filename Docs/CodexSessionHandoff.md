@@ -135,6 +135,16 @@ FitMatchCompletion fix/fitmatch-completion-20261222 045bee2 미커밋 작업본.
 - 보호 스크롤 파일과 modifier 호출 변경 없음. 상세 설계·브랜드 조합·수치 예시·검증 범위: `Docs/Design/SizeDecision-20261012.md`.
 - 보고 선호: 사용자는 영문 PASS/NOT RUN 같은 상태표 대신 결론, 확인한 수치, 완료한 조치, 남은 적용 단계를 명확한 한국어로 보고하도록 지시했다. 이후에도 이 형식을 따른다.
 
+## 2026-10-12 BF1012-07 — 버튼 UI QA 반영 / 89e6014 독립 재검증
+
+- 사용자 승인 “버튼 깨짐까지 QA 반영” 실행. bugfix1012 UI 커밋 `0a58019`, QA 정상 merge `e9ddb2a` 및 두 브랜치 원격 push 완료. QR `5606119`/`1580aa3`와 기존 BF1012-01~06 포함 확인. main/운영/DB/배포 변경0. 아래 BF1012-07의 QA NOT RUN은 당시 상태이며 이번 기록으로 대체한다.
+- **PASS** QA 통합 소스 FitMatch-QA/Debug-QA/iPhone17 Regression(iOS26.3.1) 새 build/test12: 버튼UI3+실제 mounted 선택 owner1+QR8, 0fail/0skip. `/private/tmp/bf1012/ButtonLayoutQAMerged.xcresult`, summary 독립 확인. QR 고정 입력/생성 이미지·scripted remote 검사이며 실기기/인증DB E2E 증거 아님. diff-check/보호 스크롤 PASS. 신규 비즈니스 로직 수정0.
+- 사용자 로컬 전환 요청에 따라 기본 폴더는 정확히 `89e6014` detached HEAD/clean. 기존 feature/size-decision-20261012는 별도 worktree에서 동일 commit/clean 유지; 새 브랜치·삭제·이력 재작성0. QA 반영분과 bugfix1012 원격 보존.
+- **PASS** 89e6014 동일 clean source의 기존 전용 worktree에서 계산/공통근거·계약/핵심부위/기록 복원·디스크 재열기/실제 SwiftUI 카드 focused48 새 실행, 0fail/0skip. `/private/tmp/bf1012/SizeDecision89e6014Recheck.xcresult`의 summary 독립 확인. 과거 48 수치 재사용 아님. 계산/기록은 synthetic authorized snapshot·scripted remote, 실사용 정확도나 인증 DB E2E PASS 아님.
+- **PASS** 89e6014 SQL은 기존 개발/운영 completion 정의 fixture 각각 독립 PGlite에서31개씩 재실행(exit0). `size-decision-recheck-dev.log`, `size-decision-recheck-prod.log`. 테스트 로컬 auth/digest 대역 사용, 실제 환경에 SQL 적용0.
+- 검증 실패0으로 후보를 폐기하지 않았다. **NOT RUN** v3 실제 개발 DB 적용/정상 인증 비교·History, QR/버튼 실기기, 알고리즘과 QR/BF1012 조합 통합, 운영/main 승격·배포. 구버전 앱의 v3 History 전방 호환 불가와 부분 비교의 참고 사이즈 표시는 현재 구현의 알려진 경계다. 해당 후보의 QA merge·DB 적용·정책 변경은 이번 지시에 포함하지 않았다.
+- 증거: `Docs/ChangeHistory/bugfix1012-qa-ui-and-size-decision-recheck.json`; 중앙 이력 BF1012-07 후속. 추가 v3 개발 DB 적용은 별도 승인 후 수행한다.
+
 ## 2026-10-12 BF1012-07 — 긴 상품명과 버튼 레이아웃 (UI 후속)
 
 - 사용자 첨부 IMG_2589.PNG의 “비교할 내 옷 변경” 버튼 깨짐과 앱 내부 버튼의 긴 텍스트 대응을 UI 범위로 명시 승인. 기존 clean bugfix1012=`68a716a`에서 작업, 브랜치 변경0.
@@ -159,6 +169,12 @@ FitMatchCompletion fix/fitmatch-completion-20261222 045bee2 미커밋 작업본.
 - 실행 증거: `Docs/ChangeHistory/bugfix1012-development-db-applied.json`, 중앙 이력 `Docs/ChangeHistory/bugfix1012.md`의 BF1012-01/06 개발 적용 후속 항목. Apply만 실제 적용, Verify는 읽기 전용 실행, Rollback은 준비만/NOT RUN. 적용 이후 app build/test 재실행은 NOT RUN(앱 소스 변경 없음).
 - **NOT RUN** 정상 로그인 QA 앱의 복구 저장→독립 재조회→사용자 옷 선택→비교→History, 정상 자동 비교 live E2E, 실기기. DB 적용은 완료됐으며 더 이상 개발 SQL 승인 대기 상태가 아니다. 아래 과거 기록의 미적용/승인 대기/BLOCKED는 당시 상태로 보존하고 이번 기록으로 대체한다. 운영 적용·main 승격·배포·History cache/명시 보류 범위는 확대하지 않는다.
 
+## 2026-10-12 BF1012-06 — 사용자 승인 QA 병합 / 통합 조합 PASS
+
+- 사용자 QA merge 요청에 따라 bugfix1012 `a676ab8`를 기존 QA `1580aa3`에 정상 merge, 소스 병합 `32d34804d68b4a88b2c882a23fab9da27194b1f5`. 앱 소스 충돌0. Handoff/Behavior Map 문서 충돌2개는 QR/bugfix 이력 모두 보존하여 해결. main/DB/배포 변경0.
+- **PASS** 실제 QA 조합 FitMatch-QA simulator build+198 tests(회귀190+QR8, 0fail/0skip), diff/보호 scroll 및 QR resolver/scanner/권한/test 원본 유지 확인. 증거 `Docs/ChangeHistory/bugfix1012-qa-verification.json`; 소스 검증 후 추가 변경은 이 문서 기록뿐이다.
+- 원격 QA 반영 후 최종 SHA를 직접 확인하여 보고한다. 아래 최초 구현 보고의 QA 통합 NOT RUN/merge0는 당시 이력이며 이번 승인/실행으로 대체한다. 신규 개발 SQL 적용0/별도 승인 대기, 인증 앱 E2E·실기기·전체 ReleaseGate NOT RUN/BLOCKED 유지.
+
 ## 2026-10-12 bugfix1012 — 복구 서버 연결 준비 / 개발 SQL 승인 대기 (과거 이력)
 
 - 이력/완료 보고의 단일 진입점: `Docs/ChangeHistory/bugfix1012.md` (BF1012-01~06), 실제 최종 결과와 source hash: `Docs/ChangeHistory/bugfix1012-verification.json`.
@@ -171,6 +187,31 @@ FitMatchCompletion fix/fitmatch-completion-20261222 045bee2 미커밋 작업본.
 - **PASS** 최종 FitMatch-QA simulator build+190 methods/8 suites(0fail/0skip), 별도 실제 Share controller/store harness11(0fail/0skip), proposed SQL PGlite 실제 save/read/eligible/begin/complete/History·RLS/멱등성/공용원본불변/automatic parity/guarded rollback, diff/보호scroll/QA patch 검사. 수정 전 Closet52tests/3issues FAIL; 최초 신규 fixture 오류는 수정 후 재실행 결과로 대체. 독립 검토에서 사진 전송 stale 경로 수정 후 추가 Critical/Important 없음.
 - BF1012-05: failed update 입력 손실 재현→BF04 수정. 목록 예외 rollback 독립 손실 미재현. supported schema4 same-target History A→B/count1 유지 및 count-only cache 무효화 누락 조건 재현; **History production 수정0 / 실제 stale 화면 재현 NOT RUN**. legacy schema3 fixture count1→2는 다른 조건. 다른 기기 Closet 삭제·History 복사 정리는 명시 보류.
 - 남음: 개발 신규 SQL 승인→Apply/Verify→정상 QA 인증 복구/비교/History 검증, 실기기 Share/사진·오류 화면, 별도 QR+변경조합 QA 통합 및 ReleaseGate/main승격/배포. 로컬 fixture 성공을 인증/실기기/ReleaseGate PASS로 확대하지 않는다. 아래 기록은 과거 이력으로 보존한다.
+
+## 2026-10-12 태그 스캔 QA 통합 검증
+
+- 사용자 QA 머지 승인. UNIQLO/MUSINSA 스캔 및 공통 버튼 커밋 5606119와 후속 ZARA 한국 상품 URL QR 지원을 통합 대상으로 고정. fetch 후 QA=origin/QA=main=origin/main(2d01ea4), QA 작업 폴더 clean 확인. main 승격/DB 변경 없음.
+- 이번 통합 대상 FitMatch-QA/Debug-QA/iPhone17 Simulator build 및 TagProductResolverTests 8개 PASS(0fail, exit0). 로그 /tmp/FitMatchTagScan-QAMerge.log, xcresult /tmp/FitMatchTagScanBuild/Logs/Test/Test-FitMatch-QA-2026.10.12_10-36-20-+0900.xcresult. diff-check/보호 scroll PASS. QA fast-forward 통합 대상은 검증한 동일 앱 소스이며 문서만 추가했다.
+- 실제 앱 UI 테스트 모드에서 상품 비교 시작/내 옷 추가 화면을 열어 태그 스캔 버튼 캡처 완료. 실기기 카메라, 실제 자라 매장 QR, 인증 등록·비교 E2E 및 전체 Release Gate NOT RUN. QA 통합은 출시 승인이나 main 승격이 아니다.
+
+## 2026-10-11 자라 상품 URL QR 지원
+
+- 사용자 구현 요청에 따라 기존 태그 스캔 resolver에 HTTPS zara.com/www.zara.com 한국 상품 페이지(/kr/ko/*-pNNNNNNNN.html) 입력 추가. 원문 URL 및 v1/catalog entry 보존; internalProductID로 대체하거나 v1을 임의 생성하지 않는다. 스캐너 성공 이후 기존 비교/옷장 불러오기 경로 재사용, 자라 parser/서버/측정/저장 수정0.
+- 스캔 안내와 내 옷 추가 스캔 설명에 자라 표시. 미확인 단축링크/내부코드/매장 QR 형식은 추측 지원하지 않음. 실제 자라 태그 미제공이므로 매장 QR 호환성/실기기 카메라/E2E NOT RUN.
+- 추가 전 standalone resolver가 자라 URL을 unsupported로 거절함을 확인; 추가 후 같은 URL 원문 보존 PASS. 최종 FitMatch-QA/Debug-QA/iPhone17 Simulator build+집중 테스트 8개 PASS(0fail, exit0, /tmp/FitMatchZaraTagScan-cpu.log). 초기 생성 QR 테스트는 simulator Vision inference context 오류/인식 nil로 FAIL; 흰 여백 포함 생성 QR 및 simulator 전용 CPU/revision1 테스트 설정으로 최종 통과. 앱의 DataScanner 설정 변경0. macOS Vision 기본 인식 및 CPU/revision1로도 원문 QR decode PASS(/tmp/zara-qr-check.swift, /tmp/zara-qr-cpu.swift). 테스트는 생성 QR의 Vision decode→resolver→기존 입력 gate, v1 보존 및 잘못된 URL 거절을 포함하며 live 상품 조회 증거가 아니다. 커밋/푸시0.
+
+## 2026-10-11 상품 비교 시작 스캔 버튼 스타일 정렬
+
+- 사용자 요청으로 CompareFlowSheet의 태그 스캔만 시스템 bordered Button에서 기존 공통 SecondaryButton으로 교체. 전체 너비/48pt 높이/16pt 모서리/공통 보조 버튼 배경·글꼴 사용. 액션/disabled/accessibility ID 및 스캔 이후 흐름 유지. 기존 미커밋 스캔 작업 보존.
+- diff-check/보호scroll PASS. FitMatch-QA/Debug-QA/iPhone17 Simulator build PASS(exit0, /tmp/FitMatchTagButtonBuild.log); 실기기 화면 확인 NOT RUN.
+
+## 2026-10-11 사용자 컨펌 태그 스캔 진입점 구현
+
+- 사용자 승인 위치: 상품 비교 시작의 URL 입력 카드 아래 `태그 스캔`, 내 옷 추가 방법 선택창의 세 번째 `태그 스캔`. 공통 VisionKit 카메라 화면(EAN13/QR), 권한/취소/재시도/중복 감지 처리. 정상 URL 결과는 스캐너 dismiss 후 기존 비교 `startCompareTask` 또는 링크 옷장 등록 `initialURL` 자동 불러오기로 연결한다. 스캔값으로 사이즈/내 옷 자동 선택, 비교 실행, 저장을 하지 않는다.
+- 최신 origin/main=origin/QA=2d01ea4 직접 확인 후 clean main 기반 `feature/retailer-tag-scan` 생성. 기존 qrcode branch 보존. DB/계정/서버/원본 측정 정책 수정0, commit/push/merge0.
+- `TagProductResolver`는 유니클로 EAN13 checksum 검증 및 공식 `/kr/api/commerce/v5/ko/l3s/{barcode}` 응답의 정확한 product/priceGroup/color/pld를 URL로 전달한다. 무신사는 허용 도메인 내 리다이렉트를 단계별 확인하여 중간 OneLink의 공식 PDP goodsNo를 확보; 내부 RFID QR/충돌 상품ID/잘못된 호스트는 거절. 스캔 옵션으로 사용자 사이즈 선택을 대체하지 않는다.
+- 실제 새 Swift 코드/macOS URLSession 직접 호출 PASS: 2000222273037 → E487689-000/00 color09/pld000; mss.kr/sh/7952a8dd → 6853555; mss.kr/sh/fd3d0058 → 6341385. Firecrawl 경유 아님. 앞선 Python timeout은 이 Swift 조회의 실패로 해석하지 않는다. 물리 카메라/기기별 네트워크/전체 상품 보장은 미검증.
+- 초기 QA compile FAIL: Vision import 누락 수정. 최종 FitMatch-QA/Debug-QA/iPhone17 iOS26.3.1 Simulator build+집중 XCTest 6개 PASS(0fail/0skip), xcodebuild exit0. checksum/줄바꿈·형식거절, product/color/pld 보존, 사이즈 자동선택 없음, OneLink 2상품, 불명/충돌ID 거절, 기존 상품입력 gate 연결, 내부RFID 거절 검증. 로그 /tmp/FitMatchTagScanFinal.log, xcresult /tmp/FitMatchTagScanBuild/Logs/Test/Test-FitMatch-QA-2026.10.11_09-13-00-+0900.xcresult. 실제조회 3건 로그 /tmp/FitMatchTagScanLive.log. Info.plist 카메라 권한 빌드 산출물 확인/diff-check/보호scroll PASS. 실기기 카메라·버튼 탭/인증 등록·비교 E2E/전체 Release Gate NOT RUN. commit/push/QA·main승격 없음.
 
 ## 2026-10-08 사용자 승인 main/QA 최신 소스 일치화
 
