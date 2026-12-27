@@ -468,6 +468,7 @@ nonisolated struct FitMatchClosetItemPayload: Encodable, Equatable, Sendable {
     let clientSnapshot: [String: String]
     let clientCreatedAt: String
     let clientUpdatedAt: String
+    var wearFeedback = FitMatchClosetWearFeedbackUpdate.unchanged
 
     enum CodingKeys: String, CodingKey {
         case productName = "product_name"
@@ -613,6 +614,12 @@ nonisolated struct FitMatchClosetItemRecord: Decodable, Equatable, Sendable {
     let fitMemo: String
     let fitPreferenceCode: String
     let satisfaction: Int
+    let wearComfort: FitMatchWearComfort?
+    let wearFit: FitMatchWearFit?
+
+    var wearFeedback: FitMatchClosetWearFeedback {
+        .init(comfort: wearComfort, fit: wearFit)
+    }
     let isReference: Bool
     let classificationStatus: String
     let classificationSource: String?
@@ -681,7 +688,9 @@ nonisolated struct FitMatchClosetItemRecord: Decodable, Equatable, Sendable {
         clientUpdatedAt: String?,
         syncRevision: Int,
         createdAt: String,
-        updatedAt: String
+        updatedAt: String,
+        wearComfort: FitMatchWearComfort? = nil,
+        wearFit: FitMatchWearFit? = nil
     ) {
         self.closetItemID = closetItemID
         self.clientItemID = clientItemID
@@ -706,6 +715,8 @@ nonisolated struct FitMatchClosetItemRecord: Decodable, Equatable, Sendable {
         self.fitMemo = fitMemo
         self.fitPreferenceCode = fitPreferenceCode
         self.satisfaction = satisfaction
+        self.wearComfort = wearComfort
+        self.wearFit = wearFit
         self.isReference = isReference
         self.classificationStatus = classificationStatus
         self.classificationSource = classificationSource
@@ -753,6 +764,8 @@ nonisolated struct FitMatchClosetItemRecord: Decodable, Equatable, Sendable {
         case fitMemo = "fit_memo"
         case fitPreferenceCode = "fit_preference_code"
         case satisfaction
+        case wearComfort = "wear_comfort"
+        case wearFit = "wear_fit"
         case isReference = "is_reference"
         case classificationStatus = "classification_status"
         case classificationSource = "classification_source"
@@ -1661,6 +1674,7 @@ nonisolated private struct VNextClosetMutationPayload: Encodable, Sendable {
     let closetDetailCodeSnapshot: String?
     let sourceObservationID: UUID?
     var useServerMeasurements: Bool? = nil
+    var wearFeedback = FitMatchClosetWearFeedbackUpdate.unchanged
 
     enum CodingKeys: String, CodingKey {
         case clientItemID = "client_item_id"
@@ -1717,6 +1731,29 @@ nonisolated private struct VNextClosetMutationPayload: Encodable, Sendable {
         try container.encodeIfPresent(comparisonGroupCode, forKey: .comparisonGroupCode)
         try container.encodeIfPresent(closetDetailCodeSnapshot, forKey: .closetDetailCodeSnapshot)
         try container.encodeIfPresent(sourceObservationID, forKey: .sourceObservationID)
+        try wearFeedback.encode(to: encoder)
+    }
+}
+
+nonisolated private struct VNextClosetWearFeedbackParameters: Encodable, Sendable {
+    let pClosetItemID: UUID
+    let pPayload: FitMatchClosetWearFeedbackUpdate
+
+    enum CodingKeys: String, CodingKey {
+        case pClosetItemID = "p_closet_item_id"
+        case pPayload = "p_payload"
+    }
+}
+
+nonisolated private struct VNextClosetWearFeedbackReceipt: Decodable, Sendable {
+    let closetItemID: UUID
+    let wearComfort: FitMatchWearComfort?
+    let wearFit: FitMatchWearFit?
+
+    enum CodingKeys: String, CodingKey {
+        case closetItemID = "closet_item_id"
+        case wearComfort = "wear_comfort"
+        case wearFit = "wear_fit"
     }
 }
 
@@ -2159,6 +2196,25 @@ actor FitMatchSupabaseDomainClient: FitMatchDatabaseDomainServicing {
             itemID: closetItemID,
             request: request
         )
+    }
+
+    func updateClosetWearFeedback(
+        closetItemID: UUID,
+        update: FitMatchClosetWearFeedbackUpdate
+    ) async throws {
+        let client = try await authenticatedClient()
+        let receipt: VNextClosetWearFeedbackReceipt = try await timedDatabaseCall(
+            "rpc.fitmatch_vnext_update_closet_wear_feedback"
+        ) {
+            try await client.rpc(
+                "fitmatch_vnext_update_closet_wear_feedback",
+                params: VNextClosetWearFeedbackParameters(pClosetItemID: closetItemID, pPayload: update)
+            ).execute().value
+        }
+        guard receipt.closetItemID == closetItemID,
+              update.matches(.init(comfort: receipt.wearComfort, fit: receipt.wearFit)) else {
+            throw FitMatchSupabaseProductResolverError.invalidVNextResponse
+        }
     }
 
     func listClosetItems() async throws -> FitMatchClosetItemsResponse {
@@ -2821,7 +2877,8 @@ actor FitMatchSupabaseDomainClient: FitMatchDatabaseDomainServicing {
             },
             comparisonGroupCode: request.comparisonGroupCode,
             closetDetailCodeSnapshot: request.closetDetailCodeSnapshot,
-            sourceObservationID: request.sourceObservationID
+            sourceObservationID: request.sourceObservationID,
+            wearFeedback: request.item.wearFeedback
         )
     }
 
@@ -3081,7 +3138,9 @@ actor FitMatchSupabaseDomainClient: FitMatchDatabaseDomainServicing {
             clientUpdatedAt: item.updatedAt,
             syncRevision: 0,
             createdAt: item.createdAt,
-            updatedAt: item.updatedAt
+            updatedAt: item.updatedAt,
+            wearComfort: item.wearComfort,
+            wearFit: item.wearFit
         )
     }
 

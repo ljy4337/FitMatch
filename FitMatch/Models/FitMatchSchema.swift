@@ -1,7 +1,7 @@
 import SwiftData
 
-enum FitMatchSchemaV1: VersionedSchema {
-    static let versionIdentifier = Schema.Version(1, 0, 0)
+enum FitMatchSchemaV2: VersionedSchema {
+    static let versionIdentifier = Schema.Version(2, 0, 0)
 
     static var models: [any PersistentModel.Type] {
         [
@@ -17,10 +17,15 @@ enum FitMatchSchemaV1: VersionedSchema {
 
 enum FitMatchSchemaMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [FitMatchSchemaV1.self]
+        [FitMatchSchemaBeforeWearFeedback.self, FitMatchSchemaV2.self]
     }
 
     static var stages: [MigrationStage] {
-        []
+        [.lightweight(fromVersion: FitMatchSchemaBeforeWearFeedback.self,
+                      toVersion: FitMatchSchemaV2.self)]
     }
 }
+
+// Existing test fixtures use this historical model-list name to create a
+// current transient store. Real version 1 migration fixtures use the frozen schema.
+typealias FitMatchSchemaV1 = FitMatchSchemaV2

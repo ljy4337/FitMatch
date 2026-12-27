@@ -6,6 +6,10 @@ struct MyPageView: View {
     @Environment(\.fitMatchClosetSyncCoordinator) private var closetSync
     @Environment(\.fitMatchComparisonSyncCoordinator) private var comparisonSync
     @EnvironmentObject private var authSession: FitMatchAuthSessionStore
+    #if FITMATCH_QA
+    @EnvironmentObject private var discovery: FitMatchDiscoveryModel
+    @State private var showsDiagnostics = false
+    #endif
     let onLogout: () -> Void
     @Query(sort: \UserFit.updatedAt, order: .reverse) private var cachedUserFits: [UserFit]
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
@@ -29,6 +33,36 @@ struct MyPageView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
+                #if FITMATCH_QA
+                if FitMatchAIDiagnostics.available, let owner = authSession.authenticatedUserID {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("개발자 도구").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.leading, 8)
+                        Button { showsDiagnostics = true } label: {
+                            HStack {
+                                Label("AI 진단", systemImage: "waveform.path.ecg")
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                            }
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: 58)
+                            .background(.background, in: RoundedRectangle(cornerRadius: 18))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("qa.ai.open")
+                    }
+                    .sheet(isPresented: $showsDiagnostics) {
+                        NavigationStack {
+                            if authSession.authenticatedUserID == owner, FitMatchAIDiagnostics.available {
+                                FitMatchAIDiagnosticsView(owner: owner, model: discovery, shop: discovery.selectedShop)
+                            }
+                        }
+                    }
+                    .onChange(of: authSession.authenticatedUserID) { _, _ in showsDiagnostics = false }
+                }
+                #else
                 FitMatchCard {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("안녕하세요! 핏매치입니다.")
@@ -41,6 +75,7 @@ struct MyPageView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                #endif
                 // 계정 기능을 다시 사용할 때 함께 복구합니다.
                 // FitMatchCard {
                 //     VStack(alignment: .leading, spacing: 16) {
@@ -126,7 +161,13 @@ struct MyPageView: View {
             .padding(20)
         }
         .background(Color(.systemGroupedBackground))
+        #if FITMATCH_QA
+        .navigationTitle("설정")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        #else
         .navigationTitle("My")
+        #endif
         .alert(
             "FitMatch 계정을 삭제할까요?",
             isPresented: $isShowingAccountDeletionConfirmation

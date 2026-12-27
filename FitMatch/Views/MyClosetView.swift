@@ -74,6 +74,9 @@ struct MyClosetView: View {
                 }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+            case .wearFeedback:
+                FitMatchClosetWearFeedbackSheet(items: unratedItems)
+                    .presentationDragIndicator(.visible)
             }
         }
         .alert("요청을 완료하지 못했어요", isPresented: Binding(
@@ -128,6 +131,50 @@ struct MyClosetView: View {
                     .padding(.horizontal, 20)
             }
             ContentFilterBar(filters: closetFilterItems, layout: closetLayoutBinding)
+            if !wearProgressItems.isEmpty {
+                wearProgressCard
+                    #if FITMATCH_QA
+                    // Two controls share the List header. Do not let a tap select the entire row.
+                    .buttonStyle(.borderless)
+                    #endif
+                    .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    private var wearProgressItems: [UserFit] {
+        guard let selectedComparisonGroup else { return userFits }
+        return userFits.filter { $0.comparisonGroup == selectedComparisonGroup }
+    }
+
+    private var unratedItems: [UserFit] {
+        wearProgressItems.filter { $0.wearFeedback.comfort == nil }
+    }
+
+    private var wearProgressCard: some View {
+        let group = selectedComparisonGroup?.displayName ?? "내 옷"
+        let rated = wearProgressItems.count - unratedItems.count
+        return FitMatchCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(group) \(wearProgressItems.count)벌 중 \(rated)벌의 착용감을 알려주셨어요.")
+                    .font(.subheadline.weight(.semibold))
+                #if FITMATCH_QA
+                NavigationLink("옷장 분석 보기") { StyleProfileView(group: selectedComparisonGroup) }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("qa.style.closet")
+                #endif
+                if !unratedItems.isEmpty {
+                    Text("잘 맞는 옷을 알려주시면 사이즈 추천에 도움이 돼요.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("착용감 추가") {
+                        presentActiveSheet(.wearFeedback)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("fitmatch-add-wear-feedback")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -411,6 +458,7 @@ private enum ClosetActiveSheet: Identifiable {
     case addMethod
     case manualAdd
     case linkRegistration
+    case wearFeedback
 
     var id: String {
         logName
@@ -424,6 +472,8 @@ private enum ClosetActiveSheet: Identifiable {
             return "manualAdd"
         case .linkRegistration:
             return "linkRegistration"
+        case .wearFeedback:
+            return "wearFeedback"
         }
     }
 }

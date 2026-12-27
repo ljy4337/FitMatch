@@ -59,12 +59,13 @@ enum FitMatchDiscovery {
     }
 
     enum Stock: String, Codable, Sendable {
-        case inStock, soldOut, unknown
+        case inStock, soldOut, stopped, unknown
 
         var title: String {
             switch self {
             case .inStock: "재고 있음"
             case .soldOut: "품절"
+            case .stopped: "판매 중지"
             case .unknown: "재고 확인 필요"
             }
         }
@@ -143,6 +144,19 @@ enum FitMatchDiscovery {
         }
     }
 
+    struct Discount: Codable, Hashable, Sendable {
+        let regular: Int
+        let sale: Int
+        let conditional: Bool
+
+        init?(regular: Int?, sale: Int?, conditional: Bool = false) {
+            guard let regular, let sale, sale > 0, regular > sale else { return nil }
+            self.regular = regular
+            self.sale = sale
+            self.conditional = conditional
+        }
+    }
+
     struct Item: Identifiable, Hashable, Codable {
         let id: String
         let familyID: String
@@ -156,11 +170,15 @@ enum FitMatchDiscovery {
         var price: Int?
         var stock: Stock
         var checkedAt: Date?
+        // Price is the unconditional KRW amount for ranking. A conditional
+        // reduction is display-only and must never lower the user's price band.
+        var discount: Discount? = nil
 
         func commerce(at now: Date) -> Self {
             guard let checkedAt, (0...900).contains(now.timeIntervalSince(checkedAt)) else {
                 var copy = self
                 copy.price = nil
+                copy.discount = nil
                 copy.stock = .unknown
                 copy.checkedAt = nil
                 return copy
@@ -267,7 +285,7 @@ enum FitMatchDiscovery {
         }
         let excluded = Set(grouped.values.flatMap { $0.compactMap { $0.signal.familyID } })
         let eligible = items.map { $0.commerce(at: now) }.filter {
-            $0.stock != .soldOut && !excluded.contains($0.familyID) && (shop == nil || shop == $0.shop)
+            $0.stock != .soldOut && $0.stock != .stopped && !excluded.contains($0.familyID) && (shop == nil || shop == $0.shop)
         }
         let recentAnchor = grouped[.view]?.first?.signal
         var near: [Ranked] = []

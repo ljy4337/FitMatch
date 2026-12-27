@@ -127,6 +127,7 @@ enum FitMatchComparedProductClosetRegistration {
         let didExplicitlyChangeClassification: Bool
         let comparisonGroupCode: String?
         let sourceObservationID: UUID?
+        let wearFeedback: FitMatchClosetWearFeedback
 
         init(
             clientItemID: UUID = UUID(),
@@ -148,8 +149,10 @@ enum FitMatchComparedProductClosetRegistration {
             isRepresentative: Bool,
             didExplicitlyChangeClassification: Bool,
             didExplicitlyChangeAudience: Bool = false,
-            didExplicitlySelectClosetClassification: Bool? = nil
+            didExplicitlySelectClosetClassification: Bool? = nil,
+            wearFeedback: FitMatchClosetWearFeedback = .init()
         ) {
+            self.wearFeedback = wearFeedback
             self.clientItemID = clientItemID
             self.product = product
             self.selectedSize = selectedSize
@@ -367,6 +370,7 @@ enum FitMatchComparedProductClosetRegistration {
             id: request.clientItemID
         )
 
+        item.wearFeedback = request.wearFeedback
         modelContext.insert(item)
         do {
             try persist(modelContext)
@@ -788,7 +792,8 @@ enum FitMatchComparedProductClosetRegistration {
                 "client_item_id": request.clientItemID.uuidString
             ],
             clientCreatedAt: ISO8601DateFormatter().string(from: Date()),
-            clientUpdatedAt: ISO8601DateFormatter().string(from: Date())
+            clientUpdatedAt: ISO8601DateFormatter().string(from: Date()),
+            wearFeedback: request.wearFeedback.changes()
         )
     }
 

@@ -8,6 +8,10 @@ nonisolated protocol FitMatchClosetRemoteServicing: FitMatchServerAuthorityRemot
     func fetchClosetSynchronizationSnapshot() async throws -> FitMatchClosetItemsResponse
     func upsertClosetItem(_ request: FitMatchUpsertClosetItemRequest) async throws
         -> FitMatchUpsertClosetItemResponse
+    func updateClosetWearFeedback(
+        closetItemID: UUID,
+        update: FitMatchClosetWearFeedbackUpdate
+    ) async throws
     func deleteClosetItem(closetItemID: UUID) async throws
         -> FitMatchDeleteClosetItemResponse
     func updateClosetItem(
@@ -24,6 +28,13 @@ nonisolated protocol FitMatchClosetRemoteServicing: FitMatchServerAuthorityRemot
 }
 
 extension FitMatchClosetRemoteServicing {
+    func updateClosetWearFeedback(
+        closetItemID: UUID,
+        update: FitMatchClosetWearFeedbackUpdate
+    ) async throws {
+        throw FitMatchSupabaseProductResolverError.vnextIdentityRequired
+    }
+
     func fetchClosetSynchronizationSnapshot() async throws -> FitMatchClosetItemsResponse {
         try await listClosetItems()
     }
@@ -298,19 +309,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             isBusy: { self.isSynchronizing }
         )
         isSynchronizing = true
-        defer {
-            isSynchronizing = false
-            // A refresh/account transition queued while deletion awaited the
-            // server must not disappear merely because this was not a sync loop.
-            if let queuedUser = pendingSyncUserID, let context = pendingSyncContext {
-                pendingSyncUserID = nil
-                pendingSyncContext = nil
-                Task { @MainActor [weak self] in
-                    guard let self, self.activeUserID == queuedUser else { return }
-                    await self.synchronize(userID: queuedUser, modelContext: context)
-                }
-            }
-        }
+        defer { finishUserMutation() }
         try await FitMatchClosetDeletionTransaction.run(
             isCurrent: { self.isCurrentSyncUser(userID) && self.accountGeneration == deletionGeneration },
             prepare: prepare,
@@ -334,6 +333,19 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         FitMatchLinkedSizeEditIntentStore.remove(userID: userID, clientItemID: clientItemID, defaults: defaults)
     }
 
+    private func finishUserMutation() {
+        isSynchronizing = false
+        // Resume any background sync queued during a server-first mutation.
+        // Use only the current account, even if a session changed mid-request.
+        guard let queuedUser = pendingSyncUserID, let context = pendingSyncContext else { return }
+        pendingSyncUserID = nil
+        pendingSyncContext = nil
+        Task { @MainActor [weak self] in
+            guard let self, self.activeUserID == queuedUser else { return }
+            await self.synchronize(userID: queuedUser, modelContext: context)
+        }
+    }
+
     func cancelDeletion(clientItemID: UUID) {
         guard let activeUserID else { return }
         var pending = pendingDeleteIDs(for: activeUserID)
@@ -351,6 +363,9 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         let storedOwner = defaults.string(forKey: Self.cacheOwnerKey).flatMap(UUID.init(uuidString:))
         Set([activeUserID, storedOwner].compactMap { $0 }).forEach { userID in
             defaults.removeObject(forKey: Self.pendingDeletePrefix + userID.uuidString)
+            #if FITMATCH_QA
+            FitMatchDiscoveryRecentStore(defaults: defaults).clear(owner: userID)
+            #endif
             FitMatchLinkedSizeEditIntentStore.purge(userID: userID, defaults: defaults)
         }
         defaults.removeObject(forKey: Self.cacheOwnerKey)
@@ -386,6 +401,56 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         case reconciliationRequired(String)
     }
 
+    /// Quick feedback uses a metadata-only mutation. Retailer observations and
+    /// size readiness are irrelevant once the server has identified this owned row.
+    func saveClosetWearFeedback(
+        item: UserFit,
+        update: FitMatchClosetWearFeedbackUpdate,
+        userID: UUID,
+        modelContext: ModelContext,
+        expectedClosetID: UUID? = nil
+    ) async -> Bool {
+        let generation = accountGeneration
+        func isCurrent() -> Bool {
+            isCurrentSyncUser(userID) && accountGeneration == generation && item.isActiveClosetItem
+        }
+        guard !update.isEmpty, isCurrent() else { return false }
+        do {
+            try await FitMatchClosetDeletionTransaction.waitForSynchronization(
+                isCurrent: isCurrent, isBusy: { self.isSynchronizing }
+            )
+            guard isCurrent() else { return false }
+            isSynchronizing = true
+            defer { finishUserMutation() }
+            let before = try await remote.listClosetItems()
+            guard isCurrent(), before.state == "ready",
+                  let current = try validatedClosetIndex(before)[item.id],
+                  expectedClosetID == nil || current.closetItemID == expectedClosetID else { return false }
+            // A retry may observe an earlier successful write whose response was lost.
+            if !update.matches(current.wearFeedback) {
+                try await remote.updateClosetWearFeedback(closetItemID: current.closetItemID, update: update)
+            }
+            guard isCurrent() else { return false }
+            let after = try await remote.listClosetItems()
+            guard isCurrent(), after.state == "ready",
+                  let record = try validatedClosetIndex(after)[item.id],
+                  record.closetItemID == current.closetItemID,
+                  update.matches(record.wearFeedback) else { return false }
+            let previous = item.wearFeedback
+            item.wearFeedback = record.wearFeedback
+            do {
+                try modelContext.save()
+            } catch {
+                item.wearFeedback = previous
+                return false
+            }
+            remoteItemsByClientID[item.id] = record
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Direct Closet edits use the same server-first boundary as linked edits.
     /// `editedItem` is a detached form draft; the persisted row is untouched
     /// until the update receipt and its authoritative list read-back agree.
@@ -393,7 +458,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         item: UserFit,
         editedItem: UserFit,
         userID: UUID,
-        modelContext: ModelContext
+        modelContext: ModelContext,
+        wearFeedback: FitMatchClosetWearFeedbackUpdate = .unchanged
     ) async -> ManualClosetEditSaveOutcome {
         let generation = accountGeneration
         guard isCurrentSyncUser(userID), item.sourceProduct == nil else {
@@ -408,21 +474,22 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             return .retryableFailure
         }
         isSynchronizing = true
-        defer { isSynchronizing = false }
+        defer { finishUserMutation() }
         do {
             try Task.checkCancellation()
             guard isCurrentSyncUser(userID), accountGeneration == generation else {
                 throw FitMatchSupabaseProductResolverError.authenticationRequired
             }
             let before = try await remote.listClosetItems()
-            guard before.state == "ready",
+            guard isCurrentSyncUser(userID), accountGeneration == generation,
+                  before.state == "ready",
                   let current = try validatedClosetIndex(before)[item.id],
                   current.productID == nil else {
                 return .failed("서버의 현재 옷장 정보를 확인하지 못했어요. 새로고침 후 다시 시도해 주세요.")
             }
             let request = FitMatchUpsertClosetItemRequest(
                 clientItemID: item.id,
-                item: payload(for: editedItem),
+                item: payload(for: editedItem, wearFeedback: wearFeedback),
                 productID: nil,
                 productVariantID: nil,
                 productSizeID: nil,
@@ -442,7 +509,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                   record.productID == nil else {
                 return .reconciliationRequired("서버 수정 결과를 확인하는 중입니다. 다시 저장해 주세요.")
             }
-            guard matchesManualEditReadback(editedItem, record: record) else {
+            guard wearFeedback.matches(record.wearFeedback),
+                  matchesManualEditReadback(editedItem, record: record) else {
                 return .reconciliationRequired(
                     "서버에 수정한 내용이 반영되지 않았어요. 입력한 내용은 유지됩니다. 다시 저장해 주세요."
                 )
@@ -484,17 +552,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             throw error
         }
         isSynchronizing = true
-        defer {
-            isSynchronizing = false
-            if let queuedUser = pendingSyncUserID, let context = pendingSyncContext {
-                pendingSyncUserID = nil
-                pendingSyncContext = nil
-                Task { @MainActor [weak self] in
-                    guard let self, self.activeUserID == queuedUser else { return }
-                    await self.synchronize(userID: queuedUser, modelContext: context)
-                }
-            }
-        }
+        defer { finishUserMutation() }
         func requireCurrent() throws {
             try Task.checkCancellation()
             guard isCurrentSyncUser(userID), accountGeneration == generation else {
@@ -506,7 +564,9 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             request = pending
         } else {
             do {
-                request = try await makeUpsertRequest(for: item, userID: userID)
+                request = try await makeUpsertRequest(
+                    for: item, userID: userID, wearFeedback: item.wearFeedback.changes()
+                )
                 try requireCurrent()
             } catch {
                 try requireCurrent()
@@ -602,7 +662,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
               record.closetItemID == acceptedClosetItemID,
               record.productID == request.productID,
               record.variantID == request.productVariantID,
-              record.productSizeID == request.productSizeID else {
+              record.productSizeID == request.productSizeID,
+              request.item.wearFeedback.matches(record.wearFeedback) else {
             throw AuthoritativeRegistrationProjectionError.receiptMismatch
         }
 
@@ -851,7 +912,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 sourceObservationID: changesProductSize
                     ? draft.preparation.sourceObservationID
                     : nil,
-                isReference: false
+                isReference: false,
+                wearFeedback: draft.wearFeedback
             )
         } catch {
             return .failed("선택한 분류를 서버에 안전하게 저장할 수 없습니다. 다시 확인해 주세요.")
@@ -931,6 +993,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
               record.productID == receipt.request.productID,
               record.variantID == receipt.request.productVariantID,
               record.productSizeID == receipt.request.productSizeID,
+              receipt.request.item.wearFeedback.matches(record.wearFeedback),
               receipt.request.comparisonGroupCode == nil
                 || record.comparisonGroupCode == receipt.request.comparisonGroupCode else {
             return .reconciliationRequired(
@@ -994,7 +1057,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         didExplicitlyChangeClassification: Bool,
         comparisonGroupCode: String,
         sourceObservationID: UUID?,
-        isReference: Bool
+        isReference: Bool,
+        wearFeedback: FitMatchClosetWearFeedbackUpdate
     ) throws -> FitMatchUpsertClosetItemRequest {
         let resultingAuthority = FitMatchClosetClassificationEditPolicy.resultingAuthority(
             current: item.classificationAuthorityProvenance,
@@ -1068,7 +1132,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 "classification_authority": resultingAuthority.rawValue
             ],
             clientCreatedAt: encodeDate(item.createdAt),
-            clientUpdatedAt: encodeDate(Date())
+            clientUpdatedAt: encodeDate(Date()),
+            wearFeedback: wearFeedback
         )
         return FitMatchUpsertClosetItemRequest(
             clientItemID: item.id,
@@ -1266,7 +1331,11 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
 
                 let fingerprint = mutationFingerprint(for: localItem)
                 do {
-                    let request = try await makeUpsertRequest(for: localItem, userID: userID)
+                    let wearFeedback = remoteItemsByClientID[localItem.id] == nil
+                        ? localItem.wearFeedback.changes() : .unchanged
+                    let request = try await makeUpsertRequest(
+                        for: localItem, userID: userID, wearFeedback: wearFeedback
+                    )
                     guard isCurrent() else { return }
                     if let existing = remoteItemsByClientID[localItem.id] {
                         didMutateCloset = true
@@ -1708,7 +1777,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
 
     private func makeUpsertRequest(
         for item: UserFit,
-        userID: UUID
+        userID: UUID,
+        wearFeedback: FitMatchClosetWearFeedbackUpdate = .unchanged
     ) async throws -> FitMatchUpsertClosetItemRequest {
         guard isCurrentSyncUser(userID) else {
             throw FitMatchClosetSyncInterruption.superseded
@@ -1861,7 +1931,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
 
         return FitMatchUpsertClosetItemRequest(
             clientItemID: item.id,
-            item: payload(for: item),
+            item: payload(for: item, wearFeedback: wearFeedback),
             productID: productID,
             productVariantID: productVariantID,
             productSizeID: productSizeID,
@@ -1919,7 +1989,10 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
     /// upsert/update payload.  Keeping this internal lets regression tests
     /// exercise the same manual-registration serialization path without a
     /// transport mock or a second test-only mapper.
-    func payload(for item: UserFit) -> FitMatchClosetItemPayload {
+    func payload(
+        for item: UserFit,
+        wearFeedback: FitMatchClosetWearFeedbackUpdate = .unchanged
+    ) -> FitMatchClosetItemPayload {
         let records = item.measurementRecords.map { record in
             FitMatchClosetMeasurementRecordPayload(
                 value: record.value,
@@ -1973,7 +2046,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             classificationVersion: item.canonicalPolicyVersion,
             clientSnapshot: clientSnapshot,
             clientCreatedAt: encodeDate(item.createdAt),
-            clientUpdatedAt: encodeDate(item.updatedAt)
+            clientUpdatedAt: encodeDate(item.updatedAt),
+            wearFeedback: wearFeedback
         )
     }
 
@@ -2167,6 +2241,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             automaticConfirmedIsActiveRuntimeValidated: false
         )
         item.imageURLStringSnapshot = record.imageURL
+        item.wearFeedback = record.wearFeedback
         applyComparisonGroup(record, to: item)
         item.replaceMeasurementRecords(with: restoredMeasurementRecords(from: record, item: item))
         item.updatedAt = decodeDate(record.clientUpdatedAt ?? record.updatedAt) ?? item.updatedAt
@@ -2195,6 +2270,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         item.fitMemo = record.fitMemo
         item.fitPreference = FitPreference.fromDatabaseCode(record.fitPreferenceCode)
         item.satisfaction = record.satisfaction
+        item.wearFeedback = record.wearFeedback
         item.isRepresentative = record.isReference
         item.measurementRecords.forEach(modelContext.delete)
         item.replaceMeasurementRecords(with: restoredMeasurementRecords(from: record, item: item))

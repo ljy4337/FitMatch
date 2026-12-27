@@ -159,3 +159,174 @@ extension FitMatchDiscoveryTests {
         }
     }
 }
+
+#if FITMATCH_QA
+extension FitMatchDiscoveryTests {
+    @Test func intentPersistenceExpiryAndIsolation() throws {
+        let suite = UUID().uuidString, a = UUID(), b = UUID()
+        let defaults = try #require(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let store = FitMatchDiscoveryRecentStore(defaults:defaults,namespace:"qa")
+        let target = ShoppingTarget(category:.outer,type:"down")
+        store.choose(target,owner:a,action:.confirm,now:now)
+        #expect(store.feedback(owner:b,now:now) == nil)
+        #expect(FitMatchDiscoveryRecentStore(defaults:defaults,namespace:"prod").feedback(owner:a,now:now) == nil)
+        let next = FitMatchDiscoveryRecentStore(defaults:defaults,namespace:"qa")
+        #expect(next.feedback(owner:a,now:now)?.target == target)
+        #expect(next.feedback(owner:a,now:now.addingTimeInterval(604800)) == nil)
+        store.choose(target,owner:a,action:.choose,now:now)
+        store.clear(owner:a)
+        #expect(next.feedback(owner:a,now:now) == nil)
+    }
+
+    @Test func sharedProfileTracksLiveEditsWithElevenGarments() throws {
+        let suite = UUID().uuidString, a = UUID()
+        let defaults = try #require(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let store = FitMatchDiscoveryRecentStore(defaults:defaults,namespace:"qa")
+        let model = FitMatchDiscoveryModel(store:store)
+        let closet = (0..<11).map { i in
+            UserFit(sourceName:"직접 입력", brandName:" ",gender:.unisex, productName:"예시 \(i)",
+                    category:i < 6 ? .top : i < 10 ? .outer : .bottom,detailCategory:.other,sizeName:"M",
+                    measurements:GarmentMeasurements(shoulder:45,chest:54,totalLength:70,sleeveLength:24),
+                    fitMemo:"",satisfaction:5,isRepresentative:false)
+        }
+        store.record(item("예시",shop:.zara,kind:"tee"),owner:a,now:now)
+        func read() -> ShoppingInsight { model.sharedInput(owner:a,closet:closet,history:[],now:now).snapshot }
+        let start = read()
+        #expect(start.summary == "옷장에 상의 6벌과 아우터 4벌이 있어요.")
+        #expect(start.profile.evaluatedCount == 0 && start.profile.registeredCount == 11)
+        #expect(start.profile.displayFits.isEmpty && start.question == nil && start.visits == 1)
+        #expect(start.inputRevision == read().inputRevision)
+        closet[0].wearFeedback = .init(comfort:.good,fit:.over)
+        #expect(read().profile.goodCount == 1 && read().categories[.top] == 6)
+        #expect(start.profile.goodCount == 0)
+        closet[0].wearFeedback = .init(comfort:.small,fit:nil)
+        #expect(read().profile.smallCount == 1)
+        closet[0].markAsDeletedClosetItem()
+        #expect(read().profile.registeredCount == 10 && read().profile.smallCount == 0)
+    }
+}
+#endif
+
+extension FitMatchDiscoveryTests {
+    @Test func musinsaSeparatesSaleStateFromStockAndConditions() throws {
+        var quote: [String: Any] = [
+            "currency": "KRW", "normalPrice": 39_900, "salePrice": 35_990,
+            "isOptionSalePriceVaried": false, "isSale": true, "couponDiscount": true,
+            "memberDiscountRate": 0.0, "extraDiscountAmount": 0, "partnerDiscountOn": false
+        ]
+        var data: [String: Any] = [
+            "goodsNo": 854337, "goodsSaleType": "SALE", "isOutOfStock": false, "isSalesCountry": true
+        ]
+        func offer() throws -> FitMatchDiscoveryCatalog.Offer {
+            data["goodsPrice"] = quote
+            return try #require(FitMatchDiscoveryCatalog.decodeMusinsaOffer(["data": data], id: "854337"))
+        }
+        let coupon = try offer()
+        #expect(coupon.stock == .inStock && coupon.price == 39_900)
+        #expect(coupon.discount == .init(regular: 39_900, sale: 35_990, conditional: true))
+        quote["couponDiscount"] = false
+        let sale = try offer()
+        #expect(sale.discount?.conditional == false && sale.price == 35_990)
+        quote["salePrice"] = 39_900
+        #expect(try offer().discount == nil)
+        quote["isOptionSalePriceVaried"] = true
+        #expect(try offer().price == nil)
+        quote["isOptionSalePriceVaried"] = false
+        quote["currency"] = "USD"
+        #expect(try offer().price == nil)
+        data["isOutOfStock"] = 0
+        #expect(try offer().stock == .unknown)
+        data["isOutOfStock"] = true
+        #expect(try offer().stock == .soldOut)
+        data["isOutOfStock"] = false
+        data["goodsSaleType"] = "STOP_SALE"
+        #expect(try offer().stock == .stopped)
+        data["goodsNo"] = 999
+        #expect(FitMatchDiscoveryCatalog.decodeMusinsaOffer(["data": data], id: "854337") == nil)
+    }
+
+    @Test func uniqloComparesOnlyPurchasableSizesOfSelectedColorAndLength() throws {
+        func row(_ id: String, _ color: String, _ length: String, _ price: Int, _ sale: Int) -> [String: Any] {
+            let visible = ["showFlag": true]
+            let currency = ["code": "KRW"]
+            let prices: [String: Any] = ["base": ["currency": currency, "value": price],
+                                         "promo": ["currency": currency, "value": sale]]
+            return ["l2Id": id, "color": ["displayCode": color, "display": visible] as [String: Any],
+                    "pld": ["displayCode": length], "size": ["display": visible], "prices": prices]
+        }
+        let rows = [row("A", "69", "000", 39_900, 29_900), row("B", "69", "000", 39_900, 39_900),
+                    row("C", "00", "000", 14_900, 14_900), row("D", "69", "001", 12_900, 12_900)]
+        let payload: [String: Any] = ["result": ["productId": "E450259-000", "l2s": rows] as [String: Any]]
+        func offer(_ a: String, _ b: String, color: String = "69") throws -> FitMatchDiscoveryCatalog.Offer {
+            let stock = ["result": ["A": ["statusCode": a], "B": ["statusCode": b],
+                                    "C": ["statusCode": "IN_STOCK"], "D": ["statusCode": "IN_STOCK"]]]
+            return try #require(FitMatchDiscoveryCatalog.decodeUniqloOffer(
+                payload, inventory: stock, id: "E450259", color: color, length: "000"))
+        }
+        let discount = try offer("LOW_STOCK", "STOCK_OUT")
+        #expect(discount.price == 29_900 && discount.stock == .inStock)
+        #expect(discount.discount == .init(regular: 39_900, sale: 29_900))
+        #expect(try offer("IN_STOCK", "IN_STOCK").price == nil)
+        #expect(try offer("STOCK_OUT", "STOCK_OUT").stock == .soldOut)
+        #expect(try offer("STOCK_OUT", "UNKNOWN").stock == .unknown)
+        #expect(try offer("IN_STOCK", "IN_STOCK", color: "00").discount == nil)
+    }
+
+    @Test func zaraSeasonalReferenceRequiresMatchingColorAndKRWAmounts() throws {
+        let jeans = try #require(FitMatchDiscoveryCatalog.initial.first { $0.id == "00774360" })
+        let source = """
+        {"analyticsData":{"page":{"shop":"KR","currency":"KRW"},"colorCode":"251","mainPrice":59900,
+          "catentryId":605259822,"productId":605255603,"productRef":"00774360-V2027"},
+         "product":{"id":605255603,"detail":{"reference":"00774360-V2027","colors":[
+          {"id":"800","productId":605259818,"price":49900,"sizes":[{"availability":"in_stock"}]},
+          {"id":"251","productId":605259822,"price":59900,"oldPrice":79900,
+           "pricing":{"price":{"value":59900,"currency":{"code":"KRW","exponent":0}}},
+           "sizes":[{"price":59900,"oldPrice":79900,"availability":"low_on_stock"}]}]}}}
+        """
+        func decode(_ text: String) throws -> FitMatchDiscoveryCatalog.Offer? {
+            let result = try JSONSerialization.jsonObject(with: Data(text.utf8))
+            let payload = try #require(result as? [String: Any])
+            return FitMatchDiscoveryCatalog.decodeZaraOffer(payload, for: jeans)
+        }
+        let offer = try #require(try decode(source))
+        #expect(offer.price == 59_900 && offer.stock == .inStock)
+        #expect(offer.discount?.regular == 79_900)
+        #expect(try decode(source.replacingOccurrences(of: "251", with: "800")) == nil)
+        #expect(try decode(source.replacingOccurrences(of: "605259822", with: "605255603")) == nil)
+        #expect(try decode(source.replacingOccurrences(of: "low_on_stock", with: "out_of_stock"))?.stock == .soldOut)
+        #expect(try decode(source.replacingOccurrences(of: "KRW", with: "USD"))?.price == nil)
+        #expect(try decode(source.replacingOccurrences(of: "mainPrice\":59900", with: "mainPrice\":599"))?.price == nil)
+    }
+
+    #if FITMATCH_QA
+    @Test func cachedTasteSnapshotDoesNotBackdateFreshOffersOrReviveStaleOnes() throws {
+        let model = FitMatchDiscoveryModel()
+        let clock = Date.now
+        let owner = UUID()
+        let cached = model.sharedInput(owner: owner, closet: [], history: [], now: clock.addingTimeInterval(-12))
+        var tee = try #require(model.items.first { $0.id == "996178" })
+        tee.price = 15_900
+        tee.discount = .init(regular: 19_900, sale: 15_900)
+        tee.checkedAt = clock
+        tee.stock = .inStock
+        model.applyOffer(tee)
+        var older = tee
+        older.checkedAt = clock.addingTimeInterval(-5)
+        older.price = 9_900
+        model.applyOffer(older)
+        var stopped = try #require(model.items.first { $0.id == "3775960" })
+        stopped.checkedAt = clock
+        stopped.stock = .stopped
+        model.applyOffer(stopped)
+        let shown = model.feed(owner: owner, closet: [], history: [], shop: .musinsa).taste.map(\.item)
+        #expect(model.sharedInput(owner: owner, closet: [], history: []).snapshot.inputRevision == cached.snapshot.inputRevision)
+        #expect(shown.first { $0.id == tee.id } == tee)
+        #expect(!shown.contains { $0.id == stopped.id })
+        #expect(tee.commerce(at: clock.addingTimeInterval(901)).discount == nil)
+        #expect(tee.commerce(at: clock.addingTimeInterval(-1)).price == nil)
+        #expect(tee.withoutCommerce().discount == nil)
+    }
+    #endif
+}

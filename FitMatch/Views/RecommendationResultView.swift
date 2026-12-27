@@ -3054,7 +3054,12 @@ private struct AIComparisonAdvice: View {
             guard running else { return }
             let result = try? await FitMatchAI.highlights(request)
             guard !Task.isCancelled else { return }
-            highlights = result ?? []
+            highlights = result?.lines ?? []
+            #if FITMATCH_QA
+            if let receipt = result?.receipt {
+                FitMatchAIDiagnostics.shared.applied(receipt, message: highlights.joined(separator: " · "))
+            }
+            #endif
             failed = result == nil
             running = false
         }

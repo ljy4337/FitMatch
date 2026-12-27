@@ -740,6 +740,7 @@ nonisolated struct VNextUserClassificationMutationDTO:
 }
 
 nonisolated struct VNextComparisonGroupDTO: Decodable, Equatable, Sendable {
+    let mappingMethod: String?
     let status: String?
     let groupCode: String?
     let displayName: String?
@@ -758,6 +759,7 @@ nonisolated struct VNextComparisonGroupDTO: Decodable, Equatable, Sendable {
         case displayName = "display_name"
         case source
         case mappingSource = "mapping_source"
+        case mappingMethod = "mapping_method"
         case policyVersion = "policy_version"
         case categoryCode = "category_code"
         case garmentTypeCode = "garment_type_code"
@@ -772,6 +774,7 @@ nonisolated struct VNextComparisonGroupDTO: Decodable, Equatable, Sendable {
         status = try container.decodeIfPresent(String.self, forKey: .status)
         groupCode = try container.decodeIfPresent(String.self, forKey: .groupCode)
         displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        mappingMethod = try container.decodeIfPresent(String.self, forKey: .mappingMethod)
         source = try container.decodeIfPresent(String.self, forKey: .source)
             ?? container.decodeIfPresent(String.self, forKey: .mappingSource)
         policyVersion = try container.decodeIfPresent(String.self, forKey: .policyVersion)
@@ -918,6 +921,8 @@ nonisolated struct VNextClosetItemDTO: Decodable, Equatable, Sendable {
     let fitPreferenceCode: String?
     let notes: String?
     let satisfaction: Int?
+    let wearComfort: FitMatchWearComfort?
+    let wearFit: FitMatchWearFit?
     let createdAt: String
     let updatedAt: String
     let measurements: [VNextClosetMeasurementDTO]
@@ -957,6 +962,8 @@ nonisolated struct VNextClosetItemDTO: Decodable, Equatable, Sendable {
         case isReference = "is_reference"
         case fitPreferenceCode = "fit_preference_code"
         case notes, satisfaction
+        case wearComfort = "wear_comfort"
+        case wearFit = "wear_fit"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case measurements

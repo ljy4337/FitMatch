@@ -37,4 +37,42 @@ final class FitMatchDiscoveryRetailerSmokeTests: XCTestCase {
         XCTAssertNotEqual(offer.stock, .unknown, "No exact-option availability in the public product page.")
         XCTAssertNotNil(offer.checkedAt)
     }
+
+    #if FITMATCH_QA
+    func testCatalogOffersMatchVisibleCards() async throws {
+        _ = try fixture(id: "00774360")
+        let model = FitMatchDiscoveryModel()
+        _ = model.sharedInput(owner: nil, closet: [], history: [])
+        await model.refreshOffers()
+        let feed = model.feed(owner: nil, closet: [], history: [], shop: nil)
+        let visible = (feed.taste + feed.recent).map(\.item)
+        for item in model.items {
+            print("Retailer check", item.id, item.price ?? -1, item.discount?.regular ?? -1,
+                  item.discount?.sale ?? -1, item.stock.rawValue)
+            XCTAssertNotNil(item.price, item.id)
+            XCTAssertNotEqual(item.stock, .unknown, item.id)
+            if item.stock == .soldOut || item.stock == .stopped {
+                XCTAssertFalse(visible.contains { $0.id == item.id })
+            } else {
+                XCTAssertTrue(visible.contains(item), item.id)
+            }
+        }
+    }
+
+    func testOfferArrivingAfterCachedProfileRemainsVisible() async throws {
+        let source = try fixture(id: "E482514")
+        let model = FitMatchDiscoveryModel()
+        let snapshot = model.sharedInput(owner: nil, closet: [], history: []).snapshot
+        await model.refreshOpened(source) { true }
+        let receipt = model.detailItem(source)
+        let timestamp = try XCTUnwrap(receipt.checkedAt)
+        XCTAssertGreaterThan(timestamp, snapshot.profile.generatedAt)
+        XCTAssertNotNil(receipt.price)
+        XCTAssertNotEqual(receipt.stock, .unknown)
+        let feed = model.feed(owner: nil, closet: [], history: [], shop: .uniqlo)
+        let card = try XCTUnwrap(feed.taste.first { $0.item.id == source.id }?.item)
+        XCTAssertEqual(card.price, receipt.price)
+        XCTAssertEqual(card.stock, receipt.stock)
+    }
+    #endif
 }

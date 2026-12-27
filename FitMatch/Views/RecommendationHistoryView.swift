@@ -8,6 +8,7 @@ struct RecommendationHistoryView: View {
     @Environment(\.fitMatchComparisonSyncCoordinator) private var comparisonSync
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
     @AppStorage("FitMatch.historyViewLayout") private var historyViewLayoutRaw = ContentListLayout.list.rawValue
+    @State private var showPersonalHistory = false
     @State private var sortOption: FitMatchHistorySortOption = .latest
     @State private var selectedScope: FitMatchHistoryScope = .all
     @State private var selectedCategory: ClothingCategory?
@@ -49,6 +50,11 @@ struct RecommendationHistoryView: View {
         )) {
             if let selectedHistoryForDetail {
                 RecommendationResultView(result: selectedHistoryForDetail)
+            }
+        }
+        .sheet(isPresented: $showPersonalHistory) {
+            if let owner = authSession.authenticatedUserID {
+                PersonalSizeHistoryView(owner: owner)
             }
         }
         .sheet(item: $closetRegistrationPreparation) { preparation in
@@ -103,6 +109,7 @@ struct RecommendationHistoryView: View {
             invalidateClosetPreparation()
         }
         .onChange(of: authSession.authenticatedUserID) {
+            showPersonalHistory = false
             invalidateClosetPreparation()
             closetRegistrationPreparation = nil
         }
@@ -117,7 +124,23 @@ struct RecommendationHistoryView: View {
     }
 
     private var historyControls: some View {
-        ContentFilterBar(filters: historyFilterItems, layout: historyLayoutBinding)
+        VStack(alignment: .leading, spacing: 4) {
+            Button { showPersonalHistory = true } label: {
+                HStack {
+                    Label("개인화 추천 기록", systemImage: "ruler")
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .font(.subheadline.bold())
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                #if FITMATCH_QA
+                .contentShape(Rectangle())
+                #endif
+            }
+            .buttonStyle(.plain)
+            Text("직접 비교").font(.headline).padding(.horizontal, 20)
+            ContentFilterBar(filters: historyFilterItems, layout: historyLayoutBinding)
+        }
     }
 
     @ViewBuilder

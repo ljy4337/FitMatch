@@ -52,6 +52,8 @@ final class UserFit {
     var fitMemo: String
     var fitPreferenceRawValue: String = FitPreference.regular.rawValue
     var satisfaction: Int
+    var wearComfortCode: String?
+    var wearFitCode: String?
     var isRepresentative: Bool = false
     var createdAt: Date
     var updatedAt: Date
@@ -266,6 +268,17 @@ final class UserFit {
             resolvedDetailCategoryCode.flatMap { provider.displayName(forDetail: $0, categoryCode: categoryCode) }
         } ?? detailCategory.rawValue
         return "\(genderName) / \(categoryName) / \(detailName) / \(sizeName)"
+    }
+
+    var wearFeedback: FitMatchClosetWearFeedback {
+        get {
+            .init(comfort: wearComfortCode.flatMap(FitMatchWearComfort.init(rawValue:)),
+                  fit: wearFitCode.flatMap(FitMatchWearFit.init(rawValue:)))
+        }
+        set {
+            wearComfortCode = newValue.comfort?.rawValue
+            wearFitCode = newValue.fit?.rawValue
+        }
     }
 
     var fitPreference: FitPreference {

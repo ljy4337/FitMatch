@@ -181,7 +181,13 @@ actor FitMatchSupabaseAccountDeletionService: FitMatchAccountDeletionServicing {
 
 @MainActor
 final class FitMatchAuthSessionStore: ObservableObject {
-    @Published private(set) var state: FitMatchAuthSessionState = .loading
+    @Published private(set) var state: FitMatchAuthSessionState = .loading {
+        didSet {
+            #if FITMATCH_QA
+            FitMatchAIDiagnostics.shared.activate(authenticatedUserID)
+            #endif
+        }
+    }
     @Published private(set) var isSigningIn = false
     @Published private(set) var isDeletingAccount = false
     @Published private(set) var errorMessage: String?

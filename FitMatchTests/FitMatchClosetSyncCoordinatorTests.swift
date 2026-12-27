@@ -5,6 +5,52 @@ import Testing
 
 @MainActor
 struct FitMatchClosetSyncCoordinatorTests {
+    @Test func quickWearEditRequiresCorrectOwnerAndExactReadbackAndCanClearFit() async throws {
+        let user = UUID(), clientID = UUID(), serverID = UUID()
+        let empty = manualRemoteRecord(clientItemID: clientID, serverID: serverID)
+        let feedback = FitMatchClosetWearFeedback(comfort: .good, fit: .over)
+        let comfortOnly = FitMatchClosetWearFeedback(comfort: .good, fit: nil)
+        let rated = manualRemoteRecord(clientItemID: clientID, serverID: serverID, feedback: feedback)
+        let cleared = manualRemoteRecord(clientItemID: clientID, serverID: serverID, feedback: comfortOnly)
+        let wrongID = manualRemoteRecord(clientItemID: clientID, feedback: feedback)
+        // Initial sync, wrong server identity at read-back, then two exact patches.
+        let remote = ClosetSyncRemoteStub(items: [empty], listResponses: [
+            [empty], [empty], [empty], [wrongID], [empty], [rated], [rated], [cleared]
+        ])
+        let container = try inMemoryContainer()
+        let context = ModelContext(container)
+        let coordinator = FitMatchClosetSyncCoordinator(
+            remote: remote, defaults: try #require(UserDefaults(suiteName: UUID().uuidString))
+        )
+        await coordinator.synchronize(userID: user, modelContext: context)
+        let item = try #require(try context.fetch(FetchDescriptor<UserFit>()).first)
+        let patch = feedback.changes()
+        let rejected = await coordinator.saveClosetWearFeedback(
+            item: item, update: patch, userID: UUID(), modelContext: context)
+        #expect(!rejected)
+        #expect(await remote.listCallCount() == 1)
+        let mismatched = await coordinator.saveClosetWearFeedback(
+            item: item, update: patch, userID: user, modelContext: context, expectedClosetID: UUID())
+        #expect(!mismatched)
+        #expect(await remote.wearPatchLog.isEmpty)
+        let stale = await coordinator.saveClosetWearFeedback(
+            item: item, update: patch, userID: user, modelContext: context)
+        #expect(!stale)
+        #expect(item.wearFeedback == .init())
+        let saved = await coordinator.saveClosetWearFeedback(
+            item: item, update: patch, userID: user, modelContext: context, expectedClosetID: serverID)
+        #expect(saved)
+        #expect(item.wearFeedback == feedback)
+        let clear = comfortOnly.changes(from: feedback)
+        let removed = await coordinator.saveClosetWearFeedback(
+            item: item, update: clear, userID: user, modelContext: context)
+        #expect(removed)
+        let persisted = try #require(try ModelContext(container).fetch(FetchDescriptor<UserFit>()).first)
+        #expect(persisted.wearFeedback == comfortOnly)
+        #expect(await remote.wearPatchLog == [patch, patch, clear])
+        #expect(await remote.updateCallCount() == 0)
+    }
+
     @Test func syncWireRequiresAnExplicitOwnerAndDeletionList() throws {
         // Same receipt as the disposable PostgreSQL fixture. Empty active
         // lists are valid, but a missing receipt in the new RPC never is.
@@ -2350,9 +2396,11 @@ struct FitMatchClosetSyncCoordinatorTests {
         )
     }
 
-    private func manualRemoteRecord(clientItemID: UUID) -> FitMatchClosetItemRecord {
+    private func manualRemoteRecord(
+        clientItemID: UUID, serverID: UUID = UUID(), feedback: FitMatchClosetWearFeedback = .init()
+    ) -> FitMatchClosetItemRecord {
         FitMatchClosetItemRecord(
-            closetItemID: UUID(), clientItemID: clientItemID,
+            closetItemID: serverID, clientItemID: clientItemID,
             productID: nil, externalProductID: nil, productAudience: nil,
             sourceCategoryCodes: [], variantID: nil, productSizeID: nil,
             brand: "직접 입력", productName: "기존 직접 등록 옷", sizeName: "M",
@@ -2366,7 +2414,8 @@ struct FitMatchClosetSyncCoordinatorTests {
             lengthCode: "short_sleeve", bodyLengthCode: nil,
             classificationSnapshot: [:], clientSnapshot: [:], clientCreatedAt: nil,
             clientUpdatedAt: nil, syncRevision: 1,
-            createdAt: "2026-09-22T00:00:00Z", updatedAt: "2026-09-22T00:00:00Z"
+            createdAt: "2026-09-22T00:00:00Z", updatedAt: "2026-09-22T00:00:00Z",
+            wearComfort: feedback.comfort, wearFit: feedback.fit
         )
     }
 
@@ -2896,6 +2945,15 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
     func listCallCount() -> Int { listRequestCount }
     func hasTombstone(clientItemID: UUID) -> Bool {
         tombstonedClientItemIDs.contains(clientItemID)
+    }
+
+    private(set) var wearPatchLog: [FitMatchClosetWearFeedbackUpdate] = []
+
+    func updateClosetWearFeedback(closetItemID: UUID, update: FitMatchClosetWearFeedbackUpdate) async throws {
+        guard currentItems.contains(where: { $0.closetItemID == closetItemID }) else {
+            throw ClosetSyncRemoteStubError.unsupported
+        }
+        wearPatchLog.append(update)
     }
 
     func listClosetItems() async throws -> FitMatchClosetItemsResponse {

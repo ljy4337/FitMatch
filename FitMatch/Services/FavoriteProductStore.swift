@@ -35,6 +35,14 @@ final class FavoriteProductStore: ObservableObject {
         return urls.contains(normalizedURL)
     }
 
+    #if FITMATCH_QA
+    private static let datesKey = "FitMatch.favoriteProductURLs.savedAt.qa"
+    func savedAt(_ url: String?) -> Date? {
+        guard let key = Self.normalizedURLString(url), urls.contains(key) else { return nil }
+        return defaults.dictionary(forKey: Self.datesKey)?[key] as? Date
+    }
+    #endif
+
     func toggle(_ urlString: String?) -> Bool {
         guard let normalizedURL = Self.normalizedURLString(urlString) else {
             return false
@@ -45,6 +53,11 @@ final class FavoriteProductStore: ObservableObject {
         if !added {
             favorites.remove(normalizedURL)
         }
+        #if FITMATCH_QA
+        var saved = defaults.dictionary(forKey: Self.datesKey) as? [String:Date] ?? [:]
+        saved[normalizedURL] = added ? .now : nil
+        defaults.set(saved, forKey: Self.datesKey)
+        #endif
         defaults.set(Array(favorites), forKey: Self.key)
         NotificationCenter.default.post(name: Self.didChange, object: defaults)
         return added
@@ -54,6 +67,9 @@ final class FavoriteProductStore: ObservableObject {
     /// are intentionally presentation-only, but must never survive into the
     /// next authenticated account on the same device.
     func removeAll() {
+        #if FITMATCH_QA
+        defaults.removeObject(forKey: Self.datesKey)
+        #endif
         defaults.removeObject(forKey: Self.key)
         NotificationCenter.default.post(name: Self.didChange, object: defaults)
     }

@@ -49,6 +49,7 @@ enum FitMatchClosetItemEditAction {
         item.fitMemo = editedItem.fitMemo
         item.fitPreference = editedItem.fitPreference
         item.satisfaction = editedItem.satisfaction
+        item.wearFeedback = editedItem.wearFeedback
         item.measurementRecords.forEach(modelContext.delete)
         item.replaceMeasurementRecords(with: editedItem.measurementRecords)
         _ = ComparisonProfileMatcher().profile(for: item)

@@ -14,6 +14,10 @@ struct ClosetItemDetailView: View {
         cachedUserFits.filter(\.isActiveClosetItem)
     }
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
+    #if FITMATCH_QA
+    @State private var showsFeedback = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #endif
     @State private var isShowingEdit = false
     @State private var saveErrorMessage: String?
 
@@ -28,10 +32,18 @@ struct ClosetItemDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                #if FITMATCH_QA
+                garmentSummary
+                feedbackSummary
+                measurementCard
+                sourceDetails
+                #else
                 heroCard
                 quickSummaryCard
                 basicInfoCard
+                wearFeedbackCard
                 measurementCard
+                #endif
 
                 if !item.fitMemo.isEmpty {
                     memoCard
@@ -83,7 +95,7 @@ struct ClosetItemDetailView: View {
                         onDelete: {
                             await deleteItemAndDismiss()
                         },
-                        onSaveAsync: { editedItem in
+                        onSaveAsync: { editedItem, wearUpdate in
                             guard let userID = authSession.authenticatedUserID,
                                   let closetSync else {
                                 return .failed(FitMatchFailureCopy.loginRequired)
@@ -92,7 +104,8 @@ struct ClosetItemDetailView: View {
                                 item: item,
                                 editedItem: editedItem,
                                 userID: userID,
-                                modelContext: modelContext
+                                modelContext: modelContext,
+                                wearFeedback: wearUpdate
                             )
                         },
                         onSave: { editedItem in
@@ -135,6 +148,70 @@ struct ClosetItemDetailView: View {
             )
         }
     }
+
+    #if FITMATCH_QA
+    private var garmentSummary: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        return FitMatchCard(shadowRadius: 0) {
+            layout {
+                ProductThumbnailView(imageURLString: imageURLString, category: item.category,
+                                     width: 96, height: 128, cornerRadius: 16,
+                                     diagnosticContext: "closet_item_detail")
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(item.brandName).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    Text(item.productName).font(.headline).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(comparisonGroupDisplayName) · \(item.sizeName.fitMatchKoreanSizeDisplayName)")
+                        .font(.subheadline.weight(.semibold)).padding(.top, 3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var feedbackSummary: some View {
+        FitMatchCard(shadowRadius: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("입어 본 느낌").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button(item.wearFeedback.comfort == nil ? "기록하기" : "수정") { showsFeedback = true }
+                        .font(.subheadline.bold()).padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
+                        .frame(minHeight: 44)
+                        .buttonStyle(.plain).accessibilityIdentifier("closet.wear.edit")
+                }
+                LabeledContent("착용감", value: item.wearFeedback.comfort?.title ?? "미선택")
+                LabeledContent("실제 착용 핏", value: item.wearFeedback.fit?.title ?? "미선택")
+                if item.wearFeedback.comfort == nil {
+                    Text("잘 맞는 옷을 알려주시면 다음 사이즈 추천에 먼저 반영해요.")
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.subheadline)
+        }
+        .sheet(isPresented: $showsFeedback) {
+            NavigationStack {
+                FitMatchClosetWearFeedbackEditor(item: item, showCancel: true) { showsFeedback = false }
+            }
+        }
+    }
+
+    private var sourceDetails: some View {
+        FitMatchCard(shadowRadius: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeader(title: "상품 정보")
+                DetailInfoRow(title: "선호 핏", value: item.fitPreference.rawValue)
+                DetailInfoRow(title: "출처", value: item.sourceName.hasSuffix(item.sourceType.displayName)
+                    ? item.sourceName : sourceDescription)
+                DetailInfoRow(title: "원본 카테고리", value: item.sourceCategoryDisplayText)
+            }
+        }
+    }
+    #endif
 
     private var heroCard: some View {
         FitMatchCard {
@@ -182,7 +259,17 @@ struct ClosetItemDetailView: View {
         HStack(spacing: 10) {
             ClosetSummaryTile(title: "비교 그룹", value: comparisonGroupDisplayName)
             ClosetSummaryTile(title: "사이즈", value: item.sizeName.fitMatchKoreanSizeDisplayName)
-            ClosetSummaryTile(title: "핏", value: item.fitPreference.rawValue)
+            ClosetSummaryTile(title: "선호 핏", value: item.fitPreference.rawValue)
+        }
+    }
+
+    private var wearFeedbackCard: some View {
+        FitMatchCard {
+            VStack(alignment: .leading, spacing: 12) {
+                LabeledContent("착용감", value: item.wearFeedback.comfort?.title ?? "미선택")
+                LabeledContent("실제 착용 핏", value: item.wearFeedback.fit?.title ?? "미선택")
+            }
+            .font(.subheadline)
         }
     }
 
@@ -236,6 +323,9 @@ struct ClosetItemDetailView: View {
     }
 
     private var measurementGridColumns: [GridItem] {
+        #if FITMATCH_QA
+        if typeSize.isAccessibilitySize { return [GridItem(.flexible())] }
+        #endif
         let columnCount = item.category.serviceGroup == .bottom ? 3 : 2
         return Array(repeating: GridItem(.flexible(), spacing: 10), count: columnCount)
     }
@@ -441,6 +531,8 @@ private struct ImportedClosetItemEditView: View {
         -> FitMatchLinkedClosetEditSaveOutcome
 
     @State private var selectedSizeID: UUID?
+    @State private var wearFeedback: FitMatchClosetWearFeedback
+    private let initialWearFeedback: FitMatchClosetWearFeedback
     @State private var selectedCategory: ClothingCategory
     @State private var selectedDetailCategory: ClosetDetailCategory
     @State private var selectedCategoryCode: String
@@ -479,6 +571,8 @@ private struct ImportedClosetItemEditView: View {
             ?? sizes.first { $0.name.fitMatchDisplaySizeName == item.sizeName }?.id
             ?? (prepareLinkedSizeOptions == nil && sizes.count == 1 ? sizes.first?.id : nil)
         _selectedSizeID = State(initialValue: initialID)
+        initialWearFeedback = item.wearFeedback
+        _wearFeedback = State(initialValue: initialWearFeedback)
         _selectedCategory = State(initialValue: item.category)
         _selectedDetailCategory = State(initialValue: item.detailCategory)
         _selectedCategoryCode = State(initialValue: item.resolvedCategoryCode ?? item.category.taxonomyCode)
@@ -499,6 +593,9 @@ private struct ImportedClosetItemEditView: View {
                 categorySelectionCard
                 sizeSelectionCard
                 measurementSummaryCard
+                FitMatchCard {
+                    FitMatchWearFeedbackFields(feedback: $wearFeedback)
+                }
                 deleteButton
             }
             .padding(20)
@@ -792,7 +889,8 @@ private struct ImportedClosetItemEditView: View {
             categoryCode: selectedCategoryCode,
             detailCode: selectedDetailCategoryCode,
             didExplicitlyChangeClassification: didExplicitlyChangeClassification,
-            comparisonGroupCode: selectedComparisonGroup.rawValue
+            comparisonGroupCode: selectedComparisonGroup.rawValue,
+            wearFeedback: wearFeedback.changes(from: initialWearFeedback)
         )
     }
 

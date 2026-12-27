@@ -283,6 +283,16 @@ Do not mask incorrect persistence/hydration at the View level.
 
 ## Compare Flow
 
+QA 26 · Services/PersonalSize.swift의 hasReferenceEvidence는 한 벌의 v2 승인 판정 필드와 공통 핵심 치수, 위험 차이 및 한 벌별 일치를 확인한다. Views/CompareFlowSheet.swift는 서버 후보 ID를 로컬 ID에 대응시켜 사진과 착용감 편집에 사용한다. Views/ClosetItemDetailView.swift와 같은 FitMatchClosetWearFeedbackEditor를 공유한다.
+
+QA 25 · 성공한 구매 추천은 PersonalSizeCard.purchaseCard와 Views/PersonalSizePreview.swift의 PersonalSizePreviewCard → PersonalSizeInspector에서 표시한다. 기존 승인된 결과 안에서만 부위·옷·사이즈를 살펴본다. PersonalSizeHistoryView는 기존 기록 제목과 근거를 유지한다. CompareFlowSheet.comparisonSummaryContent에서 FavoriteProductStore, openPersonalProduct, showProductCloset 및 명시적 직접 비교를 연결한다.
+
+QA 24 · PersonalSizeSnapshot.validate는 balance와 balance_distance를 검증한다. PersonalSizePresentation.purchaseTitle은 구매 권고, title은 과거 기록에 쓴다. CompareFlowSheet.explainGarment → FitMatchWardrobeInsight.analyze → 검증된 관찰 번호 → PersonalSizeCard. 기기에서 분석할 수 없으면 기존 공개 상품 해설 경로를 사용한다. 화면 반영은 FitMatchAIDiagnostics.appliedLocal에서 세션과 요청을 확인한다.
+
+QA 21 · VNextComparisonGroupDTO.mappingMethod → FitMatchAIDiagnostics.beginSize. PersonalSizeSnapshot.validate / validateMatch verify the frozen decision, per-garment evidence and optional wardrobe-distance-v1 fields. CompareFlowSheet.explainGarment → FitMatchAIDiagnostics.GarmentContext.highlight → PersonalSizeSnapshot.briefing in PersonalSizeCard. A successful provider or cache receipt gates the AI label. Legacy sensitivity is diagnostic only. SizeTrace links the request, actual applied text and no-AI baseline. Usage comes from fitmatch_qa_ai_usage_v2.
+
+QA · CompareFlowSheet owns the current PersonalSizeSnapshot and return from a direct result. Services/PersonalSize.swift verifies the server response using MeasurementComparisonEngine. Views/PersonalSizeCard.swift renders the decision and separate history. Views/FitMatchWearFeedbackFields.swift is shared by registration, item editing and Views/FitMatchClosetWearFeedbackSheet.swift. See [policy and RPCs](Docs/Completion/PERSONAL_SIZE.md).
+
 ### FitMatch/Views/CompareFlowSheet.swift
 
 Primary foreground comparison flow.
@@ -395,6 +405,23 @@ Do not fall back to the first available variant/size when identity is unresolved
 ## Recommend
 
 ### FitMatch/Views/RecommendView.swift
+
+
+2026-12-26 · QA 추천 가격·재고 · FitMatchDiscoveryCatalog는 세 판매처 가격과 재고를 검증한다. ZARAProductDetailsLoader에서 받은 상품 상세 JSON의 선택 색상에서 원화 현재가·이전가 및 사이즈별 재고를 읽는다. FitMatchDiscoveryModel.applyOffer는 상품과 URL이 같은 최신 응답을 반영한다. RecommendView의 TasteDiscoveryPrice / TasteDiscoveryStock을 추천 카드와 상품 상세가 공유한다. [판매 조건](Docs/Completion/DISCOVERY.md)
+
+QA 26 · FitMatch/Views/MyPageView.swift가 공통 내 정보 → 설정 → AI 진단 시트를 연다. RecommendView의 기존 진단 버튼은 제거했다. FitMatchDiscoveryModel.selectedShop을 두 화면에서 공유한다. 구매 취향 질문은 FitMatchStyleProfileView.ShoppingIntentCard가 담당한다.
+
+**QA23 · 동의 기반 취향 분석** FitMatchStyleProfileView.StyleConsentSection → FitMatchShoppingShadow.ShoppingShadow.update → QA 동의 RPC와 fitmatch-advice shopping_intent_v1 → FitMatchDiscoveryModel.interpretation → 홈·쇼핑·진단. FitMatchPersonalizedDiscovery.personalizedRanking은 사용자의 선택이 없을 때만 조건부로 가산한다. PersonalSizeCard.purchaseBriefing은 서버 승인 수치와 AI의 검증된 부위만 결합한다. QA22의 개인화 전송 상시 중단은 계정별 기본 꺼짐으로 대체했다. [검증](Docs/Completion/QA23.md)
+
+**QA22 · 2026-12-24** QA의 MainTabView에서 생성한 FitMatchDiscoveryModel을 공유한다. FitMatchShoppingIntent.swift가 관심사 근거와 유효기간을, FitMatchStyleProfileView.swift가 홈·프로필·선택 시트를, FitMatchShoppingShadow.swift가 집계 검증과 꺼진 실험을 담당한다. PersonalSizeCard.swift의 PersonalSizePresentation은 QA의 저장 이력과 현재 판정에 공통이다. RecommendationHistory는 직접 비교를 별도 표시한다. [상세](Docs/Completion/QA22.md)
+
+2026-12-23 QA · `FitMatch/Services/FitMatchDiscoveryModel.swift` projects account-scoped signals. `FitMatchTasteProfile.swift` owns affinity attributes and distributions. `FitMatchPersonalizedDiscovery.swift` owns candidate matching and ordering. `FitMatchDiscovery.swift` retains the legacy baseline. `FitMatchDiscoveryCatalogAI.swift` keeps optional public tags separate from stored behavior.
+
+### FitMatch/Views/FitMatchAIDiagnosticsView.swift
+
+FITMATCH_QA only. Reads the same discovery model, latest validated size snapshot, account-scoped counters and ephemeral `FitMatch/Services/FitMatchAIDiagnostics.swift` events. AuthSessionStore changes clear events. See [operator guide and contracts](Docs/Completion/AI_QA.md).
+
+### Recommendation boundaries
 
 Recommendation-tab presentation. FitMatchDiscoveryCatalog owns real retailer listing quotes, FitMatchDiscoveryModel owns updates and account-scoped local views, and FitMatchDiscovery owns shopping affinity. FitMatchDiscoveryCatalogAI sends public titles to fitmatch-advice for optional style tags. ContentView presents the existing comparison sheet with a retailer URL on explicit request.
 

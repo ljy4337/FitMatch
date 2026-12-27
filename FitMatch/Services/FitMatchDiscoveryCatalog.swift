@@ -10,7 +10,7 @@ enum FitMatchDiscoveryCatalog {
     private typealias Shop = FitMatchDiscovery.Shop
 
     static let initial: [FitMatchDiscovery.Item] = [
-        zara("04424807", slug: "러스틱-코튼-티셔츠", name: "러스틱 코튼 티셔츠",
+        zara("04424807", variant: "605310762", slug: "러스틱-코튼-티셔츠", name: "러스틱 코튼 티셔츠",
              image: "https://static.zara.net/assets/public/a8b6/8f0e/23be42758555/2efaaf35005b/04424807250-p/04424807250-p.jpg?w=560",
              category: .top, .init(kind: "tee", fit: "regular", color: "white", fabric: "cotton")),
         musinsa("996178", name: "릴렉스 핏 크루 넥 티셔츠 [블랙]",
@@ -26,7 +26,7 @@ enum FitMatchDiscoveryCatalog {
                 category: .top, .init(kind: "shirt", fit: "relaxed", color: "white")),
         uniqlo("E450259", color: "69", name: "옥스포드셔츠", category: .top,
                features: .init(kind: "shirt", style: "classic", color: "navy", fabric: "cotton")),
-        zara("00774360", slug: "스트레이트-핏-청바지", name: "스트레이트 핏 청바지",
+        zara("00774360", variant: "605259822", slug: "스트레이트-핏-청바지", name: "스트레이트 핏 청바지",
              image: "https://static.zara.net/assets/public/e787/b261/3ec84291aace/b68c3f426445/04365330251-p/04365330251-p.jpg?w=560",
              category: .bottom, .init(kind: "denim", color: "white", fabric: "denim")),
         musinsa("4780660", name: "린넨 라이크 와이드 데님 팬츠 [다크 블루]",
@@ -42,14 +42,14 @@ enum FitMatchDiscoveryCatalog {
     ]
 
     private static func zara(
-        _ style: String, variant: String? = nil, slug: String, name: String,
+        _ style: String, variant: String, slug: String, name: String,
         image: String, category: ClothingCategory, _ features: Features
     ) -> Item {
         var url = URLComponents()
         url.scheme = "https"
         url.host = "www.zara.com"
         url.path = "/kr/ko/\(slug.decomposedStringWithCanonicalMapping)-p\(style).html"
-        url.queryItems = variant.map { [URLQueryItem(name: "v1", value: $0)] }
+        url.queryItems = [URLQueryItem(name: "v1", value: variant)]
         return seed(style, shop: .zara, name: name, brand: "ZARA", url: url.url!,
                     image: image, category: category, features: features)
     }
@@ -92,51 +92,50 @@ enum FitMatchDiscoveryCatalog {
         return URLSession(configuration: configuration)
     }()
 
-    static func refresh(_ items: [FitMatchDiscovery.Item]) async -> [FitMatchDiscovery.Item] {
-        // Each retailer progresses independently without a burst of identical
-        // requests. Only Uniqlo's product/stock pair is fetched together.
-        await withTaskGroup(of: [(Int, Item)].self) { group in
+    static func refresh(
+        _ items: [FitMatchDiscovery.Item],
+        onOffer: @escaping @MainActor @Sendable (FitMatchDiscovery.Item) -> Void
+    ) async {
+        // Do not hold completed quotes behind another retailer's slower page.
+        await withTaskGroup(of: Void.self) { group in
             for shop in Shop.allCases {
-                let entries = items.enumerated().filter { $0.element.shop == shop }
+                let entries = items.filter { $0.shop == shop }
                 group.addTask {
-                    var result: [(Int, Item)] = []
-                    for (index, item) in entries {
+                    for item in entries {
                         guard !Task.isCancelled else { break }
-                        result.append((index, await refreshed(item)))
+                        let loaded = await refreshed(item)
+                        guard !Task.isCancelled else { break }
+                        await onOffer(loaded)
                     }
-                    return result
                 }
             }
-            var result = items
-            for await entries in group {
-                for (index, item) in entries { result[index] = item }
-            }
-            return result
         }
     }
 
     struct Offer {
         let price: Int?
         let stock: FitMatchDiscovery.Stock
+        var discount: FitMatchDiscovery.Discount? = nil
         var checkedAt: Date? { price != nil || stock != .unknown ? Date() : nil }
     }
 
-    /// Explicit product opens can use the same ordinary storefront view as
-    /// the app's existing ZARA detail flow. Bulk feed loading stays lightweight.
     static func refreshOpened(_ item: FitMatchDiscovery.Item) async -> FitMatchDiscovery.Item {
         guard item.shop == .zara else { return await refreshed(item) }
-        guard let page = try? await ZARAWebViewProductPageLoader().load(url: item.url),
-              page.statusCode == 200, !Task.isCancelled else {
-            return item.commerce(at: Date())
+        if let offer = await zaraOffer(for: item) {
+            return applying(offer, to: item)
         }
-        guard let offer = zaraOffer(in: page.html, finalURL: page.url, for: item) else {
-            return item.commerce(at: Date())
-        }
+        // Prior history may predate variant-pinned catalog links. Only an
+        // explicit open can use the existing public WebKit fallback.
+        guard !Task.isCancelled, let page = try? await ZARAWebViewProductPageLoader().load(url: item.url),
+              page.statusCode == 200, !Task.isCancelled,
+              let offer = zaraOffer(in: page.html, finalURL: page.url, for: item)
+        else { return item.commerce(at: .now) }
         return applying(offer, to: item)
     }
 
     private static func refreshed(_ item: Item) async -> Item {
-        if let checked = item.checkedAt, (0..<300).contains(Date().timeIntervalSince(checked)) { return item }
+        if let checked = item.checkedAt, (0..<300).contains(Date().timeIntervalSince(checked)),
+           item.price != nil, item.stock != .unknown { return item }
         let offer: Offer?
         switch item.shop {
         case .uniqlo: offer = await uniqloOffer(for: item)
@@ -149,7 +148,8 @@ enum FitMatchDiscoveryCatalog {
     private static func applying(_ offer: Offer?, to item: Item) -> Item {
         return .init(id: item.id, familyID: item.familyID, shop: item.shop, name: item.name, brand: item.brand,
                      url: item.url, imageURL: item.imageURL, category: item.category, features: item.features,
-                     price: offer?.price, stock: offer?.stock ?? .unknown, checkedAt: offer?.checkedAt)
+                     price: offer?.price, stock: offer?.stock ?? .unknown, checkedAt: offer?.checkedAt,
+                     discount: offer?.discount)
     }
 
     private static func fetch(_ url: URL, accept: String, referer: String? = nil) async -> (Data, URL)? {
@@ -172,8 +172,9 @@ enum FitMatchDiscoveryCatalog {
 
     private static func uniqloOffer(for item: Item) async -> Offer? {
         guard item.id.range(of: #"^E[0-9]{6}$"#, options: .regularExpression) != nil,
-              let color = URLComponents(url: item.url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "colorDisplayCode" })?.value else { return nil }
+              let query = URLComponents(url: item.url, resolvingAgainstBaseURL: false)?.queryItems,
+              let color = query.first(where: { $0.name == "colorDisplayCode" })?.value else { return nil }
+        let length = query.first(where: { $0.name == "pldDisplayCode" })?.value ?? "000"
         let root = "https://www.uniqlo.com/kr/api/commerce/v5/ko/products/\(item.id)-000/price-groups/00"
         let referer = "https://www.uniqlo.com/kr/ko/"
         guard let productURL = URL(string: root + "?httpFailure=true"),
@@ -181,21 +182,21 @@ enum FitMatchDiscoveryCatalog {
         async let product = json(productURL, referer: referer)
         async let inventory = json(stockURL, referer: referer)
         let (productEnvelope, stockEnvelope) = await (product, inventory)
-        return decodeUniqloOffer(productEnvelope, inventory: stockEnvelope, id: item.id, color: color)
+        return decodeUniqloOffer(productEnvelope, inventory: stockEnvelope, id: item.id, color: color, length: length)
     }
 
-    private static func decodeUniqloOffer(
-        _ product: [String: Any]?, inventory: [String: Any]?, id: String, color: String
+    static func decodeUniqloOffer(
+        _ product: [String: Any]?, inventory: [String: Any]?, id: String, color: String, length: String
     ) -> Offer? {
         guard let record = product?["result"] as? [String: Any],
               record["productId"] as? String == id + "-000",
               let variants = record["l2s"] as? [[String: Any]] else { return nil }
         let selected = variants.filter { row in
             let option = row["color"] as? [String: Any]
-            let length = row["pld"] as? [String: Any]
+            let pld = row["pld"] as? [String: Any]
             let size = row["size"] as? [String: Any]
             return option?["displayCode"] as? String == color
-                && length?["displayCode"] as? String == "000"
+                && pld?["displayCode"] as? String == length
                 && (option?["display"] as? [String: Any])?["showFlag"] as? Bool == true
                 && (size?["display"] as? [String: Any])?["showFlag"] as? Bool == true
         }
@@ -203,19 +204,22 @@ enum FitMatchDiscoveryCatalog {
         let statuses = inventory?["result"] as? [String: [String: Any]]
         let rows = selected.map { variant in
             let status = (variant["l2Id"] as? String).flatMap { statuses?[$0]?["statusCode"] as? String }
-            return (stock: stockStatus(status), price: uniqloPrice(variant["prices"] as? [String: Any]))
+            let prices = variant["prices"] as? [String: Any]
+            let regular = uniqloPrice(prices?["base"])
+            let promo = prices?["promo"]
+            let price = promo == nil || promo is NSNull ? regular : uniqloPrice(promo)
+            return (stock: stockStatus(status), price: price, regular: regular)
         }
-        let availability = aggregateStock(rows.map(\.stock))
-        // The card displays one price. Do not choose an arbitrary size from
-        // the retailer's differently priced offers.
+        // Only claim a single price if it is shared by all applicable sizes.
         let purchasable = rows.filter { $0.stock == .inStock }
-        let price = uniformPrice((purchasable.isEmpty ? rows : purchasable).map(\.price))
-        return Offer(price: price, stock: availability)
+        let applicable = purchasable.isEmpty ? rows : purchasable
+        let price = uniformPrice(applicable.map(\.price))
+        let regular = uniformPrice(applicable.map(\.regular))
+        return Offer(price: price, stock: aggregateStock(rows.map(\.stock)),
+                     discount: .init(regular: regular, sale: price))
     }
 
-    private static func uniqloPrice(_ prices: [String: Any]?) -> Int? {
-        guard let prices else { return nil }
-        let quote = (prices["promo"] is NSNull || prices["promo"] == nil) ? prices["base"] : prices["promo"]
+    private static func uniqloPrice(_ quote: Any?) -> Int? {
         guard let offer = quote as? [String: Any],
               (offer["currency"] as? [String: Any])?["code"] as? String == "KRW" else { return nil }
         return positiveAmount(offer["value"])
@@ -224,34 +228,93 @@ enum FitMatchDiscoveryCatalog {
     private static func musinsaOffer(for item: Item) async -> Offer? {
         guard item.id.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil,
               let url = URL(string: "https://goods-detail.musinsa.com/api2/goods/\(item.id)"),
-              let envelope = await json(url, referer: "https://www.musinsa.com"),
-              let product = envelope["data"] as? [String: Any],
-              let goodsNo = product["goodsNo"] as? Int, String(goodsNo) == item.id else { return nil }
-        let price = musinsaPublicPrice(product["goodsPrice"] as? [String: Any])
-        // A retailer-wide sellout is explicit. A false aggregate flag does
-        // not establish which options are actually purchasable.
-        let stock: Stock = product["isOutOfStock"] as? Bool == true ? .soldOut : .unknown
-        return Offer(price: price, stock: stock)
+              let envelope = await json(url, referer: "https://www.musinsa.com") else { return nil }
+        return decodeMusinsaOffer(envelope, id: item.id)
     }
 
-    private static func musinsaPublicPrice(_ quote: [String: Any]?) -> Int? {
-        guard let quote, quote["currency"] as? String == "KRW",
-              quote["isOptionSalePriceVaried"] as? Bool == false else { return nil }
-        // In the live API salePrice itself can include a first-purchase
-        // coupon (e.g. goods 3210261). The normal price is the only common
-        // amount when the seller reports a conditional discount.
+    static func decodeMusinsaOffer(_ envelope: [String: Any], id: String) -> Offer? {
+        guard let product = envelope["data"] as? [String: Any],
+              let goodsNo = positiveAmount(product["goodsNo"]), String(goodsNo) == id else { return nil }
+        // Aggregate stock only. This is not a claim about the shopper's size.
+        let status = product["goodsSaleType"] as? String
+        let soldOut = boolean(product["isOutOfStock"])
+        let stock: Stock
+        if status == "STOP_SALE" { stock = .stopped }
+        else if soldOut == true { stock = .soldOut }
+        else if status == "SALE", soldOut == false, boolean(product["isSalesCountry"]) == true {
+            stock = .inStock
+        } else { stock = .unknown }
+
+        guard let quote = product["goodsPrice"] as? [String: Any], quote["currency"] as? String == "KRW",
+              boolean(quote["isOptionSalePriceVaried"]) == false else { return Offer(price: nil, stock: stock) }
         let normal = positiveAmount(quote["normalPrice"])
-        let publicSale = quote["couponDiscount"] as? Bool == false
-            && quote["partnerDiscountOn"] as? Bool == false
-            && quote["memberDiscountRate"] as? Int == 0
+        let sale = positiveAmount(quote["salePrice"])
+        let unconditional = boolean(quote["couponDiscount"]) == false
+            && boolean(quote["partnerDiscountOn"]) == false
+            && quote["memberDiscountRate"] as? Double == 0
             && quote["extraDiscountAmount"] as? Int == 0
-        return publicSale ? positiveAmount(quote["salePrice"]) ?? normal : normal
+        let discount = boolean(quote["isSale"]) == true
+            ? FitMatchDiscovery.Discount(regular: normal, sale: sale, conditional: !unconditional) : nil
+        let price = unconditional && (discount != nil || normal == nil) ? sale : normal
+        return Offer(price: price, stock: stock, discount: discount)
     }
+
+    private static func boolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    // These are the displayed colours in the curated catalog, not defaults
+    // for arbitrary product links. A season code in productRef is not a colour.
+    private static let zaraColors = ["04424807": "250", "08618829": "330", "00774360": "251"]
 
     private static func zaraOffer(for item: Item) async -> Offer? {
-        guard let (data, finalURL) = await fetch(item.url, accept: "text/html"),
-              let html = String(data: data, encoding: .utf8) else { return nil }
-        return zaraOffer(in: html, finalURL: finalURL, for: item)
+        guard let variant = ZARAProductPageParser.variantID(from: item.url),
+              let response = try? await ZARAProductDetailsLoader().loadResponse(
+                sourceURL: item.url, selectedVariantID: variant),
+              response.httpStatus == 200, let finalURL = URL(string: response.requestURL),
+              finalURL.scheme == "https", finalURL.host == item.url.host,
+              finalURL.path.hasPrefix("/kr/ko/"),
+              ZARAProductPageParser.styleNumber(from: finalURL) == item.id,
+              ZARAProductPageParser.variantID(from: finalURL) == variant,
+              let payload = (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any]
+        else { return nil }
+        return decodeZaraOffer(payload, for: item)
+    }
+
+    static func decodeZaraOffer(_ payload: [String: Any], for item: FitMatchDiscovery.Item) -> Offer? {
+        guard let color = zaraColors[item.id],
+              let variant = ZARAProductPageParser.variantID(from: item.url),
+              let analytics = payload["analyticsData"] as? [String: Any],
+              let page = analytics["page"] as? [String: Any], page["shop"] as? String == "KR",
+              analytics["colorCode"] as? String == color,
+              let entry = positiveAmount(analytics["catentryId"]), String(entry) == variant,
+              let product = payload["product"] as? [String: Any],
+              let internalID = positiveAmount(product["id"]), internalID == positiveAmount(analytics["productId"]),
+              let detail = product["detail"] as? [String: Any],
+              let reference = detail["reference"] as? String, reference.hasPrefix(item.id + "-"),
+              analytics["productRef"] as? String == reference,
+              let colors = detail["colors"] as? [[String: Any]] else { return nil }
+        let matches = colors.filter { $0["id"] as? String == color && positiveAmount($0["productId"]) == entry }
+        guard matches.count == 1, let selected = matches.first else { return nil }
+        let sizes = selected["sizes"] as? [[String: Any]] ?? []
+        let states = sizes.map { stockStatus($0["availability"] as? String) }
+        let stock = aggregateStock(states)
+        let available = zip(sizes, states).compactMap { $1 == .inStock ? $0 : nil }
+        let rows = available.isEmpty ? sizes : available
+        guard page["currency"] as? String == "KRW",
+              let pricing = selected["pricing"] as? [String: Any],
+              let quote = pricing["price"] as? [String: Any],
+              let currency = quote["currency"] as? [String: Any],
+              currency["code"] as? String == "KRW", currency["exponent"] as? Int == 0,
+              let price = positiveAmount(quote["value"]), price == positiveAmount(analytics["mainPrice"]),
+              price == positiveAmount(selected["price"]),
+              rows.allSatisfy({ positiveAmount($0["price"]) == price })
+        else { return Offer(price: nil, stock: stock) }
+        let previous = positiveAmount(selected["oldPrice"])
+        let matched = rows.allSatisfy { positiveAmount($0["oldPrice"]) == previous }
+        return Offer(price: price, stock: stock,
+                     discount: .init(regular: matched ? previous : nil, sale: price))
     }
 
     static func zaraOffer(in html: String, finalURL: URL, for item: FitMatchDiscovery.Item) -> Offer? {
@@ -259,15 +322,11 @@ enum FitMatchDiscoveryCatalog {
               finalURL.host == "www.zara.com" || finalURL.host == "zara.com",
               !ZARAProductPageParser.isBotChallenge(html),
               let identity = ZARAProductPageParser.identity(requestedURL: item.url, resolvedURL: finalURL, html: html),
-              identity.styleNumber == item.id else { return nil }
-        // Color-specific initial thumbnails are safe to pair with a quote
-        // only when the exact displayed variant has been established.
-        let color = ["04424807": "250", "08618829": "330", "00774360": "251"][item.id]
-        guard let color, identity.productReference == "\(item.id)-\(color)"
-            || ZARAProductPageParser.variantID(from: item.url) == identity.catentryID else { return nil }
+              identity.styleNumber == item.id,
+              let color = zaraColors[item.id], identity.productReference == "\(item.id)-\(color)"
+                || ZARAProductPageParser.variantID(from: item.url) == identity.catentryID else { return nil }
         let offers = zaraOffers(in: html, style: identity.styleNumber, variant: identity.catentryID, color: color)
-        let price = ZARAProductPageParser.selectedKRWPrice(in: html, identity: identity)
-        return Offer(price: price,
+        return Offer(price: ZARAProductPageParser.selectedKRWPrice(in: html, identity: identity),
                      stock: aggregateStock(offers.map { stockStatus($0["availability"] as? String) }))
     }
 
@@ -282,8 +341,8 @@ enum FitMatchDiscoveryCatalog {
             let selected = dictionaries(root["hasVariant"]).filter { entry in
                 if let sku = entry["sku"] as? String {
                     let parts = sku.split(separator: "-")
-                    if parts.count == 3, parts[0] == variant, parts[1] == color,
-                       parts[2].allSatisfy(\.isNumber) { return true }
+                    return parts.count == 3 && parts[0] == variant && parts[1] == color
+                        && parts[2].allSatisfy(\.isNumber)
                 }
                 let urls = [entry["url"] as? String] + dictionaries(entry["offers"]).map { $0["url"] as? String }
                 return urls.compactMap { $0.flatMap(URL.init(string:)) }.contains {
@@ -318,7 +377,7 @@ enum FitMatchDiscoveryCatalog {
     private static func stockStatus(_ raw: String?) -> Stock {
         let code = raw?.split(separator: "/").last?.uppercased()
         switch code {
-        case "IN_STOCK", "LOW_STOCK", "INSTOCK": return .inStock
+        case "IN_STOCK", "LOW_STOCK", "LOW_ON_STOCK", "INSTOCK", "LIMITEDAVAILABILITY": return .inStock
         case "STOCK_OUT", "OUT_OF_STOCK", "SOLD_OUT", "OUTOFSTOCK", "SOLDOUT": return .soldOut
         default: return .unknown
         }

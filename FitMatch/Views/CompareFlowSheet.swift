@@ -29,7 +29,21 @@ struct CompareFlowSheet: View {
     @State private var isShowingManualProductEntry = false
     @State private var isPreparingManualComparison = false
     @State private var isShowingSizeTableRecovery = false
-    @State private var isShowingEmptyClosetAlert = false
+    @Environment(\.openURL) private var openURL
+    @State private var personalResult: PersonalSizeSnapshot?
+    @State private var personalRequestID = UUID()
+    @State private var personalFailed = false
+    #if FITMATCH_QA
+    @ObservedObject private var comparisonFavorites = FavoriteProductStore.shared
+    @State private var onDeviceInsight = false
+    @State private var showsPersonalFeedback = false
+    @State private var garmentEvent: UUID?
+    @State private var garmentHighlight: String?
+    @State private var garmentAttempt: UUID?
+    #endif
+    @State private var showDirect = false
+    @State private var showManualCloset = false
+    @State private var showProductCloset = false
     @State private var usesLegacySizeFailureScreen = false
     @State private var showsAllReferenceCandidates = false
     @State private var isSheetHeaderVisible = true
@@ -87,7 +101,7 @@ struct CompareFlowSheet: View {
             if case .result(let history) = step {
                 RecommendationResultView(
                     result: history,
-                    onShowComparisonList: showCurrentComparisonCandidates,
+                    onShowComparisonList: { showCurrentComparisonCandidates(); showDirect = false },
                     onShowOtherClosetComparison: showCurrentComparisonCandidates,
                     onReselectClassification: nil,
                     onClearClassification: nil
@@ -117,14 +131,10 @@ struct CompareFlowSheet: View {
             productEntryTraceID = nil
             productEntryStartedAt = nil
             selectedComparisonGroup = nil
+            resetPersonalSize()
             serverReferenceSelectionPlan = nil
             preparedComparison = nil
             selectedReferenceItemID = nil
-        }
-        .alert("내 옷장에 옷이 없어요", isPresented: $isShowingEmptyClosetAlert) {
-            Button("확인") {
-                dismissComparisonAfterMissingReference()
-            }
         }
     }
 
@@ -179,6 +189,31 @@ struct CompareFlowSheet: View {
         .onChange(of: userFits.count) { _, _ in
             guard step == .missingReference || step == .closetSelection else { return }
             rebuildPreparedComparison()
+        }
+        .sheet(isPresented: $showManualCloset) {
+            NavigationStack {
+                AddClosetItemView(prefillCategory: viewModel.category, onSaved: { _ in
+                    showManualCloset = false
+                    if let product = currentProduct {
+                        resetPersonalSize()
+                        setStep(.loading)
+                        proceedWithServerConfirmedCategory(product: product)
+                    }
+                })
+            }
+        }
+        .sheet(isPresented: $showProductCloset) {
+            if let product = makeProduct(insertBrandIfNeeded: false) {
+                AddComparedProductToClosetSheet(
+                    product: product, productDetailCategory: viewModel.detailCategory,
+                    recommendedSize: nil, isParsedProductReadOnly: true,
+                    serverRegistrationContext: viewModel.closetRegistrationServerContext,
+                    startsAtRegistrationConfirmation: true, requiresExplicitSizeSelection: true
+                ) { _ in
+                    showProductCloset = false
+                    statusMessage = "보유한 옷으로 등록했어요."
+                }
+            }
         }
         .sheet(item: $registrationRoute) { route in
             AddComparedProductToClosetSheet(
@@ -423,9 +458,10 @@ private extension CompareFlowSheet {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            PrimaryButton(title: "확인") {
-                dismissComparisonAfterMissingReference()
-            }
+            Text("같은 종류의 옷을 등록하면 다음 비교에 활용할 수 있어요.")
+                .font(.subheadline).multilineTextAlignment(.center)
+            PrimaryButton(title: "내 옷 실측 직접 입력") { showManualCloset = true }
+            Button("닫기") { dismissComparisonAfterMissingReference() }
         }
         .padding(.top, 12)
     }
@@ -530,59 +566,322 @@ private extension CompareFlowSheet {
 
     var comparisonSummaryContent: some View {
         let rows = comparisonSummaryRows
-        return VStack(alignment: .leading, spacing: 20) {
-            sheetHeader(
-                title: "내 옷과 비교",
-                subtitle: "같은 비교 그룹의 옷을 유사도순으로 보여드려요. 옷을 누르면 상세 결과를 확인할 수 있어요."
-            )
-
+        return VStack(alignment: .leading, spacing: 16) {
             if let product = currentProduct {
-                productCompactCard(product)
-            }
-
-            if rows.isEmpty {
-                FitMatchCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("현재 이 상품과 비교 가능한 내 옷이 없어요.")
-                            .font(.headline.weight(.bold))
-                        Text("같은 비교 그룹의 서버 승인 후보를 찾지 못했어요.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        PrimaryButton(title: "확인") {
-                            dismissComparisonAfterMissingReference()
+                #if FITMATCH_QA
+                FitMatchCard(shadowRadius: 0) {
+                    HStack(alignment: .top, spacing: 4) {
+                        productCompactRow(product: product)
+                        if let url = FavoriteProductStore.normalizedURLString(product.sourceURLString),
+                           FitMatchProductURLOpeningAction.destination(for: product) != nil {
+                            let saved = comparisonFavorites.isFavorite(url)
+                            Button { _ = comparisonFavorites.toggle(url) } label: {
+                                Image(systemName: saved ? "heart.fill" : "heart")
+                                    .font(.title3).frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(saved ? "관심 해제" : "관심 등록")
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                #else
+                productCompactCard(product)
+                #endif
+            }
+            if let personalResult, personalResult.ownerId == authSession.authenticatedUserID {
+                #if FITMATCH_QA
+                let onNextAction: (PersonalSizePresentation.NextAction) -> Void = { action in
+                    switch action {
+                    case .addGarment: showManualCloset = true
+                    case .checkMeasurements: break // Handled by PersonalSizeCard.
+                    }
+                }
+                let generation = personalSessionGeneration
+                let feedbackItem = unratedItem(for: personalResult)
+                PersonalSizeCard(snapshot: personalResult, highlight: garmentHighlight, onDeviceInsight: onDeviceInsight,
+                    onNextAction: onNextAction, imageURL: { id in
+                        guard let localID = serverReferenceSelectionPlan?.candidates.first(where: {
+                            $0.closetItemID == id && $0.isSelectable
+                        })?.clientItemID else { return nil }
+                        return rows.first { $0.id == localID }?.item.imageURLStringForDisplay
+                    }, onRate: feedbackItem == nil ? nil : { showsPersonalFeedback = true })
+                    .sheet(isPresented: $showsPersonalFeedback) {
+                        if let item = feedbackItem, let serverID = personalResult.usedIds.first {
+                            NavigationStack {
+                                FitMatchClosetWearFeedbackEditor(item: item, expectedClosetID: serverID, showCancel: true) {
+                                    showsPersonalFeedback = false
+                                    guard isCurrentPersonalRequest(personalResult.requestId, owner: personalResult.ownerId,
+                                                                   generation: generation),
+                                          step == .comparisonSummary, let product = currentProduct else { return }
+                                    resetPersonalSize()
+                                    setStep(.loading)
+                                    proceedWithServerConfirmedCategory(product: product)
+                                }
+                            }
+                        }
+                    }
+                    .task(id: personalResult.requestId) { await explainGarment(personalResult) }
+                    .onChange(of: garmentHighlight) { _, value in
+                        guard let value, isCurrentPersonalRequest(personalResult.requestId, owner: personalResult.ownerId,
+                                                                  generation: generation) else { return }
+                        if onDeviceInsight {
+                            FitMatchAIDiagnostics.shared.appliedLocal(value, to: personalResult.requestId,
+                                                                    owner: personalResult.ownerId)
+                        } else if let event = garmentEvent {
+                            FitMatchAIDiagnostics.shared.applied(event, message: "AI가 고른 비교 포인트 · " + value)
+                        }
+                    }
+                #else
+                PersonalSizeCard(snapshot: personalResult)
+                #endif
+            } else if personalFailed {
+                FitMatchCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("개인화 추천을 불러오지 못했어요.").font(.headline)
+                        #if !FITMATCH_QA
+                        Text("아래에서 한 벌을 골라 직접 비교할 수 있어요.").font(.subheadline)
+                        #endif
+                        Button("추천 다시 시도") { personalFailed = false }
+                    }
                 }
             } else {
-                CompareSheetSectionTitle(
-                    title: comparisonSummarySectionTitle(itemCount: rows.count),
-                    subtitle: "서버에서 확인한 실측으로 계산한 결과예요. 옷을 선택하면 상세 비교를 볼 수 있어요."
-                )
-
-                LazyVStack(alignment: .leading, spacing: 12) {
+                ProgressView("내 옷의 실측을 비교하고 있어요")
+                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .task(id: personalRequestID) { await loadPersonalSize() }
+            }
+            if let product = currentProduct {
+                #if FITMATCH_QA
+                if FitMatchProductURLOpeningAction.destination(for: product) != nil {
+                    HStack(spacing: 10) {
+                        Button { showProductCloset = true } label: {
+                            Image(systemName: "tshirt").font(.title3)
+                                .overlay(alignment: .bottomTrailing) {
+                                    Image(systemName: "plus.circle.fill").font(.caption)
+                                        .background(.background, in: Circle()).offset(x: 2, y: 2)
+                                }
+                                .frame(width: 56, height: 56)
+                                .background(.background, in: RoundedRectangle(cornerRadius: 18))
+                        }
+                        .accessibilityLabel("내 옷으로 등록")
+                        .buttonStyle(.plain)
+                        PrimaryButton(title: "쇼핑몰에서 보기", systemImage: "arrow.up.right") {
+                            openPersonalProduct(product)
+                        }
+                    }
+                } else {
+                    PrimaryButton(title: "내 옷으로 등록", systemImage: "plus") { showProductCloset = true }
+                }
+                #else
+                HStack(spacing: 14) {
+                    if FitMatchProductURLOpeningAction.destination(for: product) != nil {
+                        Button { openPersonalProduct(product) } label: {
+                            Label("쇼핑몰에서 보기", systemImage: "arrow.up.right")
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button { showProductCloset = true } label: {
+                        Label("내 옷으로 등록", systemImage: "plus")
+                    }
+                }
+                .font(.subheadline.bold()).foregroundStyle(.primary)
+                .padding(.horizontal, 4)
+                #endif
+            }
+            if !rows.isEmpty {
+                #if FITMATCH_QA
+                let canToggleDirect = true
+                let showsDirectRows = showDirect
+                #else
+                let canToggleDirect = hasPersonalOptions || personalResult == nil && !personalFailed
+                let showsDirectRows = showDirect || personalFailed || personalResult != nil && !hasPersonalOptions
+                #endif
+                if canToggleDirect {
+                    Button {
+                        withAnimation { showDirect.toggle() }
+                    } label: {
+                        HStack {
+                            Label("내 옷과 직접 비교하기", systemImage: "tshirt")
+                            Spacer()
+                            Image(systemName: showDirect ? "chevron.up" : "chevron.down")
+                                .accessibilityHidden(true)
+                        }
+                        #if FITMATCH_QA
+                        .font(.subheadline.bold()).padding(16).foregroundStyle(.primary)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 18))
+                        #else
+                        .font(.headline).padding(18).foregroundStyle(Color(.systemBackground))
+                            .background(Color.primary, in: RoundedRectangle(cornerRadius: 18))
+                        #endif
+                    }
+                    #if FITMATCH_QA
+                    .buttonStyle(.plain)
+                    .tint(.primary)
+                    #endif
+                    .accessibilityValue(showDirect ? "펼쳐짐" : "접힘")
+                    .accessibilityIdentifier("personal-size-direct")
+                }
+                if showsDirectRows {
+                    CompareSheetSectionTitle(
+                        title: comparisonSummarySectionTitle(itemCount: rows.count),
+                        subtitle: "한 벌씩 비교한 결과예요. 원하는 옷을 선택하면 상세 비교를 볼 수 있어요."
+                    )
+                    .accessibilityIdentifier("personal-size-direct-candidates")
                     ForEach(rows) { row in
-                        Button {
-                            openComparisonDetail(row)
-                        } label: {
+                        Button { openComparisonDetail(row) } label: {
                             ClosetComparisonSummaryCard(
-                                item: row.item,
-                                summary: row.summary,
-                                isProcessing: isProcessingReferenceSelection
-                                    && selectedReferenceItemID == row.id
+                                item: row.item, summary: row.summary,
+                                isProcessing: isProcessingReferenceSelection && selectedReferenceItemID == row.id
                             )
                         }
                         .buttonStyle(.plain)
                         .disabled(isProcessingReferenceSelection)
                     }
                 }
+            } else if showEmptyManualAction {
+                PrimaryButton(title: "내 옷 실측 직접 입력") { showManualCloset = true }
             }
-
         }
         .onAppear {
             FitMatchPerformanceDiagnosticsStore.shared.mark(
                 .resultToCandidates, event: "candidates_appeared", finished: true
             )
+        }
+    }
+
+    private var showEmptyManualAction: Bool {
+        #if FITMATCH_QA
+        personalResult == nil
+        #else
+        true
+        #endif
+    }
+
+    var hasPersonalOptions: Bool {
+        guard let personalResult else { return false }
+        #if FITMATCH_QA
+        return personalResult.ownerId == authSession.authenticatedUserID
+            && PersonalSizePresentation(snapshot: personalResult).selection != nil
+        #else
+        return personalResult.selection != nil
+        #endif
+    }
+
+    private var personalSessionGeneration: UUID? {
+        #if FITMATCH_QA
+        FitMatchAIDiagnostics.shared.generation
+        #else
+        nil
+        #endif
+    }
+
+    private func isCurrentPersonalRequest(_ request: UUID, owner: UUID, generation: UUID?) -> Bool {
+        !Task.isCancelled && personalRequestID == request &&
+            authSession.authenticatedUserID == owner && personalSessionGeneration == generation
+    }
+
+    #if FITMATCH_QA
+    func explainGarment(_ snapshot: PersonalSizeSnapshot) async {
+        guard garmentAttempt != snapshot.requestId, hasPersonalOptions,
+              personalRequestID == snapshot.requestId, snapshot.ownerId == authSession.authenticatedUserID,
+              let target = serverReferenceSelectionPlan?.target.runtime.vnext?.product,
+              target.id == snapshot.productId, ["uniqlo","zara","musinsa"].contains(target.sourceCode),
+              target.productName == snapshot.productName else { return }
+        garmentAttempt = snapshot.requestId
+        let log = FitMatchAIDiagnostics.shared
+        let generation = personalSessionGeneration
+        // Only the local model may see wardrobe distributions. This does not
+        // gate the size decision, history save or manual comparison.
+        let local = await FitMatchWardrobeInsight.analyze(snapshot)
+        guard isCurrentPersonalRequest(snapshot.requestId, owner: snapshot.ownerId, generation: generation),
+              personalResult?.requestId == snapshot.requestId, step == .comparisonSummary else { return }
+        if let local {
+            onDeviceInsight = true
+            garmentHighlight = local
+            return
+        }
+        let rows = FitMatchAIDiagnostics.publicRows(name: target.productName, category: currentProduct?.sourceCategoryPath)
+        guard !rows.isEmpty else { return }
+        do {
+            let result = try await log.call(.garment, owner: snapshot.ownerId, rows: rows, request: snapshot.requestId)
+            guard isCurrentPersonalRequest(snapshot.requestId, owner: snapshot.ownerId, generation: generation),
+                  personalResult?.requestId == snapshot.requestId, step == .comparisonSummary,
+                  result.event.verifiedAI, let highlight = result.context?.highlight(snapshot) else { return }
+            garmentEvent = result.event.id
+            garmentHighlight = highlight
+        } catch {
+            // Transport, quota, cancellation and invalid output are journaled by call().
+            // The independently validated result stays visible.
+        }
+    }
+    #endif
+
+    func loadPersonalSize() async {
+        guard let plan = serverReferenceSelectionPlan, let user = authSession.authenticatedUserID else {
+            personalFailed = true
+            return
+        }
+        let request = personalRequestID
+        let generation = personalSessionGeneration
+        #if FITMATCH_QA
+        FitMatchAIDiagnostics.shared.beginSize(group: plan.target.runtime.vnext?.comparisonGroup,
+            requested: viewModel.requestedComparisonGroupCode, path: currentProduct?.sourceCategoryPath, for: user)
+        #endif
+        do {
+            let result = try await PersonalSizeService.recommend(
+                plan: plan, requestedGroup: viewModel.requestedComparisonGroupCode, request: request, owner: user
+            )
+            guard isCurrentPersonalRequest(request, owner: user, generation: generation),
+                  result.requestId == request, result.ownerId == user, step == .comparisonSummary else { return }
+            personalResult = result
+            #if FITMATCH_QA
+            if PersonalSizePresentation(snapshot: result).selection != nil {
+                FitMatchDiscoveryRecentStore.shared.recordCompletion(viewModel, owner: user)
+            }
+            FitMatchAIDiagnostics.shared.recordSize(result, for: user)
+            #endif
+        } catch {
+            guard isCurrentPersonalRequest(request, owner: user, generation: generation),
+                  step == .comparisonSummary else { return }
+            personalFailed = true
+            #if FITMATCH_QA
+            FitMatchAIDiagnostics.shared.recordSize(nil, for: user)
+            #endif
+        }
+    }
+
+    #if FITMATCH_QA
+    private func unratedItem(for snapshot: PersonalSizeSnapshot) -> UserFit? {
+        guard snapshot.status == .unratedSingle || snapshot.singleReference != nil,
+              snapshot.ownerId == authSession.authenticatedUserID, snapshot.requestId == personalRequestID,
+              snapshot.usedIds.count == 1, let id = snapshot.usedIds.first,
+              let candidates = serverReferenceSelectionPlan?.candidates.filter({ $0.closetItemID == id && $0.isSelectable }),
+              candidates.count == 1, let candidate = candidates.first else { return nil }
+        return userFits.first { $0.id == candidate.clientItemID }
+    }
+    #endif
+
+    func resetPersonalSize() {
+        personalRequestID = UUID()
+        #if FITMATCH_QA
+        onDeviceInsight = false
+        showsPersonalFeedback = false
+        garmentAttempt = nil
+        garmentHighlight = nil
+        garmentEvent = nil
+        #endif
+        personalResult = nil
+        personalFailed = false
+        showDirect = false
+        showManualCloset = false
+        showProductCloset = false
+    }
+
+    func openPersonalProduct(_ product: Product) {
+        guard let destination = FitMatchProductURLOpeningAction.destination(for: product) else { return }
+        switch destination {
+        case .musinsaApp(let appURL, let fallback):
+            openURL(appURL) { if !$0 { openURL(fallback) } }
+        case .web(let url): openURL(url)
         }
     }
 
@@ -1567,6 +1866,7 @@ private extension CompareFlowSheet {
     }
 
     func prepareForProductLoad() {
+        resetPersonalSize()
         selectedComparisonGroup = nil
         errorMessage = nil
         statusMessage = nil
@@ -1579,6 +1879,7 @@ private extension CompareFlowSheet {
     }
 
     func resetCompareFlowToStart() {
+        resetPersonalSize()
         invalidateForegroundComparison()
         invalidateForegroundLoad()
         selectedComparisonGroup = nil
@@ -1695,6 +1996,7 @@ private extension CompareFlowSheet {
         // Reuse this session's display plan, never a comparison permit. A new
         // selection still runs current server authorization, begin and complete.
         selectedReferenceItemID = nil
+        showDirect = true
         setStep(.comparisonSummary)
     }
 
@@ -1745,9 +2047,9 @@ private extension CompareFlowSheet {
             serverClosetItemCount: plan.serverClosetItemCount
         ) {
             selectedReferenceItemID = nil
-            serverReferenceSelectionPlan = nil
+            serverReferenceSelectionPlan = plan
             preparedComparison = nil
-            isShowingEmptyClosetAlert = true
+            setStep(.missingReference)
             return
         }
 
@@ -2097,6 +2399,18 @@ private extension CompareFlowSheet {
     }
 
     func setStep(_ newStep: CompareFlowStep) {
+        #if FITMATCH_QA
+        if let user = authSession.authenticatedUserID {
+            switch newStep {
+            case .comparisonGroupSelection:
+                FitMatchAIDiagnostics.shared.beginSize(group: nil, requested: nil, path: nil, for: user)
+            case .missingReference:
+                FitMatchAIDiagnostics.shared.beginSize(group: serverReferenceSelectionPlan?.target.runtime.vnext?.comparisonGroup,
+                    requested: viewModel.requestedComparisonGroupCode, path: "비교 가능한 옷 없음", for: user)
+            default: break
+            }
+        }
+        #endif
         #if DEBUG
         print("[화면: 상품 비교][동작: 단계 전환][상태: 완료] 이전=\(step.koreanLogName), 다음=\(newStep.koreanLogName)")
         #endif

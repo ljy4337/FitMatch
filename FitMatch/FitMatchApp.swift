@@ -29,7 +29,7 @@ struct FitMatchApp: App {
         #endif
 
         switch FitMatchStartupAction.makeContainer({
-            let schema = Schema(FitMatchSchemaV1.models)
+            let schema = Schema(versionedSchema: FitMatchSchemaV2.self)
             let container: ModelContainer
             #if DEBUG
             if let persistentStoreName = Self.argumentValue(

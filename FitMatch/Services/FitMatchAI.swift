@@ -43,19 +43,32 @@ enum FitMatchAI {
         return reply.indices
     }
 
-    private static func select(_ request: Request) async throws -> [Int] {
+    private static func select(_ request: Request) async throws -> ([Int], UUID?) {
+        #if FITMATCH_QA
+        guard let owner = FitMatchAIDiagnostics.shared.owner, FitMatchAIDiagnostics.available else { throw Failure.signedOut }
+        do {
+            let result = try await FitMatchAIDiagnostics.shared.call(.compare, owner: owner, rows: request.rows)
+            guard result.event.verifiedAI else { throw Failure.invalid }
+            return (result.indices, result.event.id)
+        }
+        #else
         guard let client = FitMatchSupabaseClientProvider.shared else { throw Failure.signedOut }
         let user = try await client.auth.session.user.id
         let response: Reply = try await client.functions.invoke(
             "fitmatch-advice", options: FunctionInvokeOptions(body: request))
         try Task.checkCancellation()
         guard client.auth.currentUser?.id == user else { throw Failure.signedOut }
-        return try validated(response, for: request)
+        return (try validated(response, for: request), nil)
+        #endif
     }
 
-    static func highlights(_ request: Request) async throws -> [String] {
-        let indices = try await select(request)
-        return indices.map { index in
+    static func highlights(_ request: Request) async throws -> (lines: [String], receipt: UUID?) {
+        let (indices, receipt) = try await select(request)
+        return (render(indices, request), receipt)
+    }
+
+    static func render(_ indices: [Int], _ request: Request) -> [String] {
+        indices.map { index in
             let row = request.rows[index]
             let delta = row.value
             if abs(delta) < 0.05 { return "\(row.label) 차이는 0.1cm 미만이에요." }

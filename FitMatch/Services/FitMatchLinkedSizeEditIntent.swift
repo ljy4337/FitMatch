@@ -101,6 +101,7 @@ struct FitMatchLinkedClosetEditDraft {
     let detailCode: String
     let didExplicitlyChangeClassification: Bool
     let comparisonGroupCode: String
+    var wearFeedback = FitMatchClosetWearFeedbackUpdate.unchanged
 
     var selectedOption: FitMatchLinkedClosetSizeEditOption? {
         preparation.option(displaySizeID: selectedDisplaySizeID)

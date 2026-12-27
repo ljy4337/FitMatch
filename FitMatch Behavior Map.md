@@ -110,6 +110,8 @@ New manual registration from Closet/Compare/Onboarding: validated detached draft
 
 ### FLOW-CLOSET-MANAGE — 옷장 조회·수정·삭제
 
+QA · FitMatchWearFeedbackFields → UserFit.wearFeedback → FitMatchClosetSyncCoordinator. Full registration and edit include optional observations. FitMatchClosetWearFeedbackSheet → saveClosetWearFeedback → fitmatch_vnext_update_closet_wear_feedback → owner-scoped read-back. The prior schema is frozen in FitMatchSchemaBeforeWearFeedback. Deletion receipts use fitmatch_vnext_closet_sync.
+
 READ FIRST: `FitMatch/Views/MyClosetView.swift`, `FitMatch/Views/ClosetItemDetailView.swift`, `FitMatch/Services/FitMatchClosetItemEditAction.swift`, `FitMatch/Services/FitMatchClosetDeletionAction.swift`.
 
 public.fitmatch_vnext_list_closet_items → cache projection → exact item edit via fitmatch_vnext_update_closet_item / delete via fitmatch_vnext_delete_closet_item → authoritative success → cache update. `FitMatchClosetSyncCoordinator` shares an in-flight pass for the same user plus semantic local fingerprint, skips linked server-authoritative rows with no client-owned change, and only re-lists after a real delete/mutation. A deterministic linked payload contract rejection preserves local input and pauses repeat uploads until content changes or an explicit retry clears the guard. Linked M→L does not succeed from a latest/label-selected receipt: it requires the exact source observation, performs the parent/canonical/raw swap atomically, and verifies the source snapshot on list read-back. Explicit supported manual detail values are checked against `closet_detail_code_snapshot`; a coalesced server `closet_detail_code` alone is not proof of the user selection. Classification override set/clear transport remains in SupabaseProductResolver; verify actual call sites before treating it as current exposed UX or a removal candidate.
@@ -119,6 +121,16 @@ Closet list deletion uses native trailing swipeActions like History. Both full s
 Deletion owner detail: `FitMatchClosetDeletionAction` → `FitMatchClosetSyncCoordinator.deleteServerFirst` → `FitMatchClosetDeletionTransaction`. Serializes with uploads: deletion waits for an active sync (100ms asynchronous checks, bounded at 300 waits), then acquires the same coordinator lock before any deletion work. Account-generation changes/cancellation stop waiting; a stalled sync returns explicit retry guidance. Validates account/exact receipt, journals ambiguous intent, then commits local deletion. Pending retry reconciles already-absent server rows and removes remaining local data before uploads. Missing deletion service never means success. Duplicate Closet client/server identities fail closed through `FitMatchVNextContractValidator.uniqueIdentityIndex`. Tests: `FitMatchClosetDeletionTransactionTests` and the no-Simulator contract script.
 
 ### FLOW-COMPARE — 상품 비교 전체
+
+QA 26 · CompareFlowSheet → fitmatch_personal_size_v2 → 기존 후보 승인 및 단일 미평가 재검토 → PersonalSizeCard. 기존 앱의 조회는 v1, 새 앱은 fitmatch_personal_size_history_v2에서 두 종류를 함께 읽는다. 착용감 반영은 정확한 후보 ID 확인 후 FitMatchClosetWearFeedbackEditor → saveClosetWearFeedback → 서버 재조회 → 새 비교 요청. 직접 비교는 별도 선택.
+
+QA 25 · 구매 추천이 있으면 추천 근거와 선택적 실측 예시를 분리한다. 옷 변경과 다른 사이즈 비교는 저장된 추천 스냅샷 안에서만 동작한다. 쇼핑몰 이동, 명시적 보유 사이즈 등록, 관심 토글 및 직접 비교는 각각 기존 동작을 호출한다.
+
+QA 24 · FLOW-CANDIDATES → fitmatch_personal_size_v1 → personal_size_decide_v1. 기존 dispersed 중 wardrobe-balance-v1 통과 시 한 사이즈를 제시한다. 검증된 결과를 먼저 표시한 뒤 기기에서 근거를 분석한다. 보류 시에도 기준 옷을 요구하지 않는다. 한 벌씩 직접 비교는 사용자가 펼친 뒤 명시적으로 선택한다.
+
+QA 21 · The verified retailer group and UNIQLO aliases still flow through product_comparison_group → effective_target_classification → FLOW-CANDIDATES. Unresolved groups retain manual confirmation. personal_size_decide_v1 validates the same measurement axes, emits a single selected_size_id or an explicit hold, and freezes descriptive matches. The v21 whole-wardrobe policy supersedes omit-one display. Only the user can start a direct comparison. Successful QA decisions may request garment_context from fitmatch-advice using public product facts only.
+
+QA · After FLOW-CANDIDATES, CompareFlowSheet loads PersonalSizeService → fitmatch_personal_size_v1 → PersonalSizeCard. The single-item path below is optional. No automatic item selection or begin. Insufficient evidence and failures preserve manual choice. See [personal size QA](Docs/Completion/PERSONAL_SIZE.md).
 
 READ FIRST: `FitMatch/Views/CompareFlowSheet.swift`, `FitMatch/ViewModels/ShoppingProductViewModel.swift`, `FitMatch/Services/FitMatchServerAuthorityCoordinator.swift`, `FitMatch/Services/RecommendationService.swift`.
 
@@ -173,6 +185,8 @@ Sleeve exclusion diagnostics: `FitMatchVNextDTOs.VNextAuthorizedCandidateDTO` re
 
 ### FLOW-HISTORY — 비교 기록
 
+QA · RecommendationHistoryView → PersonalSizeHistoryView → fitmatch_personal_size_history_v1 → saved PersonalSizeCard. This owner-scoped snapshot list is independent of direct history below.
+
 The History list and grid derive rows and categories directly from the current SwiftData query, including equal-count replacements. Detail lookup uses the selected comparison ID.
 
 Completed replay: `VNextHistoryCacheHydrator` → `VNextCompletedReplayPolicy`. The hydrator accepts the server's exact CATEGORY_GROUP/CATEGORY_GROUP_CONFIRMED pair and SESSION_USER_SELECTED/SESSION_GROUP_CONFIRMED via the documented effective_source field (matching frozen group and authority fingerprint, preserving serverSessionComparison provenance), retains canonical code/value records as server snapshots, and validates all replacement rows before removing an older local result. Restored History products are comparison projections, not retailer observations: `FitMatchProductAuthorityPayloadBuilder` rejects rebuilding retailer facts from the history source marker; a fresh product link is required where original facts are absent. New completions use `fitmatch-ios-vnext-snapshot-v2` (count-based reliability only; not RETAILER_EXACT activation). v1 accepts only the documented historical coverage/count formula or current count formula; stored reliability is preserved. Snapshot identity, score, coverage, ranking and metric evidence are still checked. Unknown/mixed versions fail closed.
@@ -192,6 +206,19 @@ Home, History, Global Search and Result observe `FavoriteProductStore.shared`. U
 `FitMatchHistoryPresentation.swift` owns Closet/History matching: trimmed, case-insensitive product/brand substrings only. Empty-query preview and result limits retain their existing behavior; favorite/category/retailer/size labels do not provide searchable fields.
 
 ### FLOW-DISCOVERY — 상품 추천
+
+2026-12-26 · QA 26 이후 · 추천 목록 또는 상품 상세 → FitMatchDiscoveryModel.refreshOffers / refreshOpened → FitMatchDiscoveryCatalog → 쇼핑몰 공개 응답 → applyOffer → 조회 시점 기준 유효성 검사 → TasteDiscoveryPrice / TasteDiscoveryStock. 품절·판매 중지는 추천에서 제외한다. 상세 판매 정책은 [DISCOVERY](Docs/Completion/DISCOVERY.md)를 따른다.
+
+
+**QA23 · 동의 기반 취향 분석** FitMatchStyleProfileView.StyleConsentSection → FitMatchShoppingShadow.ShoppingShadow.update → QA 동의 RPC와 fitmatch-advice shopping_intent_v1 → FitMatchDiscoveryModel.interpretation → 홈·쇼핑·진단. FitMatchPersonalizedDiscovery.personalizedRanking은 사용자의 선택이 없을 때만 조건부로 가산한다. PersonalSizeCard.purchaseBriefing은 서버 승인 수치와 AI의 검증된 부위만 결합한다. QA22의 개인화 전송 상시 중단은 계정별 기본 꺼짐으로 대체했다. [검증](Docs/Completion/QA23.md)
+
+**QA22 · 2026-12-24** QA에서 MainTabView → 공통 FitMatchDiscoveryModel.sharedInput → 홈 요약, 내 옷장 분석, 추천 관심사, 진단 순으로 연결된다. 최초 홈은 상품을 요청하지 않는다. 관심사 저장과 만료는 FitMatchDiscoveryRecentStore가 처리한다. 추천 → AI 진단에서 서버 v7의 제한 유형과 원래 순서·선택·상품 분류·관심사 해석을 비교한다. [검증 및 제한](Docs/Completion/QA22.md)
+
+QA · 2026-12-23 · Read `FitMatchDiscoveryModel.swift`, `FitMatchTasteProfile.swift`, `FitMatchPersonalizedDiscovery.swift` and [AI QA](Docs/Completion/AI_QA.md). The current owner’s active Closet, explicit wear feedback, history, matching favorites and recent opens feed a local ranking. The 50/32/18 policy remains available for comparison. Only public product names cross the catalog style boundary. Automatic sizing and frozen history remain separate server contracts.
+
+QA 26 · 이전 추천 탭의 진단 동선은 종료했다. 공통 우측 내 정보 → 설정(MyPageView) → AI 진단. FitMatchDiscoveryModel의 쇼핑몰 필터와 계정별 진단 상태를 유지한다. 내 옷 정보에서 착용감을 바로 편집할 수 있다.
+
+QA diagnostics · MyPageView (25번까지 RecommendView) → FitMatchAIDiagnosticsView → FitMatchAIDiagnostics. Auth state clears this session journal. CompareFlowSheet records validated automatic results. RecommendationResultView marks applied AI highlights. QA-only usage is aggregated by fitmatch_qa_record_ai_usage (service role) and read by fitmatch_qa_ai_usage_v2 (owner, legacy fitmatch_qa_ai_usage excludes garment_context). No change to Production.
 
 READ FIRST: `FitMatch/Views/RecommendView.swift`, `FitMatch/Services/FitMatchDiscovery.swift`, `FitMatch/ContentView.swift`.
 

@@ -72,6 +72,41 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         capture(app, "Discovery with closet and history")
     }
 
+    #if FITMATCH_QA
+    @MainActor
+    func testDiscoveryLiveStorefrontCards() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
+        let app = XCUIApplication()
+        app.launchArguments = ["-fitmatchUITesting", "-fitmatchLiveDiscovery",
+                               "-FitMatch.hasCompletedOnboarding", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 15))
+        app.buttons["추천"].tap()
+        for (shop, ids) in [("musinsa", ["996178", "854337"]), ("uniqlo", ["E482514", "E450259"]),
+                            ("zara", ["00774360", "08618829"])] {
+            let filter = app.buttons["discovery.shop.\(shop)"]
+            XCTAssertTrue(filter.waitForExistence(timeout: 5))
+            filter.tap()
+            for id in ids {
+                let card = app.buttons["discovery.product.\(id)"]
+                let price = NSPredicate(format: "exists == true AND label CONTAINS %@", "원")
+                let visible = XCTNSPredicateExpectation(predicate: price, object: card)
+                let result = XCTWaiter.wait(for: [visible], timeout: 22)
+                if result != .completed { capture(app, "unverified-\(id)") }
+                XCTAssertEqual(result, .completed, "No verified price on \(id)")
+            }
+            XCTAssertTrue(app.staticTexts["재고 있음"].exists)
+            capture(app, "offers-\(shop)")
+        }
+        let shirt = app.buttons["discovery.product.08618829"]
+        // The first few pixels of the photo can be hittable with its price still below the fold.
+        app.swipeUp()
+        XCTAssertTrue(shirt.isHittable)
+        capture(app, "offers-zara-shirt")
+    }
+    #endif
+
     @MainActor
     func testOpenedDiscoveryProductBecomesRecentAndRefinesRecommendations() {
         let app = launch()
@@ -86,6 +121,8 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         product.tap()
         XCTAssertTrue(app.staticTexts["discovery.detail.title"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["discovery.detail.price"].exists)
+        XCTAssertTrue(app.staticTexts["discovery.detail.price"].label.contains("35,990원"))
+        XCTAssertTrue(app.staticTexts["정가 39,900원"].exists)
         XCTAssertTrue(app.staticTexts["discovery.detail.stock"].exists)
         XCTAssertTrue(app.buttons["discovery.detail.compare"].exists)
         XCTAssertTrue(app.links["discovery.detail.shop"].exists || app.buttons["discovery.detail.shop"].exists)

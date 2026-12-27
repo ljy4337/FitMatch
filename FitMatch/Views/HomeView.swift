@@ -8,6 +8,26 @@ struct HomeView: View {
     let onOpenCloset: () -> Void
     let onRecompare: (FitMatchHistoryRecompareAction.StartRequest) -> Void
     var onLogout: (() -> Void)?
+    var onShop: () -> Void = {}
+    #if FITMATCH_QA
+    @EnvironmentObject private var discovery: FitMatchDiscoveryModel
+    @EnvironmentObject private var session: FitMatchAuthSessionStore
+
+    @ViewBuilder private var styleBriefing: some View {
+        if let owner = session.authenticatedUserID {
+            let snapshot = discovery.sharedInput(owner: owner, closet: cachedUserFits, history: histories).snapshot
+            if snapshot.summary != nil || snapshot.fact != nil {
+                let analysis = discovery.interpretation(snapshot, owner: owner)
+                let topic = snapshot.feedback?.target ?? analysis?.target ?? snapshot.recent
+                let feed = discovery.feed(owner: owner, closet: cachedUserFits, history: histories, shop: nil)
+                let related = topic.map { target in
+                    (feed.recent + feed.taste).contains { target.matches(.from($0.item)) }
+                } ?? false
+                StyleBriefingCard(snapshot: snapshot, analysis: analysis, related: related, open: onShop)
+            }
+        }
+    }
+    #endif
 
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
     @Query(sort: \UserFit.updatedAt, order: .reverse) private var cachedUserFits: [UserFit]
@@ -24,6 +44,9 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     closetDashboardSection
+                    #if FITMATCH_QA
+                    styleBriefing
+                    #endif
                     recentComparisonSection
                 }
                 .padding(.horizontal, 20)

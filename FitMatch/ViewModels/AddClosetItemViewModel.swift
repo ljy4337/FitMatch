@@ -50,6 +50,7 @@ final class AddClosetItemViewModel: ObservableObject {
     @Published var fitMemo = ""
     @Published var fitPreference: FitPreference = .regular
     @Published var satisfaction = 4
+    @Published var wearFeedback = FitMatchClosetWearFeedback()
     @Published var isRepresentative = false
     let isEditingExistingItem: Bool
 
@@ -145,6 +146,7 @@ final class AddClosetItemViewModel: ObservableObject {
         fitMemo = item.fitMemo
         fitPreference = item.fitPreference
         satisfaction = item.satisfaction
+        wearFeedback = item.wearFeedback
         isRepresentative = false
     }
 
@@ -373,6 +375,7 @@ final class AddClosetItemViewModel: ObservableObject {
             satisfaction: satisfaction,
             isRepresentative: false
         )
+        item.wearFeedback = wearFeedback
         item.genderCode = genderCode
         item.categoryCode = categoryCode
         item.detailCategoryCode = detailCategoryCode

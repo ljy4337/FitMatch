@@ -60,6 +60,7 @@ struct AddComparedProductToClosetSheet: View {
     @State private var selectedComparisonGroup: FitMatchComparisonGroup?
     @State private var didExplicitlyChangeComparisonGroup = false
     @State private var isSaving = false
+    @State private var wearFeedback = FitMatchClosetWearFeedback()
     @State private var submissionAction = FitMatchComparedProductClosetSubmissionAction()
     @State private var pendingServerSubmission:
         FitMatchComparedProductClosetRegistration.ServerFirstSubmission?
@@ -512,6 +513,9 @@ struct AddComparedProductToClosetSheet: View {
                 registrationInformationFields
             }
 
+            CardView(radius: 26, padding: 18) {
+                FitMatchWearFeedbackFields(feedback: $wearFeedback)
+            }
             selectedMeasurementSummary
         }
         .transition(.opacity.combined(with: .move(edge: .trailing)))
@@ -897,7 +901,8 @@ struct AddComparedProductToClosetSheet: View {
             didExplicitlyChangeClassification: didExplicitlyChangeClassification,
             didExplicitlyChangeAudience: didExplicitlyChangeAudience,
             didExplicitlySelectClosetClassification:
-                didExplicitlySelectClosetClassification
+                didExplicitlySelectClosetClassification,
+            wearFeedback: wearFeedback
         )
 
         if serverRegistrationContext != nil {

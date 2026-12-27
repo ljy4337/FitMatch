@@ -288,6 +288,9 @@ struct ContentView: View {
                     compareViewID: compareViewID,
                     closetViewID: closetViewID
                     )
+                    #if FITMATCH_QA
+                    .id(signedInUserID)
+                    #endif
                     .environment(\.fitMatchClosetSyncCoordinator, closetSync)
                     .environment(\.fitMatchComparisonSyncCoordinator, comparisonSync)
                     .environmentObject(authSession)
@@ -1104,6 +1107,10 @@ private struct ScreenshotMeasure: View {
 #endif
 
 private struct MainTabView: View {
+    #if FITMATCH_QA
+    @StateObject private var discovery = FitMatchDiscoveryModel()
+    @Environment(\.scenePhase) private var phase
+    #endif
     @Environment(\.modelContext) private var modelContext
     @Binding var selectedTab: AppTab
     let compareURL: String?
@@ -1122,6 +1129,16 @@ private struct MainTabView: View {
 
     var body: some View {
         currentTabContent
+        #if FITMATCH_QA
+        .environmentObject(discovery)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                discovery.refreshTime()
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
+        #endif
         .environmentObject(tabBarVisibilityController)
         .overlay(alignment: .bottom) {
             bottomNavigationOverlay
@@ -1245,7 +1262,8 @@ private struct MainTabView: View {
                         selectedTab = .my
                     },
                     onRecompare: presentHistoryRecompare,
-                    onLogout: onLogout
+                    onLogout: onLogout,
+                    onShop: { selectedTab = .recommend }
                 )
             }
         case .history:

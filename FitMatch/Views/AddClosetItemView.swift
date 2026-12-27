@@ -27,11 +27,13 @@ struct AddClosetItemView: View {
     @State private var saveFailureReason: String?
 
     let onSave: ((UserFit) -> Bool)?
-    let onSaveAsync: ((UserFit) async -> FitMatchClosetSyncCoordinator.ManualClosetEditSaveOutcome)?
+    let onSaveAsync: ((UserFit, FitMatchClosetWearFeedbackUpdate) async
+        -> FitMatchClosetSyncCoordinator.ManualClosetEditSaveOutcome)?
     let onSaved: ((UserFit) -> Void)?
     let onDelete: (() async -> Bool)?
     private let hasComparisonHistory: Bool
     private let isEditing: Bool
+    private let initialWearFeedback: FitMatchClosetWearFeedback
     private let presentationContext: AddClosetItemPresentationContext
     private let productImageURLString: String?
 
@@ -49,7 +51,8 @@ struct AddClosetItemView: View {
         hasComparisonHistory: Bool = false,
         onDelete: (() async -> Bool)? = nil,
         onSaved: ((UserFit) -> Void)? = nil,
-        onSaveAsync: ((UserFit) async -> FitMatchClosetSyncCoordinator.ManualClosetEditSaveOutcome)? = nil,
+        onSaveAsync: ((UserFit, FitMatchClosetWearFeedbackUpdate) async
+            -> FitMatchClosetSyncCoordinator.ManualClosetEditSaveOutcome)? = nil,
         onSave: ((UserFit) -> Bool)? = nil
     ) {
         _viewModel = StateObject(
@@ -65,6 +68,7 @@ struct AddClosetItemView: View {
             )
         )
         self.isEditing = item != nil
+        self.initialWearFeedback = item?.wearFeedback ?? .init()
         self.presentationContext = presentationContext
         self.productImageURLString = productImageURLString
         self.hasComparisonHistory = hasComparisonHistory
@@ -86,6 +90,9 @@ struct AddClosetItemView: View {
                     productInfoSection
                 }
                 measurementSection
+                CardView(radius: 26, padding: 18) {
+                    FitMatchWearFeedbackFields(feedback: $viewModel.wearFeedback)
+                }
                 deleteSection
             }
             .disabled(isSaving || pendingManualItem != nil)
@@ -419,7 +426,9 @@ struct AddClosetItemView: View {
                 isSaving = true
                 saveTask = Task { @MainActor in
                     defer { isSaving = false }
-                    let outcome = await onSaveAsync(draft)
+                    let outcome = await onSaveAsync(
+                        draft, draft.wearFeedback.changes(from: initialWearFeedback)
+                    )
                     guard !Task.isCancelled else { return }
                     switch outcome {
                     case .saved:

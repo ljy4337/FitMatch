@@ -1,5 +1,11 @@
 # 추천과 비교 상세의 공용 AI 설정
 
+**QA24 · 사이즈 설명** [기기 내 옷장 분석](QA24.md)을 우선 시도한다. 기존 외부 garment_context는 기기 분석이 불가능할 때만 공개 상품으로 요청한다. 쇼핑 탭과 서버의 모델 설정은 유지한다.
+
+**2026-12-26 QA v8** · FitMatch 개발 프로젝트의 fitmatch-advice에서 OpenAI 기본값을 gpt-6-luna로 변경했다. 서버에 모델을 명시하면 그 값이 우선한다. [비교와 검증](AI_QA.md)을 참고한다. 운영 설정과 별도 AI 실험 함수는 유지한다.
+
+**2026-12-23 QA 갱신** · [AI 전수 조사·추천 계산·운영자 점검](AI_QA.md) 및 [프롬프트 목록](AI_QA_PROMPTS.md)을 우선한다. 아래 이전 빌드의 동일 배포 설명과 3개 선택 버튼은 현행 QA에 해당하지 않는다. 개발 v4는 공개 상품 스타일과 진단을 지원하고, 운영 v2는 기존 비교와 이전 추천만 지원한다.
+
 2026-12-23 · 1.2(15) 이후 개발 작업본 · 개발 서버 FitMatch
 
 ## 두 기능을 함께 바꾸는 방법
@@ -8,7 +14,7 @@
 
 | 키 형식 | 공급사 | 기본 모델 |
 |---|---|---|
-| sk-proj- 또는 sk-svcacct- | OpenAI | gpt-5.4-mini |
+| sk-proj- 또는 sk-svcacct- | OpenAI | QA v8 gpt-6-luna · 기존 기본값 gpt-5.4-mini |
 | AIza 또는 AQ. | Google | gemini-4-neon |
 | sk-ant-api | Anthropic | claude-haiku-4-5 |
 

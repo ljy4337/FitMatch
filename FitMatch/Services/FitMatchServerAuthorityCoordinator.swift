@@ -338,6 +338,7 @@ nonisolated struct FitMatchServerReferenceSelectionPlan: Equatable, Sendable {
     let targetComparisonGroup: VNextComparisonGroupDTO?
     /// Nil means this plan was not accompanied by a verified Closet receipt.
     let serverClosetItemCount: Int?
+    let targetVariantID: UUID?
 
     init(
         target: FitMatchServerProductAuthority,
@@ -346,7 +347,8 @@ nonisolated struct FitMatchServerReferenceSelectionPlan: Equatable, Sendable {
         blockedCandidates: [FitMatchServerReferenceSelectionCandidate],
         targetComparisonGroupCode: String? = nil,
         targetComparisonGroup: VNextComparisonGroupDTO? = nil,
-        serverClosetItemCount: Int? = nil
+        serverClosetItemCount: Int? = nil,
+        targetVariantID: UUID? = nil
     ) {
         self.target = target
         self.status = status
@@ -354,6 +356,7 @@ nonisolated struct FitMatchServerReferenceSelectionPlan: Equatable, Sendable {
         self.blockedCandidates = blockedCandidates
         self.targetComparisonGroup = targetComparisonGroup
         self.serverClosetItemCount = serverClosetItemCount
+        self.targetVariantID = targetVariantID
         self.targetComparisonGroupCode = targetComparisonGroupCode
             ?? targetComparisonGroup?.groupCode
             ?? target.runtime.vnext?.comparisonGroup?.groupCode
@@ -1539,7 +1542,8 @@ actor FitMatchServerAuthorityCoordinator {
                 blockedCandidates: blocked,
                 targetComparisonGroupCode: targetComparisonGroupCode,
                 targetComparisonGroup: responseGroup,
-                serverClosetItemCount: closet.items.count
+                serverClosetItemCount: closet.items.count,
+                targetVariantID: targetVariantID
             )
         } else {
             guard requestedComparisonGroupCode == nil else {
