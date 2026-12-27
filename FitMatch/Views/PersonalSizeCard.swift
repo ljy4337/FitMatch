@@ -129,7 +129,7 @@ struct PersonalSizePresentation {
                 return "내 옷장에서 ‘\(garment.caption)’ 한 벌을 찾았어요. 착용감을 알려주시면 다시 계산해요."
             }
             return "비교할 옷의 착용감을 확인해 주세요."
-        case .missingCore: return "같은 기준으로 잰 치수가 부족해요. 아래에서 필요한 실측을 확인하고 내 옷 정보를 보완해 주세요."
+        case .missingCore: return "상품과 내 옷에서 같은 기준으로 비교할 치수가 부족해요. 쇼핑몰 사이즈표와 내 옷의 측정 방법을 함께 확인해 주세요."
         case .noGarments: return "같은 종류의 옷을 등록하면 실측을 비교할 수 있어요."
         case .largeDifference:
             if let nearest = snapshot.results.first(where: { $0.ranking == 1 }),

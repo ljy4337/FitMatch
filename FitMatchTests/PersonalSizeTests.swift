@@ -171,6 +171,9 @@ final class PersonalSizeTests: XCTestCase {
         let missing = PersonalSizePresentation(snapshot: try snapshot("missing_core"))
         XCTAssertEqual(missing.title, "비교할 실측이 부족해요")
         XCTAssertEqual(missing.nextAction, .checkMeasurements)
+        XCTAssertTrue(missing.explanation.contains("쇼핑몰 사이즈표"))
+        XCTAssertTrue(missing.explanation.contains("내 옷의 측정 방법"))
+        XCTAssertFalse(missing.explanation.contains("내 옷 정보를 보완"))
         XCTAssertEqual(missing.requirement, "같은 기준의 가슴 실측과 기장이 필요해요.")
     }
 
