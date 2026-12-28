@@ -184,6 +184,13 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
 
         let garment = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "기존 상의")).firstMatch
         XCTAssertTrue(garment.waitForExistence(timeout: 5))
+        garment.tap()
+        let detail = app.navigationBars["내 옷 정보"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.buttons["편집"].exists)
+        detail.buttons.firstMatch.tap()
+        XCTAssertTrue(garment.waitForExistence(timeout: 5))
+
         garment.press(forDuration: 0.8)
         XCTAssertTrue(app.staticTexts["1개 선택"].waitForExistence(timeout: 4))
         app.buttons["삭제"].firstMatch.tap()

@@ -400,15 +400,15 @@ struct MyClosetView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .highPriorityGesture(
-                LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
-                    .exclusively(before: TapGesture())
+                TapGesture()
+                    .exclusively(before: LongPressGesture(minimumDuration: 0.45, maximumDistance: 12))
                     .onEnded { gesture in
                         switch gesture {
                         case .first:
-                            if !selection.active { selection.toggle(item.id) }
-                        case .second:
                             if selection.active { selection.toggle(item.id) }
                             else { selectedClosetItemID = item.id }
+                        case .second:
+                            if !selection.active { selection.toggle(item.id) }
                         }
                     }
             )
