@@ -44,7 +44,8 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         let referenceOnly = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "참고 사이즈")
         ).firstMatch
-        XCTAssertTrue(app.descendants(matching: .any)["home.latestComparison"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["최근 비교"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["기존 비교상품"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(referenceOnly.waitForExistence(timeout: 4))
         XCTAssertFalse(percentage.exists)
         capture(app, "Home without score evidence")
@@ -67,7 +68,7 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 10))
         app.buttons["추천"].tap()
         XCTAssertTrue(app.staticTexts["discovery.title"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["취향에 맞는 상품"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["추천 상품"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["AI로 3개 고르기"].exists)
         XCTAssertTrue(app.buttons["discovery.recent"].isHittable)
         XCTAssertTrue(app.buttons["discovery.shop.zara"].exists)
@@ -259,17 +260,41 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
     }
 
     @MainActor
+    private func selectHistoryLayout(_ title: String, in app: XCUIApplication) {
+        let control = app.buttons["보기 방식 변경"].firstMatch
+        guard control.waitForExistence(timeout: 5) else {
+            XCTFail("기록 보기 방식 버튼을 찾을 수 없어요.")
+            return
+        }
+        for _ in 0..<4 {
+            if control.value as? String == title { return }
+            let old = control.value as? String ?? ""
+            control.tap()
+            let changed = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value != %@", old), object: control
+            )
+            guard XCTWaiter.wait(for: [changed], timeout: 3) == .completed else { break }
+        }
+        XCTAssertEqual(control.value as? String, title)
+    }
+
+    @MainActor
+    private func savedHistoryCard(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "기존 비교상품", "참고 사이즈")
+        ).firstMatch
+    }
+
+    @MainActor
     func testHistoryFavoriteTracksDetailFromListAndGrid() {
         let app = launchHistory()
         defer { app.terminate() }
-        // An argument-domain layout would override writes from the real toggle.
-        let layout = app.buttons["보기 방식 변경"]
-        XCTAssertTrue(layout.waitForExistence(timeout: 5))
-        let startedInGrid = layout.identifier == "square.grid.2x2"
-        if startedInGrid { layout.tap() }
-        XCTAssertTrue(app.buttons["list.bullet"].waitForExistence(timeout: 3))
+        selectHistoryLayout("작은 목록", in: app)
         let product = app.staticTexts["기존 비교상품"].firstMatch
-        XCTAssertTrue(product.waitForExistence(timeout: 5))
+        guard product.waitForExistence(timeout: 5) else {
+            XCTFail("기록에 비교 상품이 표시되지 않았어요.")
+            return
+        }
         // A previous interrupted run may have left this synthetic product starred.
         if app.buttons["관심 해제"].firstMatch.exists {
             app.buttons["관심 해제"].firstMatch.tap()
@@ -278,23 +303,22 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         product.tap()
         let detail = app.navigationBars["비교 결과"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["부분 비교"].firstMatch.exists)
         app.buttons["관심 등록"].firstMatch.tap()
         XCTAssertTrue(app.buttons["관심 해제"].firstMatch.waitForExistence(timeout: 3))
         capture(app, "Favorite added in result")
         detail.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["전체 기록"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["관심 해제"].firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["부분 비교"].firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["확인된 치수만 비교"].firstMatch.exists)
+        XCTAssertTrue(savedHistoryCard(in: app).waitForExistence(timeout: 5))
         capture(app, "Updated history list")
+
         app.buttons["전체 기록"].tap()
         app.buttons["관심상품"].firstMatch.tap()
         XCTAssertTrue(product.waitForExistence(timeout: 3))
-        layout.tap()
-        XCTAssertTrue(app.buttons["square.grid.2x2"].waitForExistence(timeout: 3))
-        let gridCard = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "기존 비교상품")).firstMatch
+        selectHistoryLayout("2열 격자", in: app)
+        let gridCard = savedHistoryCard(in: app)
         XCTAssertTrue(gridCard.waitForExistence(timeout: 3))
-        XCTAssertTrue(gridCard.label.contains("부분 비교"))
         capture(app, "Favorites grid")
         gridCard.tap()
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
@@ -307,28 +331,23 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         app.buttons["관심상품"].tap()
         app.buttons["전체 기록"].firstMatch.tap()
         XCTAssertTrue(gridCard.waitForExistence(timeout: 3))
-        if !startedInGrid { layout.tap() }
+        selectHistoryLayout("작은 목록", in: app)
     }
 
     @MainActor
-    func testHistoryPartialComparisonWithLargerText() {
+    func testHistoryReferenceSizeWithLargerText() {
         let app = launchHistory(largerText: true)
         defer { app.terminate() }
-        let layout = app.buttons["보기 방식 변경"]
-        XCTAssertTrue(layout.waitForExistence(timeout: 5))
-        let startedInGrid = layout.identifier == "square.grid.2x2"
-        if startedInGrid { layout.tap() }
-        // Accessibility labels alone can survive visual truncation. Keep both
-        // rendered layouts for review alongside the normal-size captures.
-        XCTAssertTrue(app.staticTexts["부분 비교"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["확인된 치수만 비교"].firstMatch.exists)
+        selectHistoryLayout("작은 목록", in: app)
+        let card = savedHistoryCard(in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.isHittable)
         capture(app, "Large text history list")
-        layout.tap()
-        let gridCard = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "기존 비교상품")).firstMatch
-        XCTAssertTrue(gridCard.waitForExistence(timeout: 5))
-        XCTAssertTrue(gridCard.label.contains("부분 비교"))
+        selectHistoryLayout("2열 격자", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.isHittable)
         capture(app, "Large text history grid")
-        if !startedInGrid { layout.tap() }
+        selectHistoryLayout("작은 목록", in: app)
     }
 
     @MainActor

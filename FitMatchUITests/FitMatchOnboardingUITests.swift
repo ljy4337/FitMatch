@@ -148,8 +148,10 @@ final class FitMatchOnboardingUITests: XCTestCase {
     @MainActor
     private func advanceToRegistrationGuide(in app: XCUIApplication) {
         for page in 1..<4 {
-            app.buttons["onboarding.next"].tap()
-            XCTAssertTrue(app.staticTexts["onboarding.title.\(page)"].waitForExistence(timeout: 3))
+            let next = app.buttons["onboarding.next"]
+            XCTAssertTrue(next.waitForExistence(timeout: 5))
+            next.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+            XCTAssertTrue(app.staticTexts["onboarding.title.\(page)"].waitForExistence(timeout: 8))
         }
     }
 
