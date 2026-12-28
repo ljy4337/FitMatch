@@ -26,6 +26,10 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
         let sizeId: UUID
         let code, basis, unit, mode: String
         let owned, target, weight: Double
+        #if FITMATCH_QA
+        let sourcePolicy, sourceMethod, rawCode, ownedSchema, targetSchema: String?
+        let policyCode, policyVersion, policyChecksum: String?
+        #endif
     }
 
     struct Metric: Decodable, Identifiable {
@@ -120,6 +124,36 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
             abs(metric.delta) <= 2 * metric.step && (!widths.contains(metric.code) || !metric.warning)
         }
     }
+    #if FITMATCH_QA
+    struct WidthHint: Decodable {
+        let method, code, basis: String
+        let sizeId: UUID
+        let center, target, delta, step: Double
+        let itemIds: [UUID]
+        let missing: [String]
+        let cautionCode: String?
+        let cautionDelta: Double?
+    }
+    let source, sourcePolicy: String?
+    let widthHint: WidthHint?
+    struct DenimReference: Decodable {
+        let method: String
+        let sizeId, itemId: UUID
+        let waistDelta, hipDelta, lengthDelta: Double
+    }
+    let denimReference: DenimReference?
+
+    var verifiedDenimReference: (DenimReference, Garment, Size)? {
+        guard status == .missingCore, source == "eight_seconds", groupCode == "C",
+              let advice = denimReference, advice.method == "ssf-denim-reference-v1",
+              garments.count == 1, let garment = garments.first, garment.id == advice.itemId,
+              garment.comfort == nil || garment.comfort == .good,
+              let size = sizes.first(where: { $0.id == advice.sizeId }),
+              abs(advice.waistDelta) <= 3, abs(advice.hipDelta) <= 3, abs(advice.lengthDelta) <= 8
+        else { return nil }
+        return (advice, garment, size)
+    }
+    #endif
     let sensitivity: Sensitivity?
     let requestedGroup: String?
     let ownerId, requestId, productId, variantId: UUID
@@ -357,9 +391,20 @@ enum PersonalSizeService {
               variants.count == 1, let runtime = variants.first else { throw Failure.invalid }
         let params = Request(p_request_id: request, p_product_id: plan.target.productID,
                              p_variant_id: variant, p_requested_group: requestedGroup)
-        let data = try await fetch("fitmatch_personal_size_v2", owner: owner, params: params)
+        #if FITMATCH_QA
+        let rpc = plan.target.runtime.vnext?.product?.sourceCode == "eight_seconds"
+            ? "fitmatch_personal_size_v4" : "fitmatch_personal_size_v2"
+        #else
+        let rpc = "fitmatch_personal_size_v2"
+        #endif
+        let data = try await fetch(rpc, owner: owner, params: params)
         let snapshot = try decode(PersonalSizeSnapshot.self, data: data)
         try snapshot.validate(owner: owner)
+        #if FITMATCH_QA
+        if snapshot.denimReference != nil, snapshot.verifiedDenimReference == nil {
+            throw Failure.invalid
+        }
+        #endif
         guard snapshot.requestId == request, snapshot.productId == plan.target.productID,
               snapshot.variantId == variant, snapshot.groupCode == group,
               snapshot.sizes.count == runtime.sizes.count,
@@ -370,24 +415,51 @@ enum PersonalSizeService {
         else { throw Failure.invalid }
         // Only a fresh run is bound to this session's approved preview. History
         // must remain readable when the closet or the retailer's table changes.
-        for garment in snapshot.citedGarments {
-            guard let preview = plan.candidates.first(where: { $0.closetItemID == garment.id })?.comparisonPreview,
-                  preview.allowed, preview.referenceClosetItemID == garment.id,
-                  preview.targetProductID == snapshot.productId, preview.targetVariantID == variant
-            else { throw Failure.invalid }
+        try validatePreviews(snapshot, source: plan.target.runtime.vnext?.product?.sourceCode) { id in
+            plan.candidates.first(where: { $0.closetItemID == id })?.comparisonPreview
+        }
+        return snapshot
+    }
+
+    static func validatePreviews(_ snapshot: PersonalSizeSnapshot, source: String?,
+                                 lookup: (UUID) -> VNextEligibleCandidateSizesDTO?) throws {
+        var ids = Set(snapshot.citedGarments.map(\.id))
+        #if FITMATCH_QA
+        // QA shopping advice can read previously uncited partial and directional
+        // facts. Recheck their live previews too, without widening history rights.
+        if !snapshot.status.offersSize {
+            ids.formUnion(snapshot.garments.filter { !$0.measurements.isEmpty }.map(\.id))
+        }
+        if let hint = snapshot.validatedHint {
+            guard source == "eight_seconds" else { throw Failure.invalid }
+            ids.formUnion(hint.itemIds)
+        }
+        #endif
+        for garment in snapshot.garments where ids.contains(garment.id) {
+            guard let preview = lookup(garment.id), preview.allowed,
+                  preview.referenceClosetItemID == garment.id, preview.targetProductID == snapshot.productId,
+                  preview.targetVariantID == snapshot.variantId else { throw Failure.invalid }
             for fact in garment.measurements {
                 guard preview.authorizedCandidateProductSizeIDs.contains(fact.sizeId),
                       let row = preview.candidates.first(where: { $0.productSizeID == fact.sizeId }),
-                      row.authorization.allowed,
-                      !row.authorization.excludedMeasurementCodes.contains(fact.code),
-                      row.comparisonMeasurements.contains(where: {
-                          $0.measurementCode == fact.code && $0.basisCode == fact.basis
-                              && $0.unitCode.lowercased() == fact.unit && $0.weight == fact.weight
-                              && $0.referenceValue == fact.owned && $0.targetValue == fact.target
-                      }) else { throw Failure.invalid }
+                      row.authorization.allowed, !row.authorization.excludedMeasurementCodes.contains(fact.code)
+                else { throw Failure.invalid }
+                #if FITMATCH_QA
+                // Only the personal RPC can certify a same-ruler length. It is
+                // never added to the independent direct-comparison preview.
+                if fact.sourcePolicy != nil {
+                    guard source == "eight_seconds", snapshot.validatesLength(fact, in: garment, row: row)
+                    else { throw Failure.invalid }
+                    continue
+                }
+                #endif
+                guard row.comparisonMeasurements.contains(where: {
+                    $0.measurementCode == fact.code && $0.basisCode == fact.basis
+                        && $0.unitCode.lowercased() == fact.unit && $0.weight == fact.weight
+                        && $0.referenceValue == fact.owned && $0.targetValue == fact.target
+                }) else { throw Failure.invalid }
             }
         }
-        return snapshot
     }
 
     static func history(owner: UUID, offset: Int) async throws -> [PersonalSizeSnapshot] {
@@ -400,6 +472,15 @@ enum PersonalSizeService {
         return page
     }
 
+    static let historyHiddenNotification = Notification.Name("FitMatch.personalSizeHistoryHidden")
+
+    static func hideHistory(owner: UUID, requestID: UUID) async throws {
+        let data = try await fetch(
+            "fitmatch_personal_size_hide_history_v1", owner: owner, params: ["p_request_id": requestID]
+        )
+        guard try decode(UUID?.self, data: data) == requestID else { throw Failure.invalid }
+    }
+
     private static func fetch<T: Encodable & Sendable>(_ name: String, owner: UUID, params: T) async throws -> Data {
         guard let client = FitMatchSupabaseClientProvider.shared,
               try await client.auth.session.user.id == owner else { throw Failure.signedOut }
@@ -410,3 +491,113 @@ enum PersonalSizeService {
         return response.data
     }
 }
+
+#if FITMATCH_QA
+extension PersonalSizeSnapshot {
+    fileprivate func validatesLength(_ fact: Evidence, in garment: Garment, row: VNextAuthorizedCandidateDTO) -> Bool {
+        let auth = row.authorization
+        let lengths = garment.measurements.filter { $0.code == "source_total_length" }
+        func isTable(_ value: String?) -> Bool {
+            value?.range(of: #"^fitmatch-observed-table-v1:[a-f0-9]{64}$"#, options: .regularExpression) != nil
+        }
+        guard source == "eight_seconds", requestedGroup == nil,
+              sourcePolicy == "ssf-ruler-v1", fact.sourcePolicy == sourcePolicy,
+              fact.code == "source_total_length", fact.mode == "SOURCE_NATIVE_OVERRIDE",
+              fact.basis == "source_defined_total_length", fact.unit == "cm",
+              fact.rawCode == (groupCode == "D" ? "옷길이(아웃심)" : "옷길이"),
+              let method = fact.sourceMethod, method.hasPrefix("eight_seconds:realSize:"), method.hasSuffix(".png"),
+              isTable(fact.ownedSchema), isTable(fact.targetSchema),
+              fact.owned > 0, fact.target > 0, fact.weight > 0,
+              let policy = fact.policyCode, !policy.isEmpty, policy == auth.policyCode,
+              let version = fact.policyVersion, !version.isEmpty, version == auth.policyVersion,
+              let checksum = fact.policyChecksum, !checksum.isEmpty, checksum == auth.policyChecksum,
+              !row.comparisonMeasurements.contains(where: { $0.measurementCode == fact.code }),
+              sizes.contains(where: { $0.id == fact.sizeId && $0.label == row.sizeLabel }),
+              lengths.count == sizes.count, Set(lengths.map(\.sizeId)) == Set(sizes.map(\.id)),
+              lengths.allSatisfy({ $0.sourcePolicy == sourcePolicy && $0.sourceMethod == method &&
+                  $0.ownedSchema == fact.ownedSchema && $0.owned == fact.owned && $0.weight == fact.weight }),
+              garment.measurements.contains(where: { $0.sizeId == fact.sizeId && $0.mode == "CANONICAL" &&
+                  $0.policyCode == policy && $0.policyVersion == version && $0.policyChecksum == checksum })
+        else { return false }
+        return true
+    }
+
+    /// A direction for one measured body region, never a purchase selection.
+    /// The RPC owns the decision. Reject a stale, tied or inconsistent hint
+    /// without losing the ordinary comparison and recovery actions.
+    var validatedHint: WidthHint? {
+        guard let hint = widthHint, hint.method == "ssf-width-v1",
+              source == "eight_seconds", status == .missingCore, selectedSizeId == nil,
+              sizes.count > 1, usedIds.isEmpty, results.isEmpty, !hint.itemIds.isEmpty,
+              Set(hint.itemIds).count == hint.itemIds.count else { return nil }
+        let good = garments.filter { $0.comfort == .good }
+        let items = good.isEmpty ? garments.filter { $0.comfort == nil } : good
+        guard Set(items.map(\.id)) == Set(hint.itemIds), Set(items.map(\.fit)).count == 1,
+              items.allSatisfy({ item in excluded.contains { $0.id == item.id && $0.reason == "missing_core" } })
+        else { return nil }
+
+        struct Axis {
+            let center: Double
+            let spread: Double
+            let step: Double
+            let targets: [UUID: Double]
+        }
+        func axis(_ code: String) -> Axis? {
+            var targets = [UUID: Double]()
+            var owned = [Double]()
+            var common: Evidence?
+            for item in items {
+                let rows = item.measurements.filter { $0.code == code }
+                guard rows.count == sizes.count, let first = rows.first,
+                      Set(rows.map(\.sizeId)) == Set(sizes.map(\.id)) else { return nil }
+                if common == nil { common = first }
+                for row in rows {
+                    guard row.owned == first.owned, row.owned > 0, row.target > 0, row.unit == "cm",
+                          row.weight > 0, row.weight == common?.weight, row.basis == common?.basis,
+                          !row.basis.isEmpty, row.mode == (code == "source_total_length" ? "SOURCE_NATIVE_OVERRIDE" : "CANONICAL"),
+                          code != hint.code || row.basis == hint.basis,
+                          targets[row.sizeId] == nil || targets[row.sizeId] == row.target else { return nil }
+                    targets[row.sizeId] = row.target
+                }
+                owned.append(first.owned)
+            }
+            func median(_ data: [Double]) -> Double {
+                let sorted = data.sorted()
+                return (sorted[sorted.count / 2] + sorted[(sorted.count - 1) / 2]) / 2
+            }
+            let values = targets.values.sorted()
+            let gaps = zip(values.dropFirst(), values).map { $0 - $1 }.filter { $0 > 0 }
+            guard let low = owned.min(), let high = owned.max() else { return nil }
+            return Axis(center: median(owned), spread: high - low,
+                        step: gaps.isEmpty ? 2 : max(2, median(gaps)), targets: targets)
+        }
+
+        let waist = axis("waist_circumference"), hip = axis("hip_circumference")
+        let primary: String
+        var missing = [String]()
+        if axis("source_total_length") == nil && axis("outseam") == nil { missing.append("length") }
+        switch groupCode {
+        case "A","B","E":
+            primary = "chest_circumference"
+            if groupCode == "E" && waist == nil && hip == nil { missing.append("waist_or_hip") }
+        case "C","D":
+            primary = waist == nil ? "hip_circumference" : "waist_circumference"
+            if waist == nil { missing.append("waist") }
+            if hip == nil { missing.append("hip") }
+        default: return nil
+        }
+        guard !missing.isEmpty, hint.missing == missing, hint.code == primary, hint.basis == "garment_" + primary,
+              let main = axis(primary), main.spread <= main.step + 1e-8,
+              abs(main.step - hint.step) < 1e-8, abs(main.center - hint.center) < 1e-8,
+              main.targets[hint.sizeId] == hint.target, abs(hint.target - hint.center - hint.delta) < 1e-8,
+              main.targets.allSatisfy({ $0.key == hint.sizeId || abs($0.value - main.center) > abs(hint.delta) + 1e-8 })
+        else { return nil }
+        if let code = hint.cautionCode {
+            guard code != primary, let risk = axis(code), let target = risk.targets[hint.sizeId],
+                  let delta = hint.cautionDelta, abs(target - risk.center - delta) < 1e-8, abs(delta) > risk.step
+            else { return nil }
+        } else if hint.cautionDelta != nil { return nil }
+        return hint
+    }
+}
+#endif

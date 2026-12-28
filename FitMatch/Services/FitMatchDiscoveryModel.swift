@@ -157,7 +157,52 @@ final class FitMatchDiscoveryModel: ObservableObject {
     @Published private(set) var didFail = false
     @Published private var openedOffer: FitMatchDiscovery.Item?
 
+    @Published private(set) var watched: [String: FitMatchOfferWatch.Record] = [:]
+    private var watchOwner: UUID?
+    private let watch = FitMatchOfferWatch()
     private var styleCheckDate: Date?
+
+    func bindSavedOffers(owner: UUID?) {
+        if owner != watchOwner { watched = [:] }
+        watchOwner = owner
+        guard let owner else { return }
+        let next = watch.update(items, favorites: FavoriteProductStore.shared.urls, owner: owner)
+        if next != watched { watched = next }
+    }
+
+    func markOfferRead(_ item: FitMatchDiscovery.Item, owner: UUID) {
+        guard owner == watchOwner, watched[item.url.absoluteString]?.unread != nil else { return }
+        watched = watch.update([item], favorites: FavoriteProductStore.shared.urls, owner: owner, read: item.url)
+    }
+
+    func currentNotices(now: Date = .now) -> [String: FitMatchOfferWatch.Change] {
+        var result: [String: FitMatchOfferWatch.Change] = [:]
+        for item in items {
+            let url = item.url.absoluteString
+            let fresh = item.commerce(at: now)
+            guard let notice = watched[url]?.unread, fresh.stock == .inStock,
+                  notice.reduction == nil || fresh.price == notice.price else { continue }
+            result[url] = notice
+        }
+        return result
+    }
+
+    func savedOffers(shop: FitMatchDiscovery.Shop?, now: Date = .now) -> [FitMatchDiscovery.Pick] {
+        let favorites = FavoriteProductStore.shared
+        let notices = currentNotices(now: now)
+        return items.filter {
+            (shop == nil || $0.shop == shop) && favorites.isFavorite($0.url.absoluteString)
+        }.sorted {
+            let lhs = notices[$0.url.absoluteString]?.date
+            let rhs = notices[$1.url.absoluteString]?.date
+            if lhs != rhs { return (lhs ?? .distantPast) > (rhs ?? .distantPast) }
+            return (favorites.savedAt($0.url.absoluteString) ?? .distantPast) >
+                   (favorites.savedAt($1.url.absoluteString) ?? .distantPast)
+        }.map { item in
+            let url = item.url.absoluteString
+            return .init(item: item.commerce(at: now), reason: notices[url]?.message)
+        }
+    }
     private var offerRefresh: Task<Void, Never>?
     private var recentObserver: AnyCancellable?
     private let store: FitMatchDiscoveryRecentStore
@@ -219,8 +264,13 @@ final class FitMatchDiscoveryModel: ObservableObject {
             self?.objectWillChange.send()
         }
         #endif
-        favoriteObserver = FavoriteProductStore.shared.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
+        favoriteObserver = FavoriteProductStore.shared.$urls.dropFirst().sink { [weak self] urls in
+            guard let self else { return }
+            self.objectWillChange.send()
+            // Published sends before assignment; use this selection, not the previous value.
+            if let owner = self.watchOwner {
+                self.watched = self.watch.update(self.items, favorites: urls, owner: owner)
+            }
         }
     }
 
@@ -235,6 +285,9 @@ final class FitMatchDiscoveryModel: ObservableObject {
         }
         guard items[index] != loaded else { return }
         items[index] = loaded
+        if let owner = watchOwner, FavoriteProductStore.shared.isFavorite(loaded.url.absoluteString) {
+            watched = watch.update([loaded], favorites: FavoriteProductStore.shared.urls, owner: owner)
+        }
     }
 
     func refreshOffers(force: Bool = false) async {
@@ -252,7 +305,10 @@ final class FitMatchDiscoveryModel: ObservableObject {
             return !(0..<300).contains(Date.now.timeIntervalSince(date))
         }
         guard force || needsRefresh else { return }
-        let current = items
+        // Process the saved options first in each store's serial queue.
+        let favorites = FavoriteProductStore.shared.urls
+        let current = items.filter { favorites.contains($0.url.absoluteString) }
+            + items.filter { !favorites.contains($0.url.absoluteString) }
         let task = Task { @MainActor [weak self] in
             await FitMatchDiscoveryCatalog.refresh(current, force: force) { [weak self] loaded in
                 guard !Task.isCancelled else { return }

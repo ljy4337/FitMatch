@@ -143,5 +143,68 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
         XCTAssertTrue(element("fitmatch-wear-item").waitForExistence(timeout: 6))
         capture("qa22-edit")
     }
+
+    @MainActor
+    func testCollectionLayoutsAndDeletionConfirmation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-fitmatchUITesting", "-fitmatchUITestOwnedHistory",
+            "-fitmatchScopedScoreFixture", "-FitMatch.hasCompletedOnboarding", "YES"
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        let homeAnalysis = app.buttons["qa.style.home"].firstMatch
+        XCTAssertTrue(homeAnalysis.waitForExistence(timeout: 25))
+        let closet = app.buttons["내 옷장"].firstMatch
+        XCTAssertTrue(closet.waitForExistence(timeout: 10))
+        closet.tap()
+        let layout = app.buttons["보기 방식 변경"].firstMatch
+        if !layout.waitForExistence(timeout: 4) { closet.tap() }
+        XCTAssertTrue(layout.waitForExistence(timeout: 8))
+        let cycle = ["작은 목록", "큰 목록", "2열 격자", "3열 격자"]
+        func verifyLayoutCycle() throws {
+            let initial = try XCTUnwrap(cycle.firstIndex(of: layout.value as? String ?? ""))
+            for offset in 1...cycle.count {
+                layout.tap()
+                let expected = cycle[(initial + offset) % cycle.count]
+                let changed = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value == %@", expected),
+                    object: layout
+                )
+                XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 4), .completed)
+            }
+            for _ in 0..<cycle.count where layout.value as? String != cycle[0] {
+                layout.tap()
+            }
+            XCTAssertEqual(layout.value as? String, cycle[0])
+        }
+        try verifyLayoutCycle()
+
+        let garment = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "기존 상의")).firstMatch
+        XCTAssertTrue(garment.waitForExistence(timeout: 5))
+        garment.press(forDuration: 0.8)
+        XCTAssertTrue(app.staticTexts["1개 선택"].waitForExistence(timeout: 4))
+        app.buttons["삭제"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "직접 비교한 기록")).firstMatch.exists)
+        app.alerts.buttons["취소"].tap()
+        app.buttons["취소"].firstMatch.tap()
+
+        app.buttons["기록"].firstMatch.tap()
+        XCTAssertTrue(layout.waitForExistence(timeout: 5))
+        try verifyLayoutCycle()
+        let history = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "기존 비교상품")).firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 6))
+        history.swipeLeft()
+        let delete = app.buttons["삭제"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 4))
+        delete.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        app.alerts.buttons["취소"].tap()
+        XCTAssertTrue(history.exists)
+    }
+
 }
 #endif

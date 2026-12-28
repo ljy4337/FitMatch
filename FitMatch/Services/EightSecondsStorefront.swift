@@ -261,8 +261,15 @@ nonisolated enum EightSecondsStorefront {
         guard chartRoots.count == 1, let root = chartRoots.first,
               try root.attr("id") == "data_ruler_" + id else { throw Failure.unverifiedSizeChart }
         let tables = try root.select(".size-chart .chart-table table.tbl_info").array()
-        guard tables.count == 1, let table = tables.first,
-              try table.parent()?.select(".chart-unit").text() == "(단위: cm)" else {
+        guard tables.count == 1, let table = tables.first, let parent = table.parent() else {
+            throw Failure.unverifiedSizeChart
+        }
+        // SSF also publishes the same chart inside a rich-text figure. The
+        // unit belongs to this chart's header, never to another chart on the page.
+        let container = parent.tagName() == "figure" && parent.hasClass("table") ? parent.parent() : parent
+        guard let container, container.hasClass("chart-table"),
+              try container.select(".chart-unit").size() == 1,
+              try container.select(".chart-header > .chart-unit").text() == "(단위: cm)" else {
             throw Failure.unverifiedSizeChart
         }
 

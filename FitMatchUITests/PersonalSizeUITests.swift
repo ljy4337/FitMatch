@@ -1,6 +1,71 @@
 import XCTest
 
 final class PersonalSizeUITests: XCTestCase {
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testDifferentFitsAskOnceThenAlwaysShowOneSize() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.ljy4337.fitmatch.qa")
+        app.launchArguments = ["-fitmatchUITesting", "-fitmatchUITestOwnedHistory", "-qaPurchasePreview",
+                               "-FitMatch.hasCompletedOnboarding", "YES"]
+        let small = UUID().uuidString, large = UUID().uuidString
+        let a = UUID().uuidString, b = UUID().uuidString
+        func facts(_ width: Int, _ length: Int) -> String {
+            """
+            [{"code":"chest_width","unit":"cm","basis":"chest_pit_to_pit","mode":"CANONICAL","weight":1.5,"target":52,"owned":\(width),"size_id":"\(small)"},
+             {"code":"back_length","unit":"cm","basis":"back_neck_to_hem","mode":"CANONICAL","weight":0.8,"target":68,"owned":\(length),"size_id":"\(small)"},
+             {"code":"chest_width","unit":"cm","basis":"chest_pit_to_pit","mode":"CANONICAL","weight":1.5,"target":60,"owned":\(width),"size_id":"\(large)"},
+             {"code":"back_length","unit":"cm","basis":"back_neck_to_hem","mode":"CANONICAL","weight":0.8,"target":72,"owned":\(length),"size_id":"\(large)"}]
+            """
+        }
+        app.launchEnvironment["FITMATCH_UI_TEST_PERSONAL_SIZE_HISTORY"] = """
+        [{"owner_id":"UI_TEST_OWNER","request_id":"\(UUID())","product_id":"\(UUID())",
+          "variant_id":"\(UUID())","product_name":"코튼 오버셔츠","group_code":"A",
+          "policy":"personal-size-v1","created_at":"2026-12-28",
+          "sizes":[{"id":"\(small)","label":"M"},{"id":"\(large)","label":"XL"}],
+          "status":"mixed_fit","used_ids":["\(a)","\(b)"],"excluded":[],"results":[],
+          "garments":[{"id":"\(a)","name":"린넨 셔츠","size":"M","fit":"regular","comfort":"good","measurements":\(facts(52,68))},
+                      {"id":"\(b)","name":"코튼 셔츠","size":"XL","fit":"over","comfort":"good","measurements":\(facts(60,72))}]}]
+        """
+        app.launch()
+        defer { app.terminate() }
+        func tap(_ button: XCUIElement) {
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            button.tap()
+        }
+        // Wait for the home content as well as the in-memory session.
+        // A tab can exist in the hierarchy while the initial splash is covering it.
+        let home = app.buttons["새 작업"]
+        XCTAssertTrue(home.waitForExistence(timeout: 25))
+        let history = app.buttons["기록"]
+        let entry = app.buttons["개인화 추천 기록"]
+        tap(history)
+        if !entry.waitForExistence(timeout: 4), home.exists { tap(history) }
+        tap(entry)
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "코튼 오버셔츠")).firstMatch)
+        let buttons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "shopping-size-answer-"))
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(buttons.count, 2)
+        func capture(_ id: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = id
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        capture("one-question")
+        tap(app.buttons["shopping-size-answer-" + large])
+        let heading = app.staticTexts["personal-size-decision"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 8))
+        XCTAssertEqual(heading.label, "XL 사이즈를 추천해요")
+        XCTAssertEqual(buttons.count, 0)
+        capture("one-answer")
+        tap(app.descendants(matching: .any).matching(identifier: "personal-size-evidence").firstMatch)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "코튼 셔츠")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(buttons.count, 0)
+        XCTAssertEqual(heading.label, "XL 사이즈를 추천해요")
+    }
+
+    #endif
     @MainActor
     func testClosetFeedbackAndHistoryEntry() throws {
         continueAfterFailure = false
@@ -20,7 +85,10 @@ final class PersonalSizeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["개인화 추천 기록"].waitForExistence(timeout: 5))
         capture("separate-history")
         app.buttons["내 옷장"].tap()
-        let feedbackButton = app.buttons["fitmatch-add-wear-feedback"]
+        let analysis = app.buttons["qa.style.closet"].firstMatch
+        XCTAssertTrue(analysis.waitForExistence(timeout: 5))
+        analysis.tap()
+        let feedbackButton = app.buttons["qa.style.edit"]
         XCTAssertTrue(feedbackButton.waitForExistence(timeout: 5))
         capture("closet-feedback")
         feedbackButton.tap()

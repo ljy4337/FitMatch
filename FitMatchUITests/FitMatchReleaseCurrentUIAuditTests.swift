@@ -151,6 +151,37 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
     #endif
 
     @MainActor
+    func testSavingAProductShowsPriceHistoryUntilRemoved() {
+        let app = launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 15))
+        app.buttons["추천"].tap()
+        XCTAssertTrue(app.buttons["discovery.shop.musinsa"].waitForExistence(timeout: 6))
+        app.buttons["discovery.shop.musinsa"].tap()
+        let heart = app.buttons["discovery.favorite.854337"]
+        XCTAssertTrue(heart.waitForExistence(timeout: 5))
+        if heart.label.contains("관심 해제") { heart.tap() }
+        heart.tap()
+        app.buttons["discovery.favorites"].tap()
+        let product = app.buttons["discovery.product.854337"]
+        XCTAssertTrue(product.waitForExistence(timeout: 5))
+        product.tap()
+        XCTAssertTrue(app.staticTexts["discovery.detail.title"].waitForExistence(timeout: 5))
+        let history = app.descendants(matching: .any)["discovery.offer.history"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 6))
+        if !history.isHittable { app.swipeUp() }
+        history.tap()
+        let detail = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "최근 90일")).firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 4))
+        if !detail.isHittable { app.swipeUp() }
+        capture(app, "saved-price-history")
+        app.buttons["discovery.detail.close"].tap()
+        XCTAssertTrue(heart.waitForExistence(timeout: 5))
+        heart.tap()
+        XCTAssertTrue(product.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testOpenedDiscoveryProductBecomesRecentAndRefinesRecommendations() {
         let app = launch()
         defer { app.terminate() }

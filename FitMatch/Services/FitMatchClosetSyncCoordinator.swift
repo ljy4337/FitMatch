@@ -364,6 +364,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         Set([activeUserID, storedOwner].compactMap { $0 }).forEach { userID in
             defaults.removeObject(forKey: Self.pendingDeletePrefix + userID.uuidString)
             FitMatchDiscoveryRecentStore(defaults: defaults).clear(owner: userID)
+            FitMatchOfferWatch(defaults: defaults).clear(owner: userID)
+            FitMatchPurchaseOutcome(defaults: defaults).clear(owner: userID)
             FitMatchLinkedSizeEditIntentStore.purge(userID: userID, defaults: defaults)
         }
         defaults.removeObject(forKey: Self.cacheOwnerKey)

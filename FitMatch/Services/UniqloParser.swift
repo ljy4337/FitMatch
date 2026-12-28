@@ -140,20 +140,6 @@ struct UniqloURLResolver {
         }
 
         let goodsID = productID.dropFirstE
-        let rawColorCode = resolveColorCode(
-            originalURL: url,
-            resolvedURL: finalURL,
-            fallbackText: haystack,
-            productID: productID,
-            goodsID: goodsID
-        ) ?? "00"
-        let apiColorCode = normalizeAPIColorCode(rawColorCode)
-        let imageColorCode = normalizeImageColorCode(rawColorCode)
-        let productIDWithColorCode = "\(productID)-\(apiColorCode)"
-        let pldDisplayCode = URLComponents(
-            url: url,
-            resolvingAgainstBaseURL: false
-        )?.queryItems?.first(where: { $0.name == "pldDisplayCode" })?.value
         let productPathIndex = finalURL.pathComponents.firstIndex(where: {
             $0.localizedCaseInsensitiveCompare(productID) == .orderedSame
                 || $0.uppercased().hasPrefix("\(productID.uppercased())-")
@@ -164,7 +150,6 @@ struct UniqloURLResolver {
             let value = finalURL.pathComponents[nextIndex]
             return value.isEmpty ? nil : value
         } ?? "00"
-        let resolvedURL = canonicalURL(productID: productID, colorCode: imageColorCode, fallback: finalURL)
         let metadataHTML: String
         var detailsAPICapture: FitMatchRetailerAPIResponseCapture?
         if let detailsResponse = try? await fetchProductDetailsResponse(productID: productID, priceGroupCode: priceGroupCode) {
@@ -185,6 +170,16 @@ struct UniqloURLResolver {
         } else {
             metadataHTML = response.body
         }
+
+        let resolvedURL = try selectedURL(original: url, final: finalURL, productID: productID,
+                                          priceGroup: priceGroupCode, details: detailsAPICapture)
+        guard let imageColorCode = queryColorCode(in: resolvedURL) else {
+            throw ProductURLParserError.automaticParsingUnavailable
+        }
+        let apiColorCode = normalizeAPIColorCode(imageColorCode)
+        let productIDWithColorCode = "\(productID)-\(apiColorCode)"
+        let pldDisplayCode = URLComponents(url: resolvedURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "pldDisplayCode" }?.value
 
         #if DEBUG
         FitMatchDebugLogger.detail(screen: "상품 분석", action: "유니클로 URL 해석", details: "상품ID=\(productID), goodsID=\(goodsID), API색상=\(apiColorCode), 이미지색상=\(imageColorCode)")
@@ -367,8 +362,56 @@ struct UniqloURLResolver {
         return "<script>window.__PRELOADED_STATE__ = \(json);</script>"
     }
 
-    private func canonicalURL(productID: String, colorCode: String, fallback: URL) -> URL {
-        URL(string: "https://www.uniqlo.com/kr/ko/products/\(productID)?colorDisplayCode=\(colorCode)") ?? fallback
+    /// The -000 in a KR product path identifies the core product. It is
+    /// not the selected white color (00). Never use the first page image.
+    func selectedURL(original: URL, final: URL, productID: String, priceGroup: String,
+                     details: FitMatchRetailerAPIResponseCapture?) throws -> URL {
+        if let otherID = extractProductID(from: final.path), otherID != productID {
+            throw ProductURLParserError.automaticParsingUnavailable
+        }
+        func option(_ key: String, pattern: String) throws -> String? {
+            for url in [original, final] {
+                let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .filter { $0.name.caseInsensitiveCompare(key) == .orderedSame } ?? []
+                guard !fields.isEmpty else { continue }
+                guard fields.count == 1, let value = fields.first?.value,
+                      value.range(of: pattern, options: .regularExpression) != nil else {
+                    throw ProductURLParserError.automaticParsingUnavailable
+                }
+                return value
+            }
+            return nil
+        }
+
+        var color = try option("colorDisplayCode", pattern: #"^0?[0-9]{2}$"#).map(normalizeImageColorCode)
+        let length = try option("pldDisplayCode", pattern: #"^[0-9]{3}$"#)
+        let size = try option("sizeDisplayCode", pattern: #"^[0-9]{3}$"#)
+        if let details, (200..<300).contains(details.httpStatus),
+           let body = try? JSONSerialization.jsonObject(with: details.body) as? [String: Any],
+           body["status"] as? String == "ok", let product = body["result"] as? [String: Any] {
+            guard product["productId"] as? String == productID + "-000" else {
+                throw ProductURLParserError.automaticParsingUnavailable
+            }
+            if let colors = product["colors"] as? [[String: Any]] {
+                let codes = colors.compactMap { $0["displayCode"] as? String }
+                if color == nil, colors.count == 1 { color = codes.first }
+                guard let color, codes.contains(color) else { throw ProductURLParserError.automaticParsingUnavailable }
+            }
+            if let length, let options = product["plds"] as? [[String: Any]],
+               !options.contains(where: { $0["displayCode"] as? String == length }) {
+                throw ProductURLParserError.automaticParsingUnavailable
+            }
+        }
+        guard let color, color.range(of: #"^[0-9]{2}$"#, options: .regularExpression) != nil,
+              priceGroup.range(of: #"^[0-9]{2}$"#, options: .regularExpression) != nil,
+              var components = URLComponents(string: "https://www.uniqlo.com/kr/ko/products/\(productID)-000/\(priceGroup)")
+        else { throw ProductURLParserError.automaticParsingUnavailable }
+        var items = [URLQueryItem(name: "colorDisplayCode", value: color)]
+        if let length { items.append(URLQueryItem(name: "pldDisplayCode", value: length)) }
+        if let size { items.append(URLQueryItem(name: "sizeDisplayCode", value: size)) }
+        components.queryItems = items
+        guard let selected = components.url else { throw ProductURLParserError.automaticParsingUnavailable }
+        return selected
     }
 
     private func queryColorCode(in url: URL) -> String? {
@@ -690,29 +733,24 @@ struct UniqloSizeAPIParser {
             let sizeKey = ParsedProductSizeNormalizer.normalizedSizeKey(for: size.name)
             guard let items = bySize[sizeKey], !items.isEmpty else { return copy }
 
-            // Multiple provider rows can exist for one displayed size when a
-            // length/PLD was not selected. Mark AVAILABLE only when every
-            // matched row agrees; otherwise retain a fail-closed UNKNOWN.
-            let stockFacts = items.compactMap { item in
-                stockResponse.result[item.l2Id].map { (item, $0) }
-            }
-            guard stockFacts.count == items.count else { return copy }
-            let statuses = Set(stockFacts.map { Self.normalizedStockStatus($0.1.statusCode) })
-            guard statuses.count == 1,
-                  let status = statuses.first,
-                  status != "UNKNOWN" else { return copy }
+            // Rows with different lengths are separate purchase options, even
+            // when their stock statuses happen to agree at this instant.
+            guard items.count == 1, let item = items.first,
+                  let quote = stockResponse.result[item.l2Id] else { return copy }
+            let status = Self.normalizedStockStatus(quote.statusCode)
+            guard status != "UNKNOWN", status != "AVAILABLE" || item.sales else { return copy }
             copy.availabilityStatus = status
             copy.availabilityObservedAt = observedAt
             copy.availabilityValidUntil = observedAt.addingTimeInterval(15 * 60)
             copy.availabilityEvidence = [
                 "provider": "uniqlo_kr",
                 "provider_entity": "l2_stock",
-                "stock_status_code": stockFacts[0].1.statusCode,
-                "stock_quantity": stockFacts[0].1.quantity.map(String.init) ?? "",
-                "color_display_code": items[0].color.displayCode,
-                "size_display_code": items[0].size.displayCode,
-                "pld_display_code": items[0].pld.displayCode,
-                "l2_id": items[0].l2Id
+                "stock_status_code": quote.statusCode,
+                "stock_quantity": quote.quantity.map(String.init) ?? "",
+                "color_display_code": item.color.displayCode,
+                "size_display_code": item.size.displayCode,
+                "pld_display_code": item.pld.displayCode,
+                "l2_id": item.l2Id
             ]
             return copy
         }
@@ -1164,7 +1202,7 @@ struct UniqloProductMetadataParser {
         let detailCategory = canonical?.detailCategory == .other
             ? initiallyMappedDetail
             : (canonical?.detailCategory ?? initiallyMappedDetail)
-        let canonicalURL = canonicalURL(from: resolved.html) ?? resolved.resolvedURL.absoluteString
+        let canonicalURL = resolved.resolvedURL.absoluteString
         let productAudience = productAudience(from: resolved.html)
         let genderCodes = productAudience.codes
             ?? sourcePath.gender.map { [$0] }
@@ -1809,10 +1847,6 @@ struct UniqloProductMetadataParser {
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-_/|:·ㆍ")))
 
         return sanitized.isEmpty ? fallback : sanitized
-    }
-
-    private func canonicalURL(from html: String) -> String? {
-        firstMatch(in: html, pattern: #"<link[^>]*rel=["']canonical["'][^>]*href=["']([^"']*)["'][^>]*>"#)
     }
 
     private func queryValue(_ name: String, in url: URL) -> String? {

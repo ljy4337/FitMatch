@@ -3,49 +3,61 @@ import SwiftUI
 import SwiftData
 
 struct StyleBriefingCard: View {
-    let snapshot: ShoppingInsight
-    let analysis: ShoppingAggregate.Answer?
-    let related: Bool
-    let open: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            NavigationLink {
-                StyleProfileView(group: nil)
-            } label: {
-                HStack {
-                    Text("내 스타일").font(.headline)
-                    Spacer()
-                    Text("자세히 보기").font(.footnote.weight(.semibold))
-                    Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+        NavigationLink {
+            StyleProfileView(group: nil)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "chart.bar.xaxis")
+                    .frame(width: 38, height: 38)
+                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 11))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("옷장 분석").font(.headline)
+                    Text("사이즈 비교에 활용할 옷을 확인해요.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold()).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
-            .accessibilityLabel("내 스타일 자세히 보기")
-            .accessibilityIdentifier("qa.style.home")
-            if let analysis, snapshot.feedback == nil {
-                Text("FitMatch AI · " + analysis.explanation)
-            } else {
-                if let summary = snapshot.summary { Text(summary) }
-                if let fact = snapshot.fact { Text(fact) }
-            }
-            if related {
-                Button(action: open) {
-                    Label("관련 상품 보기", systemImage: "bag")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("qa.style.home")
+    }
+}
+
+private struct BrandSizeSummary: View {
+    let items: [UserFit]
+
+    var body: some View {
+        let groups = Self.counts(items)
+        if !groups.isEmpty {
+            Section("브랜드별 잘 맞는 사이즈") {
+                ForEach(groups.keys.sorted(), id: \.self) { key in
+                    if let sizes = groups[key] {
+                        let description = sizes.keys.sorted().map { "\($0) \(sizes[$0] ?? 0)벌" }.joined(separator: " · ")
+                        LabeledContent(key, value: description)
+                    }
                 }
-                .accessibilityIdentifier("qa.style.related")
             }
         }
-        .font(.subheadline)
-        .lineSpacing(2)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, related ? 4 : 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    static func counts(_ items: [UserFit]) -> [String: [String: Int]] {
+        var groups: [String: [String: Int]] = [:]
+        for item in items {
+            let brand = item.brandName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let size = item.sizeName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let group = item.comparisonGroup, !brand.isEmpty, !size.isEmpty else { continue }
+            groups[brand + " · " + group.displayName, default: [:]][size, default: 0] += 1
+        }
+        return groups
     }
 }
 
@@ -64,6 +76,38 @@ struct StyleProfileView: View {
         let fits = Dictionary(grouping: good.compactMap { $0.wearFeedback.fit }, by: { $0 })
         let rated = active.filter { $0.wearFeedback.comfort != nil }.count
         List {
+            if !active.isEmpty {
+                Section {
+                    ForEach(FitMatchComparisonGroup.allCases, id: \.self) { group in
+                        let inGroup = active.filter { $0.comparisonGroup == group }
+                        let ratedGood = inGroup.filter { $0.wearFeedback.comfort == .good }
+                        if !inGroup.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                LabeledContent(group.displayName, value: "\(inGroup.count)벌")
+                                    .font(.subheadline.weight(.semibold))
+                                if ratedGood.isEmpty {
+                                    Text("잘 맞는다고 기록한 옷이 아직 없어요.")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                ForEach(ratedGood) { item in
+                                    NavigationLink { ClosetItemDetailView(item: item) } label: {
+                                        evidenceRow(item)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    if active.allSatisfy({ $0.comparisonGroup == nil }) {
+                        Text("비교 그룹이 등록된 옷이 없어요.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("잘 맞는 옷과 등록 실측")
+                } footer: {
+                    Text("실측은 옷장에 저장된 값이에요. 새 옷과 비교할 때는 측정 기준이 맞는 항목을 사용해요.")
+                }
+            }
             Section {
                 if !active.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
@@ -81,7 +125,7 @@ struct StyleProfileView: View {
                     .accessibilityIdentifier("qa.style.count")
                     Button { edit = true } label: {
                         HStack {
-                            Label("착용감·핏 수정", systemImage: "pencil")
+                            Label(rated < active.count ? "착용감 기록하기" : "착용감·핏 수정", systemImage: "pencil")
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
@@ -113,6 +157,7 @@ struct StyleProfileView: View {
                     }
                 }
             }
+            BrandSizeSummary(items: good)
             if !fits.isEmpty {
                 Section("잘 맞는 옷의 실제 착용 핏") {
                     ForEach(FitMatchWearFit.allCases, id: \.rawValue) { fit in
@@ -127,9 +172,31 @@ struct StyleProfileView: View {
         }
         .listSectionSpacing(16)
         .contentMargins(.bottom, 112, for: .scrollContent)
-        .navigationTitle("내 스타일").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("옷장 분석").navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .sheet(isPresented: $edit) { FitMatchClosetWearFeedbackSheet(items: active) }
+        .sheet(isPresented: $edit) { FitMatchClosetWearFeedbackSheet(items: rated < active.count ? active.filter { $0.wearFeedback.comfort == nil } : active) }
+    }
+
+    private func evidenceRow(_ item: UserFit) -> some View {
+        let source = MeasurementResolver.sourceDisplayRows(records: item.measurementRecords)
+        let snapshot = MeasurementResolver.snapshot(measurements: item.measurements, records: item.measurementRecords)
+        let registered = source.isEmpty
+            ? MeasurementKind.allCases.compactMap { kind in
+                snapshot.value(for: kind).map { snapshot.title(for: kind) + " " + $0.cmText }
+            }
+            : source.map { $0.title + " " + $0.valueText }
+        return HStack(spacing: 10) {
+            ProductThumbnailView(imageURLString: item.imageURLStringForDisplay,
+                                 category: item.category, width: 38, height: 47, cornerRadius: 8)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.productName).font(.subheadline.weight(.semibold))
+                Text(item.sizeName.fitMatchKoreanSizeDisplayName)
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(registered.isEmpty ? "등록한 실측이 없어요." : registered.prefix(2).joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 

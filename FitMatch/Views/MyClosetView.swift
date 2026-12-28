@@ -4,6 +4,7 @@ import SwiftData
 struct MyClosetView: View {
     var onLogout: (() -> Void)?
 
+    @EnvironmentObject private var authSession: FitMatchAuthSessionStore
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.modelContext) private var modelContext
     @Environment(\.fitMatchClosetSyncCoordinator) private var closetSync
@@ -20,7 +21,8 @@ struct MyClosetView: View {
     @State private var isTopChromeVisible = true
     @State private var selectedClosetItemID: UUID?
     @State private var displayedItems: [UserFit] = []
-    @State private var pendingDeleteItem: UserFit?
+    @State private var pendingDeleteIDs: [UUID] = []
+    @State private var selection = ContentCollectionSelection()
     @State private var deletingItemID: UUID?
 
     private var userFits: [UserFit] {
@@ -111,27 +113,32 @@ struct MyClosetView: View {
             Text(saveErrorMessage ?? "")
         }
         .alert(
-            "이 옷을 삭제할까요?",
+            "선택한 옷을 삭제할까요?",
             isPresented: Binding(
-                get: { pendingDeleteItem != nil },
-                set: { if !$0 { pendingDeleteItem = nil } }
+                get: { !pendingDeleteIDs.isEmpty },
+                set: { if !$0 { pendingDeleteIDs = [] } }
             )
         ) {
             Button("취소", role: .cancel) {
-                pendingDeleteItem = nil
+                pendingDeleteIDs = []
             }
             Button("삭제", role: .destructive) {
-                guard let item = pendingDeleteItem else { return }
-                pendingDeleteItem = nil
-                deleteItem(item)
+                let ids = pendingDeleteIDs
+                pendingDeleteIDs = []
+                deleteItems(ids)
             }
         } message: {
-            Text("이 옷을 삭제하면 이 옷으로 비교한 기록도 목록에서 함께 삭제돼요. 그래도 삭제할까요?")
+            Text("\(pendingDeleteIDs.count)벌과 이 옷으로 직접 비교한 기록이 목록에서 삭제돼요.")
+        }
+        .onChange(of: authSession.authenticatedUserID) {
+            selection = .init()
+            pendingDeleteIDs = []
         }
         .onAppear {
             rebuildDisplayedItems()
         }
         .onChange(of: selectedComparisonGroup) { _, _ in
+            selection = .init()
             rebuildDisplayedItems()
         }
         .onChange(of: selectedBrand) { _, _ in
@@ -151,69 +158,36 @@ struct MyClosetView: View {
                 ClosetSyncFailureStatus(coordinator: closetSync)
                     .padding(.horizontal, 20)
             }
-            ContentFilterBar(filters: closetFilterItems, layout: closetLayoutBinding)
-            if !wearProgressItems.isEmpty {
-                wearProgressCard
-                    .buttonStyle(.borderless)
-                    .padding(.horizontal, 20)
+            HStack {
+                Text("내 옷장").font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                #if FITMATCH_QA
+                NavigationLink {
+                    StyleProfileView(group: nil)
+                } label: {
+                    Label("옷장 분석 보러가기", systemImage: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .labelStyle(.titleOnly)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("qa.style.closet")
+                #endif
+            }
+            .padding(.horizontal, 20)
+            if selection.active {
+                ContentSelectionBar(selection: $selection) { pendingDeleteIDs = Array(selection.ids) }
+            } else {
+                ContentFilterBar(filters: closetFilterItems, layout: closetLayoutBinding,
+                                 onSelectItems: displayedItems.isEmpty ? nil : { selection.active = true })
             }
         }
-    }
-
-    private var wearProgressItems: [UserFit] {
-        displayedItems
+        .disabled(deletingItemID != nil)
     }
 
     private var unratedItems: [UserFit] {
-        wearProgressItems.filter { $0.wearFeedback.comfort == nil }
-    }
-
-    private var wearProgressCard: some View {
-        let rated = wearProgressItems.count - unratedItems.count
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-
-        return VStack(alignment: .leading, spacing: 0) {
-            layout {
-                Text("\(wearProgressItems.count)벌")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                if !typeSize.isAccessibilitySize {
-                    Spacer(minLength: 0)
-                }
-                if unratedItems.isEmpty {
-                    Label("착용감 \(rated) / \(wearProgressItems.count)", systemImage: "checkmark.circle")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("착용감 기록 완료, \(rated)벌")
-                } else {
-                    Button {
-                        presentActiveSheet(.wearFeedback)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark.circle").accessibilityHidden(true)
-                            Text("착용감 \(rated) / \(wearProgressItems.count)")
-                            Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("착용감 추가")
-                    .accessibilityValue("\(wearProgressItems.count)벌 중 \(rated)벌 기록")
-                    .accessibilityIdentifier("fitmatch-add-wear-feedback")
-                }
-            }
-            #if FITMATCH_QA
-            NavigationLink("옷장 분석 보기") { StyleProfileView(group: selectedComparisonGroup) }
-                .font(.subheadline.weight(.semibold))
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("qa.style.closet")
-            #endif
-        }
-        .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        displayedItems.filter { $0.wearFeedback.comfort == nil }
     }
 
     @ViewBuilder
@@ -230,9 +204,9 @@ struct MyClosetView: View {
     @ViewBuilder
     private var closetContent: some View {
         switch closetLayout {
-        case .list:
+        case .list, .largeList:
             closetList
-        case .grid:
+        case .grid, .denseGrid:
             closetGrid
         }
     }
@@ -252,32 +226,19 @@ struct MyClosetView: View {
                 .listRowInsets(EdgeInsets(top: 36, leading: 20, bottom: 24, trailing: 20))
             } else {
                 ForEach(displayedItems) { item in
-                    Button {
-                        selectedClosetItemID = item.id
-                    } label: {
-                        ClosetItemCard(item: item)
-                            .contentShape(Rectangle())
+                    closetEntry(item) {
+                        ClosetItemCard(item: item, large: closetLayout == .largeList)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(deletingItemID != nil)
-                    .overlay {
-                        if deletingItemID == item.id {
-                            ProgressView("삭제 중")
-                                .font(.subheadline)
-                                .padding(12)
-                                .background(.regularMaterial, in: Capsule())
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if !selection.active {
+                            Button {
+                                pendingDeleteIDs = [item.id]
+                            } label: {
+                                Label("삭제", systemImage: "trash")
+                            }
+                            .tint(.red)
+                            .disabled(deletingItemID != nil)
                         }
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        // Match History: keep the row visible until confirmation.
-                        Button {
-                            guard deletingItemID == nil else { return }
-                            pendingDeleteItem = item
-                        } label: {
-                            Label("삭제", systemImage: "trash")
-                        }
-                        .disabled(deletingItemID != nil)
-                        .tint(.red)
                     }
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
@@ -311,28 +272,8 @@ struct MyClosetView: View {
                 } else {
                     LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
                         ForEach(displayedItems) { item in
-                            VStack(alignment: .leading, spacing: 0) {
-                                NavigationLink {
-                                    ClosetItemDetailView(item: item)
-                                } label: {
-                                    ClosetGridCard(item: item)
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    presentActiveSheet(.wearItem(item.id))
-                                } label: {
-                                    Label(item.wearFeedback.comfort?.title ?? "착용감 기록하기",
-                                          systemImage: item.wearFeedback.comfort == nil ? "plus.circle" : "checkmark.circle")
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(minHeight: 44, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("\(item.productName)의 착용감을 편집합니다.")
-                            }
-                            .frame(maxHeight: .infinity, alignment: .topLeading)
+                            closetEntry(item) { ClosetGridCard(item: item) }
+                                .frame(maxHeight: .infinity, alignment: .topLeading)
                         }
 
                         if displayedItems.isEmpty {
@@ -418,7 +359,7 @@ struct MyClosetView: View {
     }
 
     private var gridColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2)
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: closetLayout.columnCount(accessible: typeSize.isAccessibilitySize))
     }
 
     private var availableComparisonGroups: [FitMatchComparisonGroup] {
@@ -454,21 +395,66 @@ struct MyClosetView: View {
         activeSheet = nil
     }
 
-    private func deleteItem(_ item: UserFit) {
-        guard deletingItemID == nil else { return }
-        deletingItemID = item.id
+    private func closetEntry<Label: View>(_ item: UserFit, @ViewBuilder label: () -> Label) -> some View {
+        label()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
+                    .exclusively(before: TapGesture())
+                    .onEnded { gesture in
+                        switch gesture {
+                        case .first:
+                            if !selection.active { selection.toggle(item.id) }
+                        case .second:
+                            if selection.active { selection.toggle(item.id) }
+                            else { selectedClosetItemID = item.id }
+                        }
+                    }
+            )
+            .accessibilityAddTraits(selection.ids.contains(item.id) ? [.isSelected, .isButton] : .isButton)
+            .accessibilityAction {
+                if selection.active { selection.toggle(item.id) }
+                else { selectedClosetItemID = item.id }
+            }
+            .accessibilityAction(named: "선택") { selection.toggle(item.id) }
+            .overlay(alignment: .topTrailing) {
+                if selection.active { ContentSelectionMark(selected: selection.ids.contains(item.id)) }
+            }
+            .disabled(deletingItemID != nil)
+    }
 
+    private func deleteItems(_ ids: [UUID]) {
+        guard deletingItemID == nil, let first = ids.first else { return }
+        let owner = authSession.authenticatedUserID
+        deletingItemID = first
+        selection = .init()
         Task { @MainActor in
             defer { deletingItemID = nil }
-            let outcome = await FitMatchClosetDeletionAction.delete(
-                item: item,
-                histories: histories,
-                in: modelContext,
-                comparisonSync: comparisonSync,
-                closetSync: closetSync
-            )
+            var removed = 0
+            for id in ids {
+                guard authSession.authenticatedUserID == owner else { return }
+                guard let item = userFits.first(where: { $0.id == id }) else { continue }
+                deletingItemID = id
+                let currentHistories: [RecommendationHistory]
+                do {
+                    currentHistories = try modelContext.fetch(FetchDescriptor<RecommendationHistory>())
+                } catch {
+                    saveErrorMessage = "비교 기록을 불러오지 못해 삭제를 중단했어요."
+                    break
+                }
+                let outcome = await FitMatchClosetDeletionAction.delete(
+                    item: item, histories: currentHistories, in: modelContext,
+                    comparisonSync: comparisonSync, closetSync: closetSync
+                )
+                guard authSession.authenticatedUserID == owner else { return }
+                if let message = outcome.userVisibleMessage {
+                    saveErrorMessage = removed == 0 ? message : "\(removed)벌 삭제 후 중단했어요. " + message
+                    break
+                }
+                removed += 1
+            }
             rebuildDisplayedItems()
-            saveErrorMessage = outcome.userVisibleMessage
         }
     }
 
@@ -725,26 +711,20 @@ private struct EmptyClosetView: View {
 
 private struct ClosetItemCard: View {
     let item: UserFit
+    var large = false
 
     var body: some View {
         HStack(spacing: 14) {
             ProductThumbnailView(imageURLString: item.imageURLStringForDisplay,
-                                 category: item.category, width: 68, height: 84, cornerRadius: 13)
+                                 category: item.category, width: large ? 88 : 56, height: large ? 98 : 62, cornerRadius: 13)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(brandDisplayText)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
                 Text(item.productName)
                     .font(.subheadline.bold())
                     .fixedSize(horizontal: false, vertical: true)
                 Text(item.sizeName.fitMatchKoreanSizeDisplayName)
                     .font(.subheadline.weight(.semibold))
-                Text([item.wearFeedback.comfort?.title ?? "착용감 미등록", item.wearFeedback.fit?.title]
-                    .compactMap { $0 }.joined(separator: " · "))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 4)

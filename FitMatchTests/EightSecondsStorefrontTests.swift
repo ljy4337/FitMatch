@@ -89,6 +89,25 @@ struct EightSecondsStorefrontTests {
         #expect(chart.url.absoluteString.contains("godNo=" + id))
     }
 
+    @Test func figureChartUsesOnlyItsOwnCentimeterHeader() throws {
+        let wrapped = chartHTML()
+            .replacingOccurrences(of: "<table class='tbl_info'", with: "<figure class='table'><table class='tbl_info ck-table-resized'")
+            .replacingOccurrences(of: "</tbody></table>\n  </div>", with: "</tbody></table></figure>\n  </div>")
+        let expected = try EightSecondsStorefront.parseSizeChart(chartHTML(), expectedProductID: id)
+        let actual = try EightSecondsStorefront.parseSizeChart(wrapped, expectedProductID: id)
+        #expect(actual.sizes == expected.sizes)
+        for invalid in [
+            wrapped.replacingOccurrences(of: "(단위: cm)", with: "(단위: inch)"),
+            wrapped.replacingOccurrences(of: "(단위: cm)", with: "(단위: cm)</span><span class='chart-unit'>(단위: inch)"),
+            wrapped.replacingOccurrences(of: "<figure", with: "</div><div class='chart-table'><figure"),
+            wrapped.replacingOccurrences(of: "<figure", with: "<div><figure")
+        ] {
+            #expect(throws: EightSecondsStorefront.Failure.unverifiedSizeChart) {
+                try EightSecondsStorefront.parseSizeChart(invalid, expectedProductID: id)
+            }
+        }
+    }
+
     @Test func rejectsWrongProductBodyGuideAmbiguousUnitAndShiftedColumns() {
         let html = chartHTML()
         for changed in [

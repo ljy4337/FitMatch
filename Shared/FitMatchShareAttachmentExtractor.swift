@@ -9,8 +9,13 @@ protocol FitMatchShareAttachmentLoading {
     var hasURLItem: Bool { get }
     var hasPlainTextItem: Bool { get }
 
+    func loadSafariItem() async -> Any?
     func loadURLItem() async -> Any?
     func loadPlainTextItem() async -> Any?
+}
+
+extension FitMatchShareAttachmentLoading {
+    func loadSafariItem() async -> Any? { nil }
 }
 
 /// Shared Share-extension attachment traversal. Both the extension UI and
@@ -22,20 +27,50 @@ enum FitMatchShareAttachmentExtractionAction {
     static func firstSupportedURL(
         from attachments: [any FitMatchShareAttachmentLoading]
     ) async -> URL? {
+        // Safari can put the page selection and the stripped URL on separate
+        // providers. Never transplant a selection onto a different SKU.
+        var page: URL?
+        for attachment in attachments {
+            guard let data = await attachment.loadSafariItem() as? [String: Any],
+                  let payload = data[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any],
+                  let value = payload["productURL"] as? String else { continue }
+            guard let url = URL(string: value), isProductPage(url), url.fragment == nil,
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  !items.isEmpty, Set(items.map(\.name)).count == items.count,
+                  items.allSatisfy({ item in
+                      let pattern = item.name == "colorDisplayCode" ? #"^(?:0?[0-9]{2})$"# : #"^[0-9]{3}$"#
+                      return ["colorDisplayCode", "pldDisplayCode", "sizeDisplayCode"].contains(item.name)
+                          && item.value?.range(of: pattern, options: .regularExpression) != nil
+                  }), page == nil || page == url else { return nil }
+            page = url
+        }
+
         for attachment in attachments {
             if attachment.hasURLItem,
                let url = directURL(from: await attachment.loadURLItem()),
                FitMatchProductURLRouting.provider(for: url) != nil {
-                return url
+                return selectedURL(url, page: page)
             }
 
             if attachment.hasPlainTextItem,
                let text = text(from: await attachment.loadPlainTextItem()),
                let url = FitMatchProductURLRouting.firstSupportedURL(in: urls(in: text)) {
-                return url
+                return selectedURL(url, page: page)
             }
         }
-        return nil
+        return page
+    }
+
+    private static func isProductPage(_ url: URL) -> Bool {
+        url.scheme == "https" && url.user == nil && url.password == nil && url.port == nil
+            && ["www.uniqlo.com", "store-kr.uniqlo.com"].contains(url.host)
+            && url.path.range(of: #"^/kr/ko/products/E[0-9]{6}(-[0-9]{3})?(/[0-9]{2})?/?$"#, options: .regularExpression) != nil
+    }
+
+    private static func selectedURL(_ direct: URL, page: URL?) -> URL? {
+        guard let page else { return direct }
+        guard isProductPage(direct), direct.path == page.path else { return nil }
+        return page
     }
 
     private static func urls(in text: String) -> [URL] {
@@ -76,6 +111,12 @@ private struct FitMatchNSItemProviderAttachment: FitMatchShareAttachmentLoading 
 
     var hasPlainTextItem: Bool {
         provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+    }
+
+    func loadSafariItem() async -> Any? {
+        let type = UTType.propertyList.identifier
+        guard provider.hasItemConformingToTypeIdentifier(type) else { return nil }
+        return await loadItem(for: type)
     }
 
     func loadURLItem() async -> Any? {

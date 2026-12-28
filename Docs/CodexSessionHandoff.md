@@ -1,3 +1,168 @@
+## 2026-12-28 22:08 KST · FitMatch QA 1.2(34) · 홈 가로 카드와 개인화 기록 삭제
+
+FitMatchAssistant31 · feature/qa-closet-assistant · HEAD 3cf30de 및 기존 작업 트리. 이번 빌드에 최근 비교·내 옷장·추천 상품 가로 카드 규격 통일과 개인화 기록 삭제 후 홈 갱신을 포함했다. 개발 서버의 기록 숨김 적용 근거는 아래 19:55 항목을 참고한다. 앱 소스와 Git 이력은 이번 전송 중 수정하지 않았다.
+
+PASS · Release-QA archive, 내부 전용 IPA, QA 앱·공유 확장 식별자와 버전, 개발 URL, Apple 로그인·공유 그룹, 코드 서명·dSYM 검증. 서명 바이너리에서 기록 숨김 RPC와 홈 카드 구현 포함 확인. 현재 변경 기준 로컬 PostgreSQL의 v1/v2 조회·삭제 소유권·재시도·스냅샷 보존 및 git diff --check·보호 스크롤 검사 PASS. QA IPA는 FitMatchLocal/QAExports/1.2-34/FitMatch-QA-1.2-34.ipa, 로그는 /private/tmp/fitmatch-ui34.
+
+PASS · Apple 사전 검증과 전송 성공, 1.2(34) VALID 및 READY_FOR_BETA_TESTING 확인. Apple SDK 경고 90725. 기존 내부 그룹 배정 없음.
+
+BLOCKED · 그룹 변경은 사용자 별도 승인 대기. QA34 iPhone 설치와 동작, 전체 Release Gate, 운영 적용 및 앱스토어 심사·출시는 NOT RUN. 한국 App Store 공개판 1.1을 Apple 앱 조회로 확인했다. 사용자 지시대로 QA 확인 후 운영 호환성 리허설을 수행한다. 공개판 1.1과 출시 후보의 로그인·옷장·쇼핑몰 비교·기록·기존 설치 업데이트가 모두 유지되는 경우에만 승인된 호환 서버를 먼저 반영하고, 두 앱을 운영에서 확인한 뒤 제출한다. 운영 서버나 앱스토어 상태는 변경하지 않았다.
+
+## 2026-12-28 19:55 KST · QA 개인화 추천 기록 삭제 서버 적용
+
+기존 FitMatchAssistant31 · feature/qa-closet-assistant · HEAD 3cf30de. 사용자 승인으로 개발 프로젝트 hnkplvyegonlhumlejst에 personal_size_history_visibility 적용. 로컬 SQL 20261228190000, 원격 마이그레이션 20261228105248. 저장 스냅샷을 보존하고 두 버전의 기록 조회에서 숨긴다. v1의 single_reference 제외 정책을 유지한다. QA Swift UI 구현과 보호된 스크롤에는 이번 적용 중 변경이 없다.
+
+PASS · 기존 전용 QA 계정 2개 정상 로그인. 익명 호출 거절, B의 A 기록 삭제 거절과 전후 불변, A의 본인 기록 삭제와 재시도 응답, v1/v2에서 해당 기록 제외, 다른 모든 조회 행 보존 확인. 전용 테스트 기록 1건만 숨겼다. QA 사후 메타데이터에서 로그인 사용자 RPC 실행 가능, anon 실행 및 테이블 직접 수정 불가 확인. 운영 변경·새 TestFlight 전송·실기기 UI 검증은 NOT RUN. QA33 설치본에는 삭제 버튼이 없다.
+
+## 2026-12-28 19:12 KST · 홈 가로 카드 규격 통일
+
+FitMatchAssistant31 · feature/qa-closet-assistant · HEAD 3cf30de. 홈의 최근 비교·내 옷장·추천 상품에 동일한 가로 스크롤 구성과 카드 폭·사진 비율·제목 스타일을 적용했다. 추천은 기존 순서에서 최대 5개를 표시하고 상품 상세 진입, 가격, 재고 표시를 유지했다. 기존 QA 작업과 개인화 기록 삭제 후보를 보존했다.
+
+PASS · FitMatch-QA Debug-QA x86_64 빌드, git diff --check, 보호 스크롤 검사. 공유 iPhone 17e에서 다크 모드 홈을 열어 최근 비교·내 옷장 썸네일 규격이 일치하는 것을 확인했다. 증거 /private/tmp/fm-home-shelves.png. 추천 상품은 첫 화면 아래에 있어 스와이프 손동작은 NOT RUN. 서버 적용 및 TestFlight 전송 없음.
+
+## 2026-12-28 19:02 KST · 개인화 추천 기록 삭제 소스 준비
+
+FitMatchAssistant31 · feature/qa-closet-assistant · HEAD 3cf30de. 기존 QA33 작업 트리를 보존했다. 개인화 추천 기록에 왼쪽 스와이프와 삭제 확인을 연결하고, 서버가 본인 요청 ID를 확인하면 목록에서 제거하고 홈의 최근 비교를 갱신한다. 신규 마이그레이션 20261228190000_personal_size_history_visibility는 저장 스냅샷을 유지하며 v1/v2 조회에서 숨김 처리한다. 개발 서버의 v1에는 single_reference 스냅샷 제외, v2에는 포함 정책이 있어 두 차이를 보존했다.
+
+PASS · 로컬 PostgreSQL에서 두 계정 격리, 미인증 차단, 재시도 응답, 두 조회 버전 호환, 다음 페이지 및 원본 스냅샷 보존. Xcode FitMatch-QA Debug-QA 시뮬레이터용 빌드와 보호된 스크롤 diff 검사 PASS. 실기기 동작, QA/운영 서버 변경과 새 TestFlight 전송은 NOT RUN. QA 스키마 적용 승인 대기. QA33 설치본은 새 삭제 버튼을 제공하지 않는다.
+
+## 2026-12-28 18:35 KST · FitMatch QA 32/33 · 5차 시안 적용
+
+사용자가 승인한 5차 시안을 기존 \`../FitMatchAssistant31\`의 \`feature/qa-closet-assistant\` (HEAD \`3cf30de\`, 작업 트리 기존 수정 보존)에 적용했다. 최근 비교 가로 카드와 사이즈 구분, 빨간 하트, 기록과 내 옷장의 네 가지 보기 전환, 작은/큰 목록의 스와이프 삭제, 길게 눌러 선택 및 여러 건 삭제, 옷장 분석의 등록 실측·착용감 진입, 추천 카드 구매 문구와 추천 이유의 배치를 반영했다. 옷장 삭제는 관련 직접 비교 기록도 함께 목록에서 제거한다. 개인화 추천 이력은 별도 서버 스냅샷으로 기존 조회를 유지한다. 서버와 비교 계산, 운영, Git 이력은 변경하지 않았다.
+
+PASS · 32/33 Release-QA 아카이브와 내부 전용 IPA, QA 앱·확장 ID 및 버전, 개발 엔드포인트, 공유 그룹, Apple 로그인, 서명·dSYM. 빌드 로그 경고, Apple 기존 SDK 경고 90725. 32번은 Apple VALID이나 옷장 길게 눌렀을 때 상세가 열리는 결함을 확인해 그룹에 배정하지 않았다. 33번에서는 탭과 길게 누르기를 상호 배타적으로 처리한다. 최신 Apple 상태는 1.2(33) VALID · IN_BETA_TESTING · 기존 FitMatch QA Internal 배정 확인. 내보낸 파일 \`../QAExports/1.2-33/FitMatch-QA-1.2-33.ipa\`. 근거는 \`/private/tmp/fitmatch-ui32\`, \`/private/tmp/fitmatch-ui33\`.
+
+PASS · 32번의 삭제 트랜잭션 단위 테스트 12개, 옷장 분석/추천 관심사와 착용감 기록/별도 개인화 이력 진입 UI 테스트 2개. 첫 제스처 테스트 2회는 각각 UserDefaults 실행 옵션과 초기 화면 준비 시점 때문에 유효 검사에 실패했다. 이후 보기 방식 전환은 확인했고 옷장 길게 누르기에서 제품 결함을 재현했다. PASS · 수정 후 두 화면의 네 가지 보기 전환, 옷장 길게 눌러 선택·삭제 확인/취소, 직접 비교 기록 왼쪽 스와이프·삭제 확인/취소. 실제 QA 계정 삭제, 실기기 설치, 전체 Release Gate는 NOT RUN.
+
+논의안 · 옷장 분석은 잘 맞는 옷과 등록 실측을 제품 구매 결정에 연결하고, 비교에 부족한 항목이 있을 때만 기록을 유도한다. 장기 취향과 최근 구매 관심사의 노출·사용 정책은 후속 논의 대상으로 남긴다.
+
+## 2026-12-28 16:09 KST · 이 Mac의 공통 TestFlight 인증
+
+사용자 승인으로 App Store Connect에 제품 개발 권한 팀 키 1개를 추가했다. 이 Mac의 사용자 전용 위치에만 보관하며 기존 키와 서명 계정은 유지했다. 공통 도구는 ~/.codex/bin/testflight, 사용 절차는 ~/.codex/AGENTS.md의 TestFlight 공통 전송을 따른다. 승인된 전송마다 앱·버전·빌드·배포 범위를 확인한다. 전송 승인과 그룹 배정, 심사 및 출시는 별개다.
+
+PASS · 팀 앱 10개 모두 Apple 빌드 조회 가능. 최신 빌드 9개 VALID, 1개는 접수된 빌드 없음. FitMatch QA 1.2(31) VALID, IN_BETA_TESTING 및 FitMatch QA Internal 소속 재확인. 같은 빌드 재전송 차단, iOS 및 macOS 로컬 내보내기, Apple 사전 검사 성공 사례와 이미 사용한 번호 응답 구분, 로컬 검사 12개 통과. Apple 도구의 종료 코드가 0이어도 product-errors가 있으면 중단한다. 사전 검사에서 SDK 경고 90725가 있었다.
+
+Xcode 계정의 Xcode-Token 누락 경고는 계속된다. 여러 앱의 로컬 내보내기에서 같은 경고를 확인했다. 사용자 승인으로 Xcode의 Apple 계정 화면만 확인했다. 계정 삭제·키체인 변경 없음. 새 경로는 기존 Xcode 세션에 의존하지 않는다. 이 키로 새 빌드 전송은 NOT RUN. 다음에 승인받은 새 빌드의 Apple 접수, 처리와 대상 그룹을 각각 확인한다. 기존 31번은 이전 Transporter 전송본이다.
+
+작업 위치는 FitMatchAssistant31의 feature/qa-closet-assistant, HEAD 3cf30de. 기존 미커밋 소스·문서와 QA31 배포본 유지. 이 작업본에서는 이 기록만 갱신했다. 앱·서버·운영·Git 이력 변경 없음.
+
+## 2026-12-28 15:46 KST · FitMatch QA 1.2(31) 내부 TestFlight 배정 완료
+
+2026-12-28 사용자 승인으로 AppleScript를 이용해 Transporter에서 검증된 31번 IPA 한 건만 직접 전송했다. 15:43 KST Apple 접수, 처리 완료 후 기존 FitMatch QA Internal에 배정했다. [31번 빌드](https://appstoreconnect.apple.com/teams/1bec9f23-a741-4a71-88e1-e2c7ff177588/apps/6850936615/testflight/ios/212a5e55-b0d4-4ae0-8d53-a3417c3a60ee)의 ‘테스트 중’과 90일 후 만료, 상세 그룹 내부 테스터 1명 확인 PASS. 앞선 QA31 전송 BLOCKED는 해소됐다. 사용자 iPhone 설치와 착용 체감은 아직 미확인이다.
+
+배포 파일은 FitMatchAssistant31 feature/qa-closet-assistant HEAD 3cf30de 및 QA30에서 이어진 변경을 포함한 미커밋 작업본의 Release-QA 1.2(31)이다. 빌드 당시 소스 해시와 서명된 IPA 복사본 일치를 확인했다. 운영·서버·소스·Git 이력과 계정 설정은 변경하지 않았다. 이번 전송 권한은 QA31에만 적용했다. Xcode 계정 토큰 문제 자체는 남아 있다. Transporter 경고 90725는 이번 전송에 영향이 없었으며 2027년 4월부터 iOS 27 이상 SDK가 필요하다는 안내다. 새 빌드, 재전송 또는 실행 중인 자체 작업은 없다.
+
+## 2026-12-28 15:38 KST · QA31 전송 인증 원인 확인
+
+FitMatchAssistant31 feature/qa-closet-assistant의 기존 QA 1.2(31) 서명본을 그대로 사용했다. 27번 성공 때와 업로드 설정 파일 및 Xcode 전송 옵션이 같다. 28번 4회, 29번과 30번 각 1회, 31번 2회 모두 Xcode 계정 인증 정보를 불러오는 단계에서 Xcode-Token 누락으로 실패했다. 31번 Organizer 복사본으로 재시도해도 같은 오류다. 기존 로그인 키체인은 열려 있고 읽을 수 있다. 인증 항목을 읽지 못하게 된 이유나 삭제 경위는 확인하지 않았다. Mac 제어 도구의 잠금 전환 오류와 실제 Mac 잠금 여부는 구분한다.
+
+QA31 전송 BLOCKED. App Store Connect 확인 시 최신 접수 30번. 기존 팀 및 개인 배포 키의 공개 식별자와 확인한 로컬 파일명에서 일치하는 항목을 찾지 못했다. 모든 저장 위치의 부재를 의미하지 않는다. 키 생성·폐기, 계정·키체인·보안 설정 변경은 없었다. 기본 Mac 앱 제어는 연결 오류로 불가해 별도 제어 방식에 대해 사용자 선택을 요청했다. 다음 조치 전에는 31번 접수를 먼저 확인하고, 접수되지 않은 경우에만 검증한 IPA를 전송한다. 대상은 기존 FitMatch QA Internal이다. 소스·운영·서버·Git 이력 변경과 새 빌드 없음. 작업 프로세스 종료.
+
+## 2026-12-28 15:30 KST · FitMatch QA 1.2(31) 서명 완료 · Apple 접수 대기
+
+사용자가 새 쇼핑 비서를 QA 내부 TestFlight 31번으로 요청했다. FitMatchAssistant31의 feature/qa-closet-assistant, HEAD 3cf30de 및 QA30에서 이어 온 미커밋 수정·신규 파일 포함. 앱 소스와 프로젝트 파일은 이번 전송 작업 중 수정하지 않았다. 이전 15시 18분 항목의 아카이브 미실행 상태는 아래 결과로 대체한다.
+
+PASS · FitMatch-QA Release-QA 아카이브, 앱과 확장 1.2(31), 개발 서버 주소와 QA 공유 그룹, Apple 로그인, 실측 v4, 쇼핑 비서 소스·바이너리, dSYM, 배포용 서명 및 내부 전용 IPA 검증. 빌드 오류 0건, 기존 30번과 동일한 경고 문구 9건이다. 검증한 파일은 ~/Downloads/FitMatch-QA-1.2-31.ipa 및 ../QAExports/1.2-31/FitMatch-QA-1.2-31.ipa에 저장했다. Xcode Organizer에도 보존했다. 임시 검증 근거는 /private/tmp/fm-assist31/qa31에 있다.
+
+BLOCKED · Xcode 계정 인증 정보 누락으로 업로드 전 중단. Transporter 창 제어도 연결 오류로 불가했다. Chrome의 FitMatch QA는 로그인 유효, 마지막 확인 내부 테스트 30번. 사용자에게 Transporter 전송을 요청했다. Apple 접수 및 처리 후 FitMatch QA Internal 기존 그룹에 31번만 배정하고 테스트 중 여부를 확인한다. 새 업로드 전 중복 접수부터 확인한다. 실기기 설치와 전체 Release Gate는 NOT RUN. 운영, 서버, Git 이력 변경 없음. 남은 빌드 및 업로드 프로세스 없음.
+
+## 2026-12-28 15:18 KST · QA 쇼핑 비서 · 질문은 한 번만
+
+사용자가 2026-12-28에 승인한 쇼핑 비서 정책을 QA 소스에 구현했다. 작업 위치는 /Users/jinyoung/Developer/FitMatchLocal/FitMatchAssistant31의 feature/qa-closet-assistant, 기준 HEAD 3cf30de. 기존 FitMatchFix400의 fix/qa400-retailer-readiness 81556bd 및 QA30의 미커밋 변경을 별도로 복사해 이어 갔다. 원본 작업본은 유지했다. 이 작업본은 이전 수정과 새 파일을 포함한 미커밋 상태다. QA31은 작업 구분용이며 TestFlight 1.2(30)에 포함되지 않는다.
+
+상품 링크로 시작하는 쇼핑 안내에서 착용감 미입력을 이유로 멈추지 않는다. 승인 실측 및 잘 맞는 옷, 같은 측정 기준에서 옷마다 가까운 사이즈와 과반을 보고 하나를 먼저 보여 준다. 접전에서 검증된 후보 가운데 기기 AI가 판단할 수 있다. 기기 모델이 없으면 기존 외부 AI의 공개 상품 분류와 우선 부위를 활용하고, AI 실패 시 실측으로 판단한다. 개인 실측·옷장 목록·선택을 새로 외부 모델에 보내지 않는다. 사용자의 의도에 따라 답이 갈릴 때만 이번 상품에서 핏·옷 또는 부위를 한 번 묻는다. 해당 품목이 없을 때와 공통 실측이 없을 때 안내를 나눈다. QA30 보류 화면 정책을 이 범위에서 대체한다. 공식 추천 저장, 기존 기록, 직접 비교의 사용자 선택 및 서버 승인은 유지한다.
+
+FitMatchSizeAdvice, FitMatchShoppingDecision, FitMatchShoppingCard를 추가했다. CompareFlowSheet, PersonalSizeCard, PersonalSize, PersonalSizeStock, FitMatchPurchaseOutcome 및 QA AI 진단을 연결했다. 이번 답은 요청·계정·상품 옵션에 묶이며 서버 기록을 바꾸지 않는다. 자발적으로 남긴 구매 후 평가는 동일 계정 기기에서만 재사용한다. 문제 발생 시 QA30 원본과 비교한다.
+
+공유 iPhone 17e iOS 26.3.1에서 FitMatch-QA Debug-QA 테스트용 빌드 PASS. 최종 선별 58건 PASS, 실패 및 생략 0건. 가상 옷장으로 오버핏을 한 번 눌러 XL을 확인하고 근거를 펼쳐도 재질문이 없음을 확인했다. 이전 QA 응답 189건을 재생해 기존 단일 판정 32건, 주의가 붙는 단일 후보 130건, 해당 의류 없음 13건, 공통 실측 부족 또는 구분 불가 14건을 확인했다. 구매 적중률 검증과 구분한다. QA에서 무신사 공개 재킷 정보로 fitmatch-advice garment_context 실제 호출 PASS. OpenAI gpt-6-luna HTTP 200, 캐시 미사용, 3235ms, 입력 369 및 출력 32토큰. 이 응답의 적용은 가상 옷장으로 재생했다. 임시 결과는 /private/tmp/fm-assist31/after3.xcresult, 화면은 원본 프로젝트 outputs/FitMatch-QA31에 있다.
+
+초기 검사에서 진단 객체 해제 중 시뮬레이터 충돌을 재현하고 해제 처리를 수정했다. 이어진 UI 검사에서는 앱 홈 준비를 기다리도록 테스트를 수정한 뒤 전체 선별 항목을 다시 실행했다.
+
+공유 시뮬레이터를 종료했다. 진행 중인 빌드나 에이전트는 없다. 실기기 Apple Intelligence, 사용자 계정의 실제 상품 전 과정, 전체 Release Gate, Release 아카이브와 TestFlight 전송은 NOT RUN. 운영과 QA 서버 구성·함수·스키마 변경은 하지 않았다. 다음에는 별도 승인 범위에서 QA 실기기와 배포 전 검증을 진행한다.
+
+## 2026-12-28 14:31 KST · QA 30번 내부 테스트 배정 완료
+
+사용자가 Transporter에서 전송한 FitMatch QA 1.2(30)의 처리 완료를 확인했다. 기존 FitMatch QA Internal 그룹에 배정했고 테스트 중 상태를 확인했다. 새 구매 정책은 사용자와 논의 중이며 소스 변경은 이 세션에서 하지 않았다.
+
+## 2026-12-28 13:37 KST · QA30 옷장 실측 편차 안내
+
+QA29 사용자 캡처는 무신사 1337094에서 개인화 dispersed 판정이었다. 개발 DB에서 M·L·XL·2XL에 원본 실측 7개씩 확인했다. 사용자 옷장 요청의 실제 결과는 확보하지 않았다. QA 결과 카드에서 기존 승인 실측의 옷장 평균 차이가 가장 작은 후보가 하나면 실측상 가까운 사이즈로 안내한다. 동점에는 서버가 계산한 내 옷별 근접 사이즈를 보여준다. 기존 구매 추천, 기록, 서버와 운영은 변경하지 않는다. 대상 소스는 FitMatchFix400 fix/qa400-retailer-readiness. 수정 파일은 PersonalSizeCard.swift 및 PersonalSizeTests.swift다. 공유 iPhone 17e의 Debug-QA에서 새 분산 후보 테스트와 기존 QA 응답 107개 재생을 포함해 선별 37건 PASS, 실패·건너뜀 0건. 결과는 /private/tmp/ssf-fit-check2/qa30-dispersed.xcresult. QA30 Release 아카이브·내부 테스트 전용 서명 내보내기 PASS. 다운로드와 QAExports/1.2-30에 서명 파일을 저장했다. Xcode 계정 인증에서 TestFlight 전송 BLOCKED. Transporter에 새 파일 열기를 요청했다. Apple 접수 후 FitMatch QA Internal에 배정한다.
+
+## 2026-12-28 10:47 KST · QA 29번 내부 테스트 배정 완료
+
+사용자가 Transporter로 전송한 FitMatch QA 1.2(29)를 App Store Connect에서 접수, 처리 완료 순서로 확인했다. 기존 FitMatch QA Internal에 배정했고 해당 빌드의 테스트 중 상태를 확인했다. 이전 전송 차단을 해제한다. 사용자 아이폰 설치 및 에잇세컨즈 데님과 무신사 슬랙스 M 실사용 확인은 대기다.
+
+## 2026-12-28 10:31 KST · QA29 에잇세컨즈 데님 참고 사이즈
+
+사용자 QA28 에잇세컨즈 GM0025121591698과 무신사 5328103 M에서 핵심 실측 부족을 보고했다. SSF 공식 표 7개 사이즈와 무신사 M 저장 기록을 대조했다. QA29는 에잇세컨즈 공식 데님 도해 및 무신사 보유 바지 공식 단면·아웃심을 별도 참고치로 계산한다. 입력 확인, 전체 사이즈의 공통 세 항목, 동점·편차 제한을 거친다. QA Supabase qa_ssf_denim_reference 적용 완료. 공개 v4는 로그인 필요, 보조 함수는 외부에서 실행할 수 없다. QA에 관측된 실측으로 082, 허리 단면 +1.5, 엉덩이 단면 -1, 바깥 기장 +4cm를 확인했다. 추천 화면은 옷과 실측을 설명한다. 정식 추천·직접 비교·저장 경로와 운영은 유지한다. FitMatchFix400 fix/qa400-retailer-readiness의 미커밋 작업본이고, 기존 QA28 아카이브는 그대로 보관했다. iPhone 17e Debug-QA /private/tmp/ssf-fit-check2/qa29.xcresult 선별 36건 PASS, 실패·건너뜀 0건. 신규 참고 사이즈 검사 및 QA28 응답 107건 재생을 포함한다. QA29 Release 아카이브와 내보낸 배포 IPA 검증 PASS. 다운로드 및 QAExports/1.2-29에 서명 파일이 있다. Xcode 전송은 Apple 계정 인증에서 BLOCKED. Transporter에 파일 열기를 요청했고 사용자 전송 대기다.
+
+## 2026-12-28 10:16 KST · QA 28번 내부 테스트 배정 완료
+
+App Store Connect에서 FitMatch QA 1.2(28) 내부 빌드 접수와 처리 완료를 확인했다. 기존 FitMatch QA Internal에 직접 배정했고 28번 테스트 중 상태를 확인했다. 이전 Apple 전송 차단 상태를 해제한다. 실기기 QA는 사용자 확인 대기다. 사용자 확정 범위는 2차 AI 연동과 자라·무신사·유니클로·에잇세컨즈, 3차 추가 쇼핑몰 검토·연동과 AI 고도화다.
+
+## 2026-12-28 09:56 KST · QA 28번 업로드 재확인
+
+사용자 Xcode 로그인 보고 후 재시도했다. 28번 서명 및 소스 재검증 PASS. upload-3.log에서 로컬 Xcode 계정 인증 정보를 읽지 못해 전송 전 실패함을 확인했다. App Store Connect 최신 업로드와 테스트 빌드는 27번이다. Mac이 잠금 전환 중이라 Xcode Organizer와 Transporter 제어가 차단됐다. 보존 IPA를 Transporter로 전송하거나, Mac UI 접근이 복구되면 동일 Organizer 아카이브를 전송한다. 28번 처리 후 FitMatch QA Internal에 배정한다.
+
+## 2026-12-28 09:51 KST · QA 28번 재전송
+
+사용자 로그인 완료 보고 후 App Store Connect에서 QA 27번이 최신임을 확인했다. 보존된 28번 아카이브와 334개 소스 지문, 내부 테스트 전용 설정, 35개 결과를 재검증했다. Xcode 재전송은 전송 전에 로컬 Apple 계정 인증 정보를 읽지 못해 실패했다. Mac 제어는 잠금 상태에서 차단됐다. 기존 서명 IPA와 아카이브를 보존했다. 다음에는 잠금 해제된 Mac의 Xcode Settings > Accounts에서 계정 상태를 확인하고 Organizer에서 같은 아카이브의 내부 테스트 전용 업로드를 재시도한다. 운영 반영과 App Store 출시는 사용자 QA 테스트 후 별도 작업으로 남긴다.
+
+## 2026-12-28 09:43 KST · 에잇세컨즈 QA 1.2(28) · Apple 재인증 대기
+
+- 08:59 중단은 사용자 ‘계석진행’ 지시로 해제. FitMatchFix400의 fix/qa400-retailer-readiness @81556bd 미커밋 작업본 34개 파일 유지. 등록 원본 FitMatch의 bugfix1012와 구분. 재개 후 구현 쪽 변경은 FitMatchTests/PersonalSizeTests.swift의 부위별 카드 검사만 해당한다. 서버 추가 변경, 운영, Git 반영 없음.
+- 공유 iPhone 17e에서 FitMatch-QA Debug-QA 선별 35건 PASS, 실패·건너뜀 0건. 최초 상세용 높이 조건 1건 FAIL 후 간결한 카드에만 별도 높이·너비·글자 확대 검사를 적용해 재실행했다. QA 100+7 응답 재생, 도해 위변조 거절, 375pt 라이트와 큰 글자 다크 렌더 확인. 근거는 /private/tmp/ssf-fit-check2/r4.xcresult 및 등록 원본 outputs/FitMatch-QA400/ssf-size/검증결과.md.
+- Release-QA 아카이브, 앱·공유 확장 서명, QA 연결 및 내부 테스트 전용 IPA 내보내기 PASS. 334개 소스 지문 69179099423f. 전송 파일은 /Users/jinyoung/Developer/FitMatchLocal/QAExports/1.2-28/FitMatch-QA-1.2-28.ipa. 기기 직접 설치용이 아니다.
+- TestFlight BLOCKED. Apple에 전송하기 전 Xcode 계정 인증이 만료됐고 Transporter 응답도 없었다. App Store Connect 마지막 확인 QA 27번 테스트 중. Mac Xcode에 로그인 요청함. 실제 기기와 전체 Release Gate NOT RUN. 이 세션이 시작한 빌드, 테스트, 에이전트, 자동 재시도 없음.
+- 로그인 완료 후 App Store Connect에서 28번 중복부터 확인. 없는 경우 FitMatchFix400에서 D=$PWD, F=/private/tmp/fitmatch-ssf-qa-20261228, V=/private/tmp/ssf-fit-check2, Y=/private/tmp/fix400를 export 후 W=$D T=$F bash "$F/retry-qa28.sh" 2 로 재검증·전송. 임시 파일이 없어졌다면 보존된 IPA 또는 Organizer의 같은 아카이브를 사용한다. Apple 처리 후 FitMatch QA Internal 그룹과 테스트 중 상태만 확인하고 검증결과.md의 차단 기록을 갱신한다.
+
+## 2026-12-28 08:58 KST · 에잇세컨즈 기장과 부위별 안내 · QA 전용
+
+- FitMatchFix400 · fix/qa400-retailer-readiness · 81556bd 미커밋 작업본. 등록 저장소 FitMatch의 bugfix1012와 별도다. 앞선 QA400 수정은 유지했다. 운영·TestFlight·Git 반영 없음.
+- 사용자 승인으로 개발 DB에만 20261228085000_ssf_personal_size.sql의 v3 및 보조 함수 4개를 추가하고 권한·함수 본문을 대조했다. 인증된 개인화에만 동일 도해 실측을 사용한다. 전체 추천 조건과 직접 비교는 유지한다. 이전 빌드는 v2를 사용한다.
+- 기존 상품과 옷 조합 100건에서 직접 비교 승인 100건, 1,143개 실측이 이전과 동일했다. 원본과 대조한 기장 41건 133행. 전체 추천 11→15건, 큰 차이 주의 36건, 부위별 후보 43건, 부위 동점 보류 6건. 별도 원피스 7건은 모두 큰 차이 주의. A의 저장 결과 재조회 일치, 같은 요청을 한 B에 옷 없음, 임시 옷 정리 후 두 옷장 비어 있음. 로컬 PostgreSQL 원복 및 재적용, 도해 불일치·소유권·동점 검사 PASS. 임시 DB 종료.
+- 앱이 새 기장 근거를 직접 비교표에서 찾던 문제 29건을 확인하고 PersonalSizeService.validatePreviews에서 별도 서버 증명을 검증하게 수정했다. 수정 후 FitMatch-QA Debug-QA build-for-testing PASS (ssf-app03). 공유 기기 대기 중 실행을 취소해 시뮬레이터 테스트 NOT RUN. 08:59 사용자 중단 지시로 재개 요청 전 추가 실행 금지. 시뮬레이터 107건 재생 및 라이트·다크 화면, 실기기와 전체 Gate는 미확인.
+- 다음 지시 시 /private/tmp/ssf-fit-check2의 마스킹한 decisions-scrubbed.json, resume 스크립트와 /private/tmp/fix400/build를 사용한다. D=FitMatchFix400 절대 경로, Y=/private/tmp/fix400, W=/private/tmp/ssf-fit-check2로 export 후 D에서 bash "$Y/build" ssf-app04 성공 시 ~/.codex/bin/shared-ios-simulator -- bash "$W/resume" r3. finalrun은 패치 재적용 파일이므로 재실행 금지. 자료는 등록 저장소 outputs/FitMatch-QA400/ssf-size에 있다.
+
+## 2026-12-28 08:27 KST · 에잇세컨즈 동일 표본 100개 · QA
+
+- FitMatchFix400 · fix/qa400-retailer-readiness · 81556bd 미커밋 작업본. 앞선 QA400에서 에잇세컨즈 분류와 READY가 95건이었던 결과를 같은 100개로 다시 확인했다. 아래의 이전 수치는 당시 기록이다.
+- 개발 DB에만 QA400 이후 `supabase/sql/qa/20261228080000_eight_seconds_mixed_mini.sql` 적용 PASS. 긴소매 원피스 공식 분류 1행과 미니 경로의 검토된 품번 4행을 등록했다. 기존 함수, 실측 정책, 권한은 변경하지 않았다. 미니 전부를 스커트로 간주하지 않는다. 기존 95개 및 다른 판매처 269개 분류 유지. 기존 저장 자료는 변경 직후 96개만 READY였다.
+- `EightSecondsParser.swift`에서 공식 미니 전체 경로·코드·도해가 일치할 때 허리둘레·엉덩이둘레만 비교용으로 제공한다. 나머지 실측은 원본 유지. 앱에서 새로 조회해 QA에 저장한 100개 모두 분류·READY, 상품 가격·판매 상태와 상품별 재고 옵션 한 개 이상 확인. 실측 2,524개, 365사이즈. 기존 95개 승인 실측 유지. Swift 검사, 두 지도와 QA400 확인 SQL, 신규 QA 원복·로컬 테스트 SQL 추가 또는 갱신.
+- PASS · 공유 iPhone 17e iOS 26.3 FitMatch-QA Debug-QA 테스트 빌드 및 실링크 100개 포함 선별 34건(실패·건너뜀 0). 로컬 PostgreSQL 재실행·원복, 환경·실측·충돌 차단 검사. QA A/B 한 벌씩 같은 그룹·판매 대상에서 다른 상품으로 직접 비교 후보 승인 100건, 365사이즈 차이 1,143개 검산. 기존 저장 95개와 신규 분류 5개를 검사하고 재수집 자료와 대조했다. B가 A의 옷을 읽지 못하고 정리 후 두 계정 활성 옷 0건. 공용 상품 관측 및 전용 추천 이력은 남는다.
+- 자동 추천은 위 100개 조합에서 바지 11건, 핵심 실측 부족 78건, 차이 과다 11건이다. 신규 5건 모두 핵심 실측 부족이다. 미검토 미니 품번, 확인되지 않은 기장 기준은 후속 검토 대상이다. 보고서는 등록 경로 outputs/FitMatch-QA400/ssf100. 실기기·화면 100회·전체 Release Gate·TestFlight·운영·Git 반영 NOT RUN. 공유 시뮬레이터와 자체 빌드, 검사 종료.
+
+## 2026-12-28 05:41 KST · QA400 보완 · 색상·품절·공식 분류
+
+- 작업 위치 `/Users/jinyoung/Developer/FitMatchLocal/FitMatchFix400`, `fix/qa400-retailer-readiness`, 기준 81556bd(앱 f5816f5). 원본 저장소 bugfix1012 및 이전 검사본 FitMatchRetailer400 변경은 보존했다. 구현과 문서·QA SQL·검사 코드는 이 worktree에 미커밋이다. 승인 범위는 QA 공유·품절 두 화면과 개발 DB 공식 분류 49개·실측 매핑 8개·기존 함수 1개다.
+- 개발 DB 적용 PASS. `supabase/sql/qa/20261228044500_qa400_retailer_classification.sql`에 해당하는 데이터와 `fitmatch_vnext.product_comparison_group(uuid)`를 적용하고 건수와 기존 권한·본문을 확인했다. 재실행·원복과 대상 차단은 로컬 PostgreSQL에서 검증했다. QA에 재적용하거나 QA 전용 SQL을 운영에 쓰지 않는다. 사용자 데이터·AI·계산 정책 변경 없음.
+- Safari 한국 유니클로의 상품 경로와 선택 옵션만 비교·전송하고 품번 -000을 색상으로 쓰지 않는다. 공유 버튼 대비를 반전했다. 추천 결과에서는 유효한 현재 상품·옵션만 품절을 안내한다. 무신사는 공유 URL에 다색상 선택이 불명확하면 보류한다. 자라 상세 ID·색상·SKU와 조건부 가격, 에잇세컨즈 단일 cm 표와 검증한 도해를 처리한다. 추천 점수와 과거 기록은 유지한다.
+- 400개 동일 링크를 FitMatch-QA Debug-QA로 조회했다. QA에 보관·재조회한 실측 357→369, 자동 분류 219→355, 자동 분류 및 READY 205→322, 가격과 판매 상태 300→399, 옵션 하나 이상 확인 221→354. 기존 실측 보유 357개만 다시 분류하면 346개로 기존 그룹 변경 없이 127개 추가다. 49개 기본 목록도 별도 확인했다. 가격·상태는 조사 시점 자료다.
+- PASS · 공유 17e iOS 26.3에서 최종 QA 빌드와 63개·72개 두 검사 묶음(중복 제외 94개) 및 유니클로 E492561 색상 19. E487595 색상 39 Safari 공유를 라이트·다크로 실행했다. 로그인·공유·로그아웃 각각 통과. 첫 품절 접근성 검사 FAIL 후 읽기 항목을 고쳐 재검했다. 라이트 1차는 Xcode 결과 저장 공간 부족으로 중단되어 자체 캐시만 정리한 뒤 재실행했다. 기록과 이미지 모두 39, 실측상 L과 L 품절을 확인했다. 실기기 NOT RUN.
+- QA A/B에서 이전 72조합 판정과 사이즈·보류가 모두 같았다. 직접 후보가 있는 61조합 328사이즈 실측 1,029개 검산. 17건 추천 중 수집 당시 재고 10·품절 4·미확인 3. 신규 스커트·원피스 10조합은 8조합 26사이즈 실측 51개, 자동 추천은 핵심 실측 부족 8·공통 조건 없음 2로 모두 보류했다. 총 82건 비식별화 후 Swift 판정·재고 재생 PASS. 전용 계정의 임시 옷만 삭제하고 두 계정의 활성 옷 0건 확인. 공개 상품 관측과 QA 추천 이력은 남긴다.
+- 재검은 공유 시뮬레이터 래퍼에서 직렬 실행한다. Retailer400AuditTests.testIndependentSamples는 FITMATCH_RETAILER_SAMPLE_DIR의 판매처별 공식 링크 JSON 파일을 사용하며 이미 처리한 표본을 건너뛴다. testObservedPurchaseDecisions는 FITMATCH_QA_DECISION_REPLAY의 비식별 자료를 요구한다. Share400UITests는 FITMATCH_DEDICATED_SHARE=1, FITMATCH_EXPECT_SOLD_OUT_L=1 및 당시 상품·색상·품절이 유지된 경우의 QA 전용 UI 검사다. 유효한 QA 로그인과 전용 옷장 사전 준비를 별도로 확인한다. 비공개 입력과 인증 정보는 커밋하지 않는다.
+- 잔여 · 자라 03666117 페이지 실패, 무신사 8개·자라 23개 실측 미확보, 원피스·스커트 기장 기준과 다색상 재고 검증, 일부 무신사 실측표 미확보 시 지연. 400개는 앱의 판매처 처리와 QA API 검증이며 전체 화면을 400회 거친 결과가 아니다. 실주문·재입고·전체 Release Gate·TestFlight·운영·커밋·푸시·병합 NOT RUN. 공유 시뮬레이터 종료. 증거는 등록 저장소의 `outputs/FitMatch-QA400/fix400/검증결과.md`.
+
+## 2026-12-28 03:27 KST · QA28 검증 종료 및 운영 보류
+
+- 사용자 결정은 QA까지만 적용하고 운영은 변경안만 준비하는 것이다. 에잇세컨즈 포함 3cf30de의 QA Gate 87개를 통과한 뒤 로컬 main을 그 커밋까지 전진했다. 추가 쇼핑 개선 f5816f5는 격리 QA에서 검증 후 origin/QA에 반영했다. 로컬 실험 QA 3d4abaa와 origin/main 2d01ea4는 유지했다. 운영 DB·Edge 및 앱 배포 없음.
+- PASS · FitMatch-QA f5816f5의 별도 쇼핑 검사 143/143, Release Gate 87/87. 앞선 01:58의 미완료 상태를 대체한다. iOS 26.3 공유 시뮬레이터에서 앱 63건, 화면 21건, 실계정 Swift DB 31개 사례 433회, 전용 계정 A–E 화면·기록·정리·로그아웃을 확인했다. E492561 색상 19를 M으로 변경해 82점, 3XL 커버롤로 바꾼 후 기록에 XXL 89점. 전환 중 촬영된 제목 겹침은 정지 화면에서 재현 미확인이다.
+- PASS · [카탈로그](Completion/QA28Catalog.md) 실상품 49개 중 당시 구매 가능 47개. 에잇세컨즈 개발 서버 저장·재조회 19개, 82사이즈, 583개 실측. 팬츠 자동 추천 080과 073, 카디건은 기장 근거 미확인으로 보류. 전용 계정 간 분리와 시험용 의류 삭제 후 추천 결과 2건 보존 확인. [AI와 가격 이력](QA/QA28Shopping.md) 개발 서버 실제 응답 5회, [운영 변경안](QA/QA28Production.md) 로컬 14단계 검증 및 재적용 차단 PASS.
+- BLOCKED · 연결된 iPhone은 잠겨 있어 실기기 조작 미검증. 1.2(27) 설치만 확인했다. NOT RUN · 신규 28번 TestFlight, 실제 결제, 운영 반영. 앱 안의 변동 이력과 자발적 구매 응답까지 구현했다. 앱 종료 중 푸시, 제휴 추적과 결제 확인은 없다. QA 브랜치의 소스 반영을 설치본 업데이트로 해석하지 않는다.
+- 로컬 증거는 등록 저장소 outputs/FitMatch-QA28/f5816f5/검증결과.md 및 qa-results.json이다. 원본 세션 정보는 공유하지 않는다.
+
+## 2026-12-28 01:58 KST · QA28 쇼핑 개선 후보
+
+- FitMatchShopping28의 feature/shopping-qa28에서 3cf30de를 바탕으로 작업했다. 기존 QA 27 설치본과 구분한다. 운영 서버 변경과 앱 출시는 하지 않았다.
+- [카탈로그 49개 검증](Completion/QA28Catalog.md), [운영 스키마 기준 로컬 리허설](QA/QA28Production.md), [구매 신호와 비용](QA/QA28Shopping.md). 운영 누락 4개만으로 충분하다는 이전 판단은 복구 2개를 추가한 현재 기록으로 대체한다.
+- 개발 전용 A로 공개 예제 4종과 추가 의류 분석을 호출했다. 5회 HTTP 200, 토큰 1139/104. 월간 B 계정 분리 4종 검사 성공. Edge 단위 47건, 수집기 4건, 배포 실행기 50건 통과. 현재 커밋의 iOS 전체 테스트와 QA Gate는 아직 미완료다.
+
+## 2026-12-27 22:24 KST · 에잇세컨즈 포함 FitMatch QA 1.2(27) 내부 TestFlight
+
+- FitMatch8Seconds · feature/8seconds · 3cf30de의 검증된 트리에서 FitMatch-QA Release-QA로 아카이브했다. 프로젝트 버전은 그대로 두고 빌드에서만 1.2(27) 지정. 앱과 공유 확장 서명, QA 그룹과 URL 스킴, Apple 로그인, 개발 Supabase, dSYM, 에잇세컨즈 및 진단 코드 포함, 내부 전용 옵션 PASS.
+- 22:20 KST Xcode 업로드 성공. [빌드 27](https://appstoreconnect.apple.com/teams/1bec9f23-a741-4a71-88e1-e2c7ff177588/apps/6850936615/testflight/ios/f2359b57-17cb-441a-b793-bfa43cad4aa9) 처리 후 기존 FitMatch QA Internal 1명만 배정했다. 목록에 27번 테스트 중 90일, 26번 테스트 중 89일 확인. 이 기록이 앞선 TestFlight 미실행 상태를 대체한다. 재전송하지 않는다.
+- Xcode Organizer 2026-12-27 및 /private/tmp/fitmatch-8s-testflight-3cf30de에 증거 보관. 현재 26.2 SDK에 대해 2027년 4월부터 iOS 27 SDK 필요 예고. 직전 118건 통과 기록과 동일 트리 확인, 이번에는 테스트 재실행·실기기 설치·에잇세컨즈 전체 출시 검증 NOT RUN. 운영 및 외부 배포, 서버 변경, 커밋·푸시 없음.
+
 ## 2026-12-27 21:11 KST · 전체 링크 화면 흐름과 비교 기록 계약
 
 - 8bbcd3b에서 19개 화면 회귀 통과. 직접 링크 흐름 검사에서 한글 옷장 표시와 원본 옵션을 구분했다. 37e3bf0에서 SwiftUI의 다른 사이즈 카드가 접근성 트리에 Other로 노출되어 멈췄다. 6316d5e에서 표시 이름과 선택 여부를 확인하도록 고쳐 QA 일반 계정의 링크 등록, 결과, M 전환, 내 옷 변경, 구매 대상 등록, 재실행이 통과했다.

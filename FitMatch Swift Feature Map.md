@@ -1,8 +1,18 @@
 # FitMatch Swift Feature Map
 
+2026-12-28 · 쇼핑 비서 QA 작업본
+
+- FitMatchSizeAdvice.plan / tableFor → 검증된 실측의 의류별 지지, 질문 또는 한 사이즈. FitMatchPurchaseOutcome.preference → 실제 구매 후 명시적으로 남긴 평가만 반영.
+- FitMatchShoppingDecision.evaluate / validated / publicFocus / answer → AI의 허용 후보·근거 번호 대조와 응답 1회. CompareFlowSheet.loadPersonalSize / applyDecision → PersonalSizeCard 또는 FitMatchShoppingCard. PersonalSizeStock → 요청별 재고와 대안. FitMatchAIDiagnostics.recordShopping → 설정의 QA 진단.
+- FitMatchShoppingDecisionTests, PersonalSizeTests, PersonalSizeUITests.testDifferentFitsAskOnceThenAlwaysShowOneSize가 이 경로를 검사한다. 시뮬레이터에서만 기존 UI 테스트 전용 기록 주입으로 카드를 독립 실행한다.
+
+2026-12-28 QA 에잇세컨즈 · PersonalSizeService.recommend → validatePreviews 및 PersonalSizeSnapshot.validatedHint → PersonalSizeCard. QA 응답 재생은 Retailer400AuditTests.testObservedPurchaseDecisions.
+
 2026-12-27 · QA 통합 후보의 추가 진입점
 
 - HomeView.latestPersonalSizeCard, PersonalSizeHistoryView.loadPage → PersonalSizeService.history → fitmatch_personal_size_history_v2. CompareFlowSheet → PersonalSizeService.recommend → fitmatch_personal_size_v2.
+- QA28 · ContentView.MainTabView → FitMatchDiscoveryModel → FitMatchOfferWatch. 관심 변동, 품절 유지, 가격·할인 종료·재입고. 원본 가격과 재고는 판매처 입력만 쓴다.
+- QA28 · FitMatchStyleProfileView.BrandSizeSummary → 실제 잘 맞는 옷만 브랜드·비교 그룹별로 센다. FitMatchAIDiagnosticsView → 구매 후 응답과 Luna 요청별 표준 추산. 과거 구매는 같은 상품·옵션·구매 사이즈 ID에서만 다시 보여준다.
 - FitMatchPurchaseFeedback → FitMatchPurchaseOutcome. 구매한 사이즈와 추천 사이즈를 분리한다. 기기 내 계정별 표본을 제품 옵션마다 최신 한 건으로 집계하고 QA 진단에서 확인한다.
 - RecommendView / HomeView → FitMatchDiscoveryModel.sharedInput → personalizedRanking. 공개 상품 스타일 후보는 FitMatchDiscoveryCatalogAI에서 검증한다. 선택 동의 기반 추가 분석과 FitMatchAIDiagnosticsView는 QA 전용이다.
 - FitMatchDiscoveryCatalog.refreshOpened → 옵션별 SizeAvailability → 상품 상세. AtelierAppearance는 FitMatchApp과 MyPageView의 화면 모드 설정을 잇는다.
@@ -121,11 +131,18 @@ Routes supported retailer URLs into retailer-specific parsing.
 
 Retailer implementations include:
 
+### QA400 · 판매 옵션
+
+• FitMatchProductPage.js → FitMatchShareAttachmentExtractor → UniqloURLResolver.selectedURL. Safari 선택값과 직접 공유 주소의 동일 상품 검증은 SharedSelectionTests에서 확인한다.
+• FitMatchDiscoveryCatalog.refreshOpened / refreshZaraPage → ZARAParser의 동일 공식 색상 검증 → SKU·전체 사이즈 라벨 대조. 무신사의 옵션 번호·판매 변형·국내 배송 검증은 musinsaInventory에서 처리한다.
+• CompareFlowSheet.trackPersonalStock → PersonalSizeStock → PersonalSizeCard.purchaseHeading. 추천 응답과 vNext 런타임의 상품·변형·사이즈 UUID, 요청·소유자, 관측 기한을 대조한다. 품절과 미확인 안내는 현재 화면에서만 제공한다. 비교 점수나 이력에는 반영하지 않는다.
+
 ### 에잇세컨즈 (SSF SHOP)
 
 • Shared/FitMatchProductURLRouting.swift → FitMatch/Services/EightSecondsStorefront.swift (상품·가격·옵션·실측표) → EightSecondsParser.swift (원본 관측) → FitMatchSupabaseProductResolver.swift
 • FitMatchDiscoveryCatalog.swift → eightSecondsOffer, 추천 상세와 첫 화면 가격을 같은 정책으로 갱신
-• FitMatchTests/EightSecondsStorefrontTests.swift, EightSecondsIntegrationTests.swift, FitMatchReleaseCurrentUIAuditTests.testEightSecondsLiveDiscovery
+• EightSecondsParser.parsed / record → 미니의 전체 경로·코드와 공식 스커트 도해가 일치할 때 허리둘레·엉덩이둘레만 공통 원본 기준으로 전달. 기장 등은 미확인 상태로 보존한다. 비교 그룹은 서버가 판정한다.
+• FitMatchTests/EightSecondsParserTests.swift, EightSecondsStorefrontTests.swift, EightSecondsIntegrationTests.swift, FitMatchReleaseCurrentUIAuditTests.testEightSecondsLiveDiscovery
 
 ### UNIQLO
 

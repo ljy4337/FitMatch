@@ -7,6 +7,10 @@ import Supabase
 /// credentials, raw prompts or account attributes in a diagnostic event.
 @MainActor
 final class FitMatchAIDiagnostics: ObservableObject {
+    // Nothing asynchronous to tear down. Avoid the Intel simulator's
+    // crashing MainActor back-deployment thunk when a local journal goes away.
+    nonisolated deinit {}
+
     static let shared = FitMatchAIDiagnostics()
     static var available: Bool {
         #if DEBUG
@@ -67,6 +71,18 @@ final class FitMatchAIDiagnostics: ObservableObject {
         let cache, outcome: String
         let errorCode: String?
         let providerAttempted, providerResponded, usageRecorded: Bool
+
+        // GPT-6 Luna standard text rate, 2026-12-28. Gross estimate only.
+        // Aggregate RPC rows lack the response model and billing tier.
+        var standardTextUSD: Double? {
+            guard mock != true, coalesced != true, providerAttempted, providerResponded,
+                  provider == "openai", responseModel == "gpt-6-luna", outcome == "success",
+                  let http = upstreamHttp, (200..<300).contains(http),
+                  ["none", "miss", "bypass"].contains(cache),
+                  let inputTokens, (0...272_000).contains(inputTokens),
+                  let outputTokens, outputTokens >= 0 else { return nil }
+            return (Double(inputTokens) * 0.10 + Double(outputTokens) * 0.50) / 1_000_000
+        }
     }
 
     struct Envelope: Decodable {
@@ -196,6 +212,10 @@ final class FitMatchAIDiagnostics: ObservableObject {
             self.focus = focus
         }
 
+        func applies(to group: String) -> Bool {
+            Self.kinds[group]?.contains(kind) == true
+        }
+
         // Only cite the server's validated numbers. Never change the winner,
         // assign a closet item or turn an ambiguous group into a confirmed one.
         func highlight(_ snapshot: PersonalSizeSnapshot) -> String? {
@@ -234,6 +254,7 @@ final class FitMatchAIDiagnostics: ObservableObject {
     @Published private(set) var size: PersonalSizeSnapshot?
     @Published private(set) var groupTrace: String?
     @Published private(set) var localSizeExplanation: String?
+    @Published private(set) var shoppingTrace: String?
     @Published private(set) var sizeEvent: UUID?
     @Published private(set) var sizeFailed = false
     private(set) var owner: UUID?
@@ -268,6 +289,7 @@ final class FitMatchAIDiagnostics: ObservableObject {
         events = []
         groupTrace = nil
         localSizeExplanation = nil
+        shoppingTrace = nil
         sizeEvent = nil
         size = nil
         sizeFailed = false
@@ -277,6 +299,7 @@ final class FitMatchAIDiagnostics: ObservableObject {
         guard owner == user else { return }
         size = nil
         localSizeExplanation = nil
+        shoppingTrace = nil
         sizeEvent = nil
         sizeFailed = false
         let code = requested ?? group?.groupCode
@@ -289,9 +312,16 @@ final class FitMatchAIDiagnostics: ObservableObject {
     func recordSize(_ snapshot: PersonalSizeSnapshot?, for user: UUID) {
         guard owner == user, snapshot == nil || snapshot?.ownerId == user else { return }
         localSizeExplanation = nil
+        shoppingTrace = nil
         sizeEvent = nil
         size = snapshot
         sizeFailed = snapshot == nil
+    }
+
+    func recordShopping(_ trace: String, for snapshot: PersonalSizeSnapshot) {
+        guard owner == snapshot.ownerId, size?.requestId == snapshot.requestId,
+              size?.variantId == snapshot.variantId else { return }
+        shoppingTrace = trace
     }
 
     func appliedLocal(_ message: String, to request: UUID, owner user: UUID) {

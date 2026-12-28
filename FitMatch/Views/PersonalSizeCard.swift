@@ -48,10 +48,29 @@ struct PersonalSizePresentation {
         switch snapshot.status {
         case .unratedSingle: return "내 옷은 어떻게 맞나요?"
         case .tie: return "실측이 비슷한 사이즈가 있어요"
-        case .largeDifference: return "구매 전 치수를 확인해 주세요"
+        case .largeDifference:
+            #if FITMATCH_QA
+            if let nearestHeldSize { return "실측이 가장 가까운 \(nearestHeldSize.label) 사이즈" }
+            #endif
+            return "구매 전 치수를 확인해 주세요"
         case .directionOnly: return "잘 맞는 옷이 더 필요해요"
         case .noGarments: return "비교할 내 옷이 없어요"
-        case .missingCore: return "비교할 실측이 부족해요"
+        case .dispersed:
+            #if FITMATCH_QA
+            if let candidate = dispersedClosest { return "실측이 가장 가까운 \(candidate.label) 사이즈" }
+            if !dispersedMatches.isEmpty { return "내 옷별로 가까운 사이즈를 확인해요" }
+            #endif
+            return "사이즈 한 가지를 추천하기 어려워요"
+        case .missingCore:
+            #if FITMATCH_QA
+            if let (_, _, size) = snapshot.verifiedDenimReference {
+                return "참고 사이즈 \(size.label)"
+            }
+            if let (hint, size) = widthHint {
+                return "\(PersonalSizeSnapshot.Metric.title(for: hint.code)) 기준 \(size.label)"
+            }
+            #endif
+            return "비교할 실측이 부족해요"
         case .reference, .recommended: return "사이즈를 확인하지 못했어요"
         default: return "사이즈 한 가지를 추천하기 어려워요"
         }
@@ -60,6 +79,26 @@ struct PersonalSizePresentation {
     var purchaseTitle: String {
         guard let selection else { return title }
         return "\(selection.label) 사이즈를 추천해요"
+    }
+
+    func purchaseTitle(for stock: FitMatchDiscovery.Stock) -> String {
+        guard stock == .soldOut, let selection else { return purchaseTitle }
+        return "실측상 \(selection.label)\(shortSizeEnding ? "이" : " 사이즈가") 가장 가까워요"
+    }
+
+    func stockNotice(for stock: FitMatchDiscovery.Stock) -> String? {
+        guard let selection else { return nil }
+        switch stock {
+        case .soldOut: return "\(selection.label)\(shortSizeEnding ? "은" : " 사이즈는") 현재 품절이에요."
+        case .inStock: return nil
+        case .unknown, .stopped: return "\(selection.label) 재고는 쇼핑몰에서 확인해 주세요."
+        }
+    }
+
+    // Keep particles natural for numeric and composite labels such as 32 or M (KR 95).
+    private var shortSizeEnding: Bool {
+        guard let last = selection?.label.last else { return false }
+        return last == "L" || last == "M"
     }
 
     var sizeBadge: String? {
@@ -71,7 +110,11 @@ struct PersonalSizePresentation {
         guard selection == nil else { return nil }
         switch snapshot.status {
         case .noGarments: return .addGarment
-        case .missingCore: return .checkMeasurements
+        case .missingCore:
+            #if FITMATCH_QA
+            if snapshot.verifiedDenimReference != nil { return nil }
+            #endif
+            return .checkMeasurements
         default: return nil
         }
     }
@@ -116,34 +159,150 @@ struct PersonalSizePresentation {
             }
             return snapshot.status == .recommended ? "잘 맞는 \(group) \(count)벌 기준"
                 : "\(group) \(count)벌의 실측에 가장 가까워요."
-        case .dispersed: return "옷장 실측의 편차가 커서 한 사이즈에 근거가 모이지 않았어요."
+        case .dispersed:
+            #if FITMATCH_QA
+            if let candidate = dispersedClosest {
+                let basis = "옷장 \(snapshot.used.count)벌과의 실측 차이를 합쳐 가장 가까운 사이즈예요."
+                if let metric = candidate.metrics.filter(\.warning).max(by: {
+                    abs($0.delta) / $0.step < abs($1.delta) / $1.step
+                }) {
+                    return basis + " 내 옷의 중간 치수보다 " + metric.differenceSentence
+                }
+                return basis + " 옷마다 여유가 달라 아래에서 평소 자주 입는 옷과의 차이를 확인해 보세요."
+            }
+            if !dispersedMatches.isEmpty { return dispersedMatches.joined(separator: " · ") }
+            #endif
+            return "보유한 옷의 실측 차이가 커요. 잘 맞는 옷의 착용감을 옷장에 기록하고 다시 비교해 보세요."
         case .tie:
             let sizes = snapshot.results.filter { $0.ranking == 1 }.map(\.label)
             if sizes.count > 1 {
                 return "\(sizes.joined(separator: " · "))의 실측이 내 옷과 비슷해요. 부위별 차이를 확인해 보세요."
             }
             return "여러 사이즈의 실측이 옷장 치수에 비슷한 정도로 가까워요."
-        case .mixedFit: return "착용 핏이 서로 다르거나 일부 옷에만 기록되어 있어요."
+        case .mixedFit: return "옷마다 핏이 다르거나 기록이 부족해요. 옷장에서 잘 맞는 옷의 실제 핏을 확인해 주세요."
         case .unratedSingle:
             if let garment = snapshot.used.first, count == 1 {
                 return "내 옷장에서 ‘\(garment.caption)’ 한 벌을 찾았어요. 착용감을 알려주시면 다시 계산해요."
             }
             return "비교할 옷의 착용감을 확인해 주세요."
-        case .missingCore: return "같은 측정 기준으로 확인한 공통 치수가 부족해요."
+        case .missingCore:
+            #if FITMATCH_QA
+            if let (advice, garment, _) = snapshot.verifiedDenimReference {
+                let waist = PersonalSizeSnapshot.Metric.differenceSentence(code: "waist_width", delta: advice.waistDelta)
+                let hip = PersonalSizeSnapshot.Metric.differenceSentence(code: "hip_width", delta: advice.hipDelta)
+                let length = PersonalSizeSnapshot.Metric.differenceSentence(code: "outseam", delta: advice.lengthDelta)
+                return "내 옷장 ‘\(garment.caption)’과 비교했어요. 허리와 엉덩이는 상품 둘레를 반으로 나눈 참고치예요. \(waist) \(hip) \(length)"
+            }
+            if let (hint, _) = widthHint {
+                let difference = PersonalSizeSnapshot.Metric.differenceSentence(code: hint.code, delta: hint.delta)
+                if hint.itemIds.count == 1,
+                   let item = snapshot.garments.first(where: { $0.id == hint.itemIds.first }) {
+                    return "내 옷 ‘\(item.caption)’ 기준으로 \(difference)"
+                }
+                return "내 옷 \(hint.itemIds.count)벌을 기준으로 \(difference)"
+            }
+            #endif
+            if snapshot.groupCode == "C", let garment = snapshot.garments.first, snapshot.garments.count == 1 {
+                return "내 옷장에 ‘\(garment.caption)’이 있어요. \(requirement)"
+            }
+            return "상품과 내 옷에서 같은 기준으로 비교할 치수가 부족해요. 쇼핑몰 사이즈표와 내 옷의 측정 방법을 함께 확인해 주세요."
         case .noGarments: return "같은 종류의 옷을 등록하면 실측을 비교할 수 있어요."
         case .largeDifference:
+            #if FITMATCH_QA
+            if let nearest = nearestHeldSize, let risk = heldSizeWarning {
+                var text = "\(comparisonBasis) 기준으로 " + risk.differenceSentence
+                if let close = nearest.metrics.first(where: { metric in
+                    ["chest_width", "chest_circumference", "waist_width", "waist_circumference",
+                     "hip_width", "hip_circumference"].contains(metric.code) && !metric.warning
+                }) {
+                    text += " \(close.differenceSentence)"
+                }
+                return text
+            }
+            #else
             if let nearest = snapshot.results.first(where: { $0.ranking == 1 }),
                let risk = nearest.metrics.first(where: { $0.warning }) {
                 return "가장 가까운 \(nearest.label)도 \(comparisonBasis) 기준으로 " + risk.differenceSentence
             }
+            #endif
             return "가장 가까운 사이즈도 부위에 따라 옷장 실측과 차이가 커요."
         case .directionOnly:
+            let action = " 옷장에 잘 맞는 옷을 추가하고 다시 비교해 보세요."
             let ratings = Set(snapshot.garments.compactMap(\.comfort))
-            if ratings == [.small] { return "작게 느꼈다고 기록한 옷만 있어요." }
-            if ratings == [.large] { return "크게 느꼈다고 기록한 옷만 있어요." }
-            return "작거나 크게 느꼈다고 기록한 옷만 있어요."
+            if ratings == [.small] { return "작게 느꼈다고 기록한 옷만 있어요." + action }
+            if ratings == [.large] { return "크게 느꼈다고 기록한 옷만 있어요." + action }
+            return "작거나 크게 느꼈다고 기록한 옷만 있어요." + action
         }
     }
+
+    #if FITMATCH_QA
+    fileprivate var widthHint: (PersonalSizeSnapshot.WidthHint, PersonalSizeSnapshot.Size)? {
+        guard snapshot.status == .missingCore, let hint = snapshot.validatedHint,
+              let size = snapshot.sizes.first(where: { $0.id == hint.sizeId })
+        else { return nil }
+        return (hint, size)
+    }
+
+    // Describe the server's validated wardrobe distances separately from a purchase recommendation.
+    private var dispersedClosest: PersonalSizeSnapshot.Result? {
+        guard snapshot.status == .dispersed, snapshot.decisionMethod == .wardrobe,
+              snapshot.used.count >= 2, snapshot.results.count >= 2,
+              let minimum = snapshot.results.compactMap(\.wardrobeDistance).min(),
+              snapshot.results.allSatisfy({ $0.wardrobeDistance != nil })
+        else { return nil }
+        let closest = snapshot.results.filter { abs(($0.wardrobeDistance ?? .infinity) - minimum) < 0.000001 }
+        return closest.count == 1 ? closest.first : nil
+    }
+
+    private var dispersedMatches: [String] {
+        guard snapshot.status == .dispersed else { return [] }
+        let used = snapshot.used
+        let facts = (snapshot.matches ?? []).compactMap { match -> String? in
+            guard let garment = used.first(where: { $0.id == match.id }),
+                  let size = snapshot.sizes.first(where: { $0.id == match.sizeId })
+            else { return nil }
+            return "\(garment.caption) → \(size.label)"
+        }
+        return Array(facts.prefix(2))
+    }
+
+    private var nearestHeldSize: PersonalSizeSnapshot.Result? {
+        guard snapshot.source == "eight_seconds", snapshot.status == .largeDifference else { return nil }
+        let leaders = snapshot.results.filter { $0.ranking == 1 }
+        return leaders.count == 1 ? leaders.first : nil
+    }
+
+    private var heldSizeWarning: PersonalSizeSnapshot.Metric? {
+        nearestHeldSize?.metrics.filter(\.warning).max {
+            abs($0.delta) / $0.step < abs($1.delta) / $1.step
+        }
+    }
+
+    var heldSizeCaution: String? {
+        if let (hint, _) = widthHint {
+            let missing = hint.missing.compactMap { code -> String? in
+                switch code {
+                case "length": "기장"
+                case "waist": "허리둘레"
+                case "hip": "엉덩이둘레"
+                case "waist_or_hip": "허리둘레 또는 엉덩이둘레"
+                default: nil
+                }
+            }.joined(separator: ", ")
+            guard !missing.isEmpty else { return nil }
+            let caution = abs(hint.delta) > hint.step ? "\(PersonalSizeSnapshot.Metric.title(for: hint.code)) 차이가 커요. " : ""
+            let requirement = caution + "구매 전 같은 기준의 \(missing) 실측을 확인해 주세요."
+            if let code = hint.cautionCode, let delta = hint.cautionDelta {
+                return "내 옷 기준으로 " + PersonalSizeSnapshot.Metric.differenceSentence(code: code, delta: delta) + " " + requirement
+            }
+            return requirement
+        }
+        if let warning = heldSizeWarning {
+            return "구매 전 \(warning.title) 차이를 확인해 주세요."
+        }
+        return nil
+    }
+    #endif
 
     var comparisonBasis: String {
         let count = snapshot.used.count
@@ -195,9 +354,12 @@ private struct SizeDifferenceList: View {
 
 struct PersonalSizeCard: View {
     let snapshot: PersonalSizeSnapshot
+    var purchaseStock: PersonalSizeStock? = nil
     var highlight: String? = nil
     var onDeviceInsight = false
     var isHistory = false
+    var comparisonsOnly = false
+    var priorFit: String? = nil
     var onNextAction: ((PersonalSizePresentation.NextAction) -> Void)? = nil
     var imageURL: (UUID) -> String? = { _ in nil }
     var onRate: (() -> Void)? = nil
@@ -208,7 +370,9 @@ struct PersonalSizeCard: View {
     private var presentation: PersonalSizePresentation { .init(snapshot: snapshot) }
 
     var body: some View {
-        if !isHistory, let pick = presentation.selection {
+        if comparisonsOnly {
+            comparisonRows
+        } else if !isHistory, let pick = presentation.selection {
             VStack(spacing: 12) {
                 purchaseCard(pick)
                 PersonalSizePreviewCard(preview: .init(snapshot: snapshot, pick: pick), imageURL: imageURL)
@@ -220,7 +384,7 @@ struct PersonalSizeCard: View {
                             Label(onDeviceInsight ? "FitMatch AI 옷장 분석" : "FitMatch AI 비교 포인트", systemImage: "sparkles")
                                 .accessibilityIdentifier("personal-ai-focus")
                         } else {
-                            Label("추천 근거 자세히 보기", systemImage: "ruler")
+                            Label("상세 비교 결과", systemImage: "ruler")
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.bold())
@@ -234,7 +398,7 @@ struct PersonalSizeCard: View {
                 NavigationStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text(presentation.purchaseTitle).font(.title2.bold())
+                            purchaseHeading(font: .title2.bold())
                             Text(presentation.explanation).font(.subheadline)
                             if let note = presentation.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
                             Divider()
@@ -248,7 +412,7 @@ struct PersonalSizeCard: View {
                         }
                         .padding()
                     }
-                    .navigationTitle("추천 근거 자세히 보기")
+                    .navigationTitle("상세 비교 결과")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("닫기") { showEvidence = false } }
                 }
@@ -260,14 +424,34 @@ struct PersonalSizeCard: View {
         }
     }
 
+    @ViewBuilder
+    private func purchaseHeading(font: Font) -> some View {
+        let stock = purchaseStock?.status(for: snapshot, at: .now) ?? .unknown
+        Text(presentation.purchaseTitle(for: stock))
+            .font(font)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("personal-size-decision")
+        if let notice = presentation.stockNotice(for: stock) {
+            Label(notice, systemImage: stock == .soldOut ? "exclamationmark.circle" : "info.circle")
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(notice))
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityIdentifier("personal-size-stock")
+        }
+    }
+
     private func purchaseCard(_ pick: PersonalSizeSnapshot.Result) -> some View {
         Group {
             VStack(alignment: .leading, spacing: 10) {
-                Text(presentation.purchaseTitle)
-                    .font(.title.weight(.bold))
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("personal-size-decision")
+                purchaseHeading(font: .title.weight(.bold))
                 Text(presentation.explanation)
+                if let priorFit {
+                    Label(priorFit, systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("personal-size-purchase-feedback")
+                }
                 if let note = presentation.note {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("personal-size-fit-caution")
@@ -308,6 +492,14 @@ struct PersonalSizeCard: View {
                         .accessibilityIdentifier("personal-size-decision")
                     Text(presentation.explanation)
                         .font(.subheadline)
+                    #if FITMATCH_QA
+                    if let caution = presentation.heldSizeCaution {
+                        Label(caution, systemImage: "exclamationmark.triangle")
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityIdentifier("personal-size-held-caution")
+                    }
+                    #endif
+                    if !isHistory, let priorFit { Text(priorFit).font(.subheadline.weight(.medium)) }
                     if let note = presentation.note {
                         Text(note)
                             .font(.footnote)
@@ -353,29 +545,26 @@ struct PersonalSizeCard: View {
                     .accessibilityIdentifier("personal-size-next-action")
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    if !snapshot.results.isEmpty {
-                        DisclosureGroup(presentation.selection == nil ? "사이즈별 차이 보기" : "다른 사이즈 확인", isExpanded: $showSizes) {
-                            sizeRows
-                        }
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 46)
-                        .accessibilityIdentifier("personal-size-other-sizes")
-                    }
-                    if let links = snapshot.matches, !links.isEmpty {
-                        DisclosureGroup("내 옷별로 가장 가까운 사이즈", isExpanded: $showMatches) {
-                            matchRows(links)
-                        }
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 46)
-                        .accessibilityIdentifier("personal-size-closet-matches")
-                    }
+                    comparisonRows
                     if !snapshot.garments.isEmpty || snapshot.status == .missingCore {
-                        DisclosureGroup("추천 근거 자세히 보기", isExpanded: $showEvidence) {
-                            details
+                        #if FITMATCH_QA
+                        let title = presentation.heldSizeCaution == nil ? "상세 비교 결과" : "비교 근거 자세히 보기"
+                        #else
+                        let title = "상세 비교 결과"
+                        #endif
+                        if isHistory {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("상세 비교 결과").font(.headline)
+                                details
+                            }
+                            .padding(.vertical, 7)
+                            .accessibilityIdentifier("personal-size-evidence")
+                        } else {
+                            DisclosureGroup(title, isExpanded: $showEvidence) { details }
+                                .padding(.vertical, 7)
+                                .frame(minHeight: 46)
+                                .accessibilityIdentifier("personal-size-evidence")
                         }
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 46)
-                        .accessibilityIdentifier("personal-size-evidence")
                     }
                 }
             }
@@ -383,6 +572,25 @@ struct PersonalSizeCard: View {
             .tint(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var comparisonRows: some View {
+        if !snapshot.results.isEmpty {
+            DisclosureGroup(presentation.selection == nil ? "사이즈별 차이 보기" : "다른 사이즈 확인", isExpanded: $showSizes) {
+                sizeRows
+            }
+            .padding(.vertical, 7)
+            .frame(minHeight: 46)
+            .accessibilityIdentifier("personal-size-other-sizes")
+        }
+        if let links = snapshot.matches, !links.isEmpty {
+            DisclosureGroup("내 옷별로 가장 가까운 사이즈", isExpanded: $showMatches) {
+                matchRows(links)
+            }
+            .padding(.vertical, 7)
+            .frame(minHeight: 46)
+            .accessibilityIdentifier("personal-size-closet-matches")
         }
     }
 
@@ -442,9 +650,30 @@ struct PersonalSizeCard: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        #if FITMATCH_QA
+        let hint = presentation.widthHint?.0
+        let hintIds = Set(hint?.itemIds ?? [])
+        let hintCodes = [hint?.code, hint?.cautionCode].compactMap { $0 }
+        #else
+        let hintIds: Set<UUID> = []
+        let hintCodes: [String] = []
+        #endif
+        let excludedMetrics = snapshot.excludedMetrics?.filter { !hintCodes.contains($0.code) } ?? []
+        return VStack(alignment: .leading, spacing: 10) {
             if snapshot.status == .missingCore {
+                #if FITMATCH_QA
+                if snapshot.verifiedDenimReference != nil {
+                    Text("허리·엉덩이는 둘레를 단면으로 환산했고 기장은 허리부터 밑단까지의 바깥 길이를 비교했어요. 원단과 핏에 따라 착용감은 달라질 수 있어요.")
+                } else if let hint {
+                    let title = PersonalSizeSnapshot.Metric.title(for: hint.code)
+                    Text("\(title) · 내 옷 기준 \(hint.center.cm)cm · 상품 \(hint.target.cm)cm").bold()
+                    if let caution = presentation.heldSizeCaution { Text(caution) }
+                } else {
+                    Text(presentation.requirement)
+                }
+                #else
                 Text(presentation.requirement)
+                #endif
             }
             if let row = presentation.selection {
                 Text("치수 유사도 \(row.score)점 · 공통 실측 \(row.metrics.count)개").bold()
@@ -466,7 +695,7 @@ struct PersonalSizeCard: View {
                     }
                 }
             }
-            if let excludedMetrics = snapshot.excludedMetrics, !excludedMetrics.isEmpty {
+            if !excludedMetrics.isEmpty {
                 Text("비교에서 제외한 실측").bold()
                 ForEach(excludedMetrics, id: \.code) { metric in
                     Text("\(PersonalSizeSnapshot.Metric.title(for: metric.code)) · \(metric.title)")
@@ -474,15 +703,18 @@ struct PersonalSizeCard: View {
             }
             if !snapshot.garments.isEmpty {
                 Divider()
-                Text(presentation.selection == nil ? "검토한 내 옷" : "비교에 사용한 내 옷").bold()
-                ForEach(snapshot.used) { item in
+                let heading = hintIds.isEmpty
+                    ? (presentation.selection == nil ? "검토한 내 옷" : "비교에 사용한 내 옷")
+                    : "참고 치수에 사용한 내 옷"
+                Text(heading).bold()
+                ForEach(hintIds.isEmpty ? snapshot.used : snapshot.garments.filter { hintIds.contains($0.id) }) { item in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.caption)
                         Text([item.comfort?.title ?? "착용감 미선택", item.fit?.title ?? "핏 미선택"].joined(separator: " · "))
                             .foregroundStyle(.secondary)
                     }
                 }
-                ForEach(snapshot.excluded) { exclusion in
+                ForEach(snapshot.excluded.filter { !hintIds.contains($0.id) }) { exclusion in
                     if let item = snapshot.garments.first(where: { $0.id == exclusion.id }) {
                         Text("\(item.caption) · 제외 (\(exclusion.title))")
                             .foregroundStyle(.secondary)
@@ -758,11 +990,15 @@ extension PersonalSizeSnapshot.Metric {
         }
     }
     var particle: String {
+        Self.particle(for: title)
+    }
+
+    private static func particle(for title: String) -> String {
         guard let last = title.unicodeScalars.last, (0xAC00...0xD7A3).contains(last.value) else { return "" }
         return (last.value - 0xAC00) % 28 == 0 ? "가" : "이"
     }
     private var direction: String {
-        direction(for: delta)
+        Self.direction(code: code, delta: delta)
     }
 
     var summary: String {
@@ -771,29 +1007,30 @@ extension PersonalSizeSnapshot.Metric {
     }
 
     var differenceSentence: String {
-        describeDifference(delta)
+        Self.differenceSentence(code: code, delta: delta)
     }
 
     fileprivate func differenceSentence(comparedWith owned: Double) -> String {
-        describeDifference(target - owned)
+        Self.differenceSentence(code: code, delta: target - owned)
     }
 
-    private func direction(for delta: Double) -> String {
+    private static func direction(code: String, delta: Double) -> String {
         let length = code.contains("length") || code == "outseam" || code == "inseam" || code.contains("rise")
         return length ? (delta > 0 ? "길어요" : "짧아요") : (delta > 0 ? "커요" : "작아요")
     }
 
-    fileprivate var differenceValue: String { differenceValue(for: delta) }
+    fileprivate var differenceValue: String { Self.differenceValue(code: code, delta: delta) }
 
-    private func describeDifference(_ delta: Double) -> String {
-        "\(title)\(particle) \(differenceValue(for: delta))."
+    static func differenceSentence(code: String, delta: Double) -> String {
+        let title = title(for: code)
+        return "\(title)\(particle(for: title)) \(differenceValue(code: code, delta: delta))."
     }
 
-    private func differenceValue(for delta: Double) -> String {
+    private static func differenceValue(code: String, delta: Double) -> String {
         let magnitude = abs(delta)
         if magnitude < 0.000001 { return "같아요" }
         let amount = magnitude < 0.005 ? "0.01cm 미만으로" : "\(magnitude.cm)cm"
-        return "\(amount) 더 \(direction(for: delta))"
+        return "\(amount) 더 \(direction(code: code, delta: delta))"
     }
 }
 
@@ -806,6 +1043,9 @@ struct PersonalSizeHistoryView: View {
     @State private var loading = true
     @State private var hasNext = true
     @State private var page = 0
+    @State private var pendingHideID: UUID?
+    @State private var hiding = false
+    @State private var hideFailed = false
 
     var body: some View {
         NavigationStack {
@@ -817,7 +1057,16 @@ struct PersonalSizeHistoryView: View {
                                 VStack(alignment: .leading, spacing: 16) {
                                     Text(record.productName).font(.title3.bold())
                                     #if DEBUG && FITMATCH_QA
+                                    #if targetEnvironment(simulator)
+                                    if isPreviewFixture, record.selection == nil,
+                                       let plan = FitMatchSizeAdvice.plan(record, owner: owner) {
+                                        ShoppingDecisionTestHost(plan)
+                                    } else {
+                                        PersonalSizeCard(snapshot: record, isHistory: !isPreviewFixture)
+                                    }
+                                    #else
                                     PersonalSizeCard(snapshot: record, isHistory: !isPreviewFixture)
+                                    #endif
                                     #else
                                     PersonalSizeCard(snapshot: record, isHistory: true)
                                     #endif
@@ -831,21 +1080,48 @@ struct PersonalSizeHistoryView: View {
                                 Text(record.productName).font(.headline)
                                 Text(PersonalSizePresentation(snapshot: record).title)
                                     .font(.subheadline)
-                                Text([String(record.createdAt.prefix(10)), record.color.map { "색상 \($0)" }]
-                                    .compactMap { $0 }.joined(separator: " · "))
-                                    .font(.footnote).foregroundStyle(.secondary)
                             }
                         }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button {
+                                pendingHideID = record.id
+                            } label: {
+                                Label("삭제", systemImage: "trash")
+                            }
+                            .tint(.red)
+                            .disabled(loading || hiding)
+                        }
+                        .accessibilityAction(named: "삭제") {
+                            if !loading && !hiding { pendingHideID = record.id }
+                        }
                     }
-                    if loading { ProgressView() }
+                    if loading || hiding { ProgressView() }
                     else if failed { Button("추천 기록 다시 불러오기") { page += 1 } }
-                    else if records.isEmpty { Text("저장된 사이즈 추천이 없어요.") }
                     else if hasNext { Button("더 보기") { page += 1 } }
+                    else if records.isEmpty { Text("저장된 사이즈 추천이 없어요.") }
                 }
             }
             .navigationTitle("개인화 추천 기록")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
+            .alert("추천 기록을 삭제할까요?", isPresented: Binding(
+                get: { pendingHideID != nil },
+                set: { if !$0 { pendingHideID = nil } }
+            )) {
+                Button("취소", role: .cancel) { pendingHideID = nil }
+                Button("삭제", role: .destructive) {
+                    guard let id = pendingHideID else { return }
+                    pendingHideID = nil
+                    hideRecord(id)
+                }
+            } message: {
+                Text("기록과 홈의 최근 비교에서 사라져요.")
+            }
+            .alert("추천 기록을 삭제하지 못했어요", isPresented: $hideFailed) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("연결 상태를 확인하고 다시 시도해 주세요.")
+            }
             .task(id: page) {
                 guard auth.authenticatedUserID == owner else { return }
                 #if FITMATCH_QA
@@ -874,6 +1150,26 @@ struct PersonalSizeHistoryView: View {
             }
         }
         .onChange(of: auth.authenticatedUserID) { records = []; dismiss() }
+    }
+
+    private func hideRecord(_ id: UUID) {
+        guard !loading, !hiding, auth.authenticatedUserID == owner else { return }
+        hiding = true
+        Task { @MainActor in
+            defer { hiding = false }
+            do {
+                try await PersonalSizeService.hideHistory(owner: owner, requestID: id)
+                guard auth.authenticatedUserID == owner else { return }
+                records.removeAll { $0.id == id }
+                NotificationCenter.default.post(
+                    name: PersonalSizeService.historyHiddenNotification,
+                    object: owner,
+                    userInfo: ["requestID": id]
+                )
+            } catch {
+                if auth.authenticatedUserID == owner { hideFailed = true }
+            }
+        }
     }
 
     #if DEBUG && FITMATCH_QA

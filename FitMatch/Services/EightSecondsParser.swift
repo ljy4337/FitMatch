@@ -68,16 +68,23 @@ enum EightSecondsParser {
         metadata.structuredFacts["ssf_conditional_price_krw"] = product.conditionalPrice.map(String.init)
 
         let ruler = chart.diagramURL?.lastPathComponent
+        // SSF uses one mini chart for skirts and skorts. Its circumference
+        // rows have the same definition, but the lengths and hems do not.
+        let miniChart = path == "여성 > 스커트 > 미니"
+            && metadata.structuredFacts["ssf_category_codes"] == "SFMA41|SFMA41A05|SFMA41A05A02"
+            && chart.diagramURL?.absoluteString == "https://img.ssfshop.com/size_gd/pc_07_size_skirt_kr_230523.png"
         let sizes = chart.sizes.map { size -> ParsedProductSize in
             let option = product.options.first { $0.size == size.label }
             let available = option?.availability ?? .unknown
-            let records = size.measurements.map { record($0, ruler: ruler) }
+            let records = size.measurements.map {
+                record($0, ruler: ruler, categoryID: product.breadcrumbs.last?.code, miniChart: miniChart)
+            }
             var display = GarmentMeasurements(shoulder: 0, chest: 0, totalLength: 0, sleeveLength: 0)
             for record in records {
                 switch record.measurementCode {
                 case .shoulderWidthSeamToSeam: display.shoulder = record.value
                 case .sleeveShoulderSeamToCuff: display.sleeveLength = record.value
-                case .pantsOutseamWaistToHem: display.totalLength = record.value
+                case .pantsOutseamWaistToHem, .skirtLengthWaistToHem: display.totalLength = record.value
                 case .riseCrotchToWaistFront: display.rise = record.value
                 case .hemWidthEdgeToEdge: display.hem = record.value
                 default: break // Never store circumferences as flat widths.
@@ -105,11 +112,14 @@ enum EightSecondsParser {
         ).normalizedSizes().recordingParserProvenance(parserCode: source, parserVersion: "1")
     }
 
-    private static func record(_ row: Store.Measurement, ruler: String?) -> ParsedMeasurement {
+    private static func record(
+        _ row: Store.Measurement, ruler: String?, categoryID: String?, miniChart: Bool
+    ) -> ParsedMeasurement {
         let projection: (MeasurementCode, MeasurementDisplayKind)
         let parser: String
         switch ruler {
-        case "Size_PC_A10A03A03_kr_230523.png", "Size_PC_A10A03A10_kr_230523.png", "Size_PC_A10A05A04_kr_230523.png":
+        case "Size_PC_A10A03A03_kr_230523.png", "Size_PC_A10A03A10_kr_230523.png",
+             "Size_PC_A10A05A04_kr_230523.png", "Size_PC_A10A05A14_kr_230523.png":
             parser = source
             projection = switch row.label {
             case "허리둘레": (.waistCircumferenceGarment, .waist)
@@ -119,7 +129,19 @@ enum EightSecondsParser {
             case "밑단너비": (.hemWidthEdgeToEdge, .hem)
             default: (.unknown, .unknown)
             }
-        case "pc_03_size_knit_kr_230523.png":
+        case "pc_07_size_skirt_kr_230523.png" where categoryID == "SFMA41A05A01"
+            || (miniChart && (row.label == "허리둘레" || row.label == "엉덩이둘레")):
+            parser = source
+            projection = switch row.label {
+            case "허리둘레": (.waistCircumferenceGarment, .waist)
+            case "엉덩이둘레": (.unknown, .hip)
+            case "옷길이(아웃심)": (.skirtLengthWaistToHem, .totalLength)
+            case "밑단너비": (.hemWidthEdgeToEdge, .hem)
+            default: (.unknown, .unknown)
+            }
+        case "pc_03_size_knit_kr_230523.png", "pc_01_size_dress_kr_230523.png",
+             "pc_05_size_outer_kr_240521.png", "Size_PC_A10A03A05_kr_240521.png",
+             "Size_PC_A10A05A20A03_kr_240521.png", "Size_PC_A10A05A08_kr_240521.png":
             parser = source
             projection = switch row.label {
             case "가슴둘레": (.chestCircumferenceGarment, .chest)

@@ -140,6 +140,74 @@ struct FitMatchDiscoveryTests {
         #expect(FitMatchDiscoveryCatalog.zaraOffer(in: wrongOffer, finalURL: item.url, for: item)?.stock == .soldOut)
     }
 
+    @Test func zaraUnpinnedLinkUsesVerifiedSeasonalVariantAndRealSizeSKU() throws {
+        let url = try #require(URL(string: "https://www.zara.com/kr/ko/example-p02521404.html"))
+        let item = FitMatchDiscovery.Item(
+            id: "zara:02521404", familyID: "zara:02521404", shop: .zara, name: "오버셔츠", brand: "ZARA",
+            url: url, imageURL: nil, category: .top, features: .init(), price: nil, stock: .unknown, checkedAt: nil
+        )
+        let html = #"""
+        <script>zara.analyticsData = {"productId":555066528,"productRef":"02521404-I2026","catentryId":555071548,"colorCode":"737","currency":"KRW","mainPrice":258900};</script>
+        <script type="application/ld+json">{"@type":"ProductGroup","name":"오버셔츠","productGroupID":"02521404","hasVariant":[
+          {"sku":"555071548-737-1","offers":{"availability":"https://schema.org/InStock"}},
+          {"sku":"555071549-738-1","offers":{"availability":"https://schema.org/OutOfStock"}}
+        ]}</script>
+        """#
+        let htmlOffer = try #require(FitMatchDiscoveryCatalog.zaraOffer(in: html, finalURL: url, for: item))
+        #expect(htmlOffer.price == 258_900 && htmlOffer.stock == .inStock)
+        #expect(htmlOffer.sizeInventory == nil)
+        let identity = try #require(ZARAProductPageParser.identity(requestedURL: url, resolvedURL: url, html: html))
+        #expect(ZARAProductPageParser.parse(html: html, sourceURL: url, identity: identity).canonicalURLString
+            == "https://www.zara.com/kr/ko/example-p02521404.html?v1=555071548")
+        let details = #"""
+        {"analyticsData":{"page":{"shop":"KR","currency":"KRW"},"colorCode":"737","mainPrice":258900,
+          "catentryId":555071548,"productId":555066528,"productRef":"02521404-I2026"},
+         "product":{"id":555066528,"detail":{"reference":"02521404-I2026","colors":[
+           {"id":"737","productId":555071548,"price":258900,"oldPrice":369900,
+            "pricing":{"price":{"value":258900,"currency":{"code":"KRW","exponent":0}}},
+            "sizes":[{"sku":555066529,"name":"S (KR 90)","price":258900,"oldPrice":369900,"availability":"in_stock"},
+                     {"sku":555066530,"name":"M (KR 95-100)","price":258900,"oldPrice":369900,"availability":"out_of_stock"}]}]}}}
+        """#
+        func decode(_ text: String, identity: ZARAProductIdentity?) throws -> FitMatchDiscoveryCatalog.Offer? {
+            let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
+            let payload = try #require(object as? [String: Any])
+            return FitMatchDiscoveryCatalog.decodeZaraOffer(payload, for: item, identity: identity)
+        }
+        let offer = try #require(try decode(details, identity: identity))
+        #expect(offer.price == 258_900 && offer.discount?.regular == 369_900)
+        #expect(offer.sizeInventory?.last == .init(id: "555066530", label: "M (KR 95-100)", stock: .soldOut))
+        #expect(try decode(details, identity: nil) == nil)
+        #expect(try decode(details.replacingOccurrences(of: "737", with: "738"), identity: identity) == nil)
+        #expect(try decode(details.replacingOccurrences(of: "555066528", with: "555071548"), identity: identity) == nil)
+        let capturedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let sizes = ["S (KR 90)", "M (KR 95-100)", "M"].map {
+            ParsedProductSize(name: $0, measurements: .init(shoulder: 45, chest: 54, totalLength: 70, sleeveLength: 24))
+        }
+        func availability(
+            _ body: String = details, variant: String = "555071548", after seconds: TimeInterval = 1
+        ) throws -> [ParsedProductSize] {
+            let requestURL = try #require(URL(string: url.absoluteString + "?v1=\(variant)&ajax=true"))
+            let response = FitMatchRetailerAPIResponseCapture(
+                requestURL: requestURL, httpStatus: 200, collectedAt: capturedAt, body: Data(body.utf8))
+            return ZARAProductPageParser.applyingAvailability(
+                to: sizes, from: response, identity: identity, now: capturedAt.addingTimeInterval(seconds))
+        }
+        let live = try availability()
+        #expect(live.map(\.availabilityStatus) == ["AVAILABLE", "SOLD_OUT", nil])
+        #expect(live[1].availabilityEvidence["sku"] == "555066530")
+        #expect(live[1].availabilityEvidence["catentry_id"] == "555071548")
+        #expect(live[1].availabilityValidUntil == capturedAt.addingTimeInterval(300))
+        #expect(try availability(variant: "555071549") == sizes)
+        #expect(try availability(after: 300) == sizes)
+        #expect(try availability(details.replacingOccurrences(of: "555066530", with: "555066529")) == sizes)
+        let selected = try #require(URL(string: url.absoluteString + "?v1=555071549"))
+        let pinnedItem = FitMatchDiscovery.Item(
+            id: "02521404", familyID: "zara:02521404", shop: .zara, name: "오버셔츠", brand: "ZARA",
+            url: selected, imageURL: nil, category: .top, features: .init(), price: nil, stock: .unknown, checkedAt: nil
+        )
+        #expect(FitMatchDiscoveryCatalog.zaraOffer(in: html, finalURL: url, for: pinnedItem) == nil)
+    }
+
     @Test func inactiveClosetSnapshotsDoNotAffectTaste() {
         let item = UserFit(sourceName: "직접 입력", brandName: "예시", gender: .unisex,
             productName: "코튼 셔츠", category: .top, detailCategory: .shirt, sizeName: "M",
@@ -219,6 +287,26 @@ extension FitMatchDiscoveryTests {
 #endif
 
 extension FitMatchDiscoveryTests {
+    @Test func verifiedCouponIsDistinctFromPublicPriceEvenWithoutABaseSale() throws {
+        var quote: [String: Any] = [
+            "currency": "KRW", "normalPrice": 195_000, "salePrice": 156_000,
+            "isOptionSalePriceVaried": false, "isSale": true, "couponDiscount": true,
+            "couponPrice": 124_800, "extraDiscountAmount": 10_680, "finalPrice": 114_120
+        ]
+        func offer() throws -> FitMatchDiscoveryCatalog.Offer {
+            let row: [String: Any] = ["goodsNo": 1, "goodsPrice": quote]
+            return try #require(FitMatchDiscoveryCatalog.decodeMusinsaOffer(["data": row], id: "1"))
+        }
+        let combined = try offer()
+        #expect(combined.price == 195_000)
+        #expect(combined.discount == .init(regular: 195_000, sale: 114_120, conditional: true))
+        quote["isSale"] = false
+        quote["salePrice"] = 195_000
+        #expect(try offer().discount == combined.discount)
+        quote["finalPrice"] = 1
+        #expect(try offer().discount == nil)
+    }
+
     @Test func musinsaSeparatesSaleStateFromStockAndConditions() throws {
         var quote: [String: Any] = [
             "currency": "KRW", "normalPrice": 39_900, "salePrice": 35_990,
@@ -291,6 +379,46 @@ extension FitMatchDiscoveryTests {
         #expect(decode([medium, large], groups: [group, ["name": "컬러"]]) == nil)
     }
 
+    @Test func musinsaInventoryUsesOneVerifiedColourAndDomesticSellerDelivery() throws {
+        let colorValues: [[String: Any]] = [
+            ["no": 10, "name": "오트밀", "sequence": 0, "isDeleted": false],
+            ["no": 11, "name": "블랙", "sequence": 1, "isDeleted": false]
+        ]
+        let sizeValues: [[String: Any]] = [
+            ["no": 31, "name": "M", "sequence": 0, "isDeleted": false],
+            ["no": 32, "name": "L", "sequence": 1, "isDeleted": false]
+        ]
+        let groups: [[String: Any]] = [
+            ["name": "C", "isDeleted": false, "optionValues": colorValues],
+            ["name": "Size", "isDeleted": false, "optionValues": sizeValues]
+        ]
+        func variant(_ id: Int, size: Int, color: Int, goods: Int = 5968618) -> [String: Any] {
+            ["goodsNo": goods, "no": id, "optionValueNos": [size, color], "isDeleted": false, "activated": true]
+        }
+        let items = [variant(41, size: 31, color: 10), variant(42, size: 32, color: 10)]
+        let delivery = ["willReleaseDate": "2026-12-29", "willArrivalDate": "2026-12-31"]
+        let promise: [String: Any] = ["fulfillmentType": "DIRECT", "fulfillmentCountryCode": NSNull()]
+        let medium: [String: Any] = ["productId": 5968618, "productVariantId": 41, "outOfStock": true,
+                                    "isRedirect": false, "promiseFacet": promise]
+        let large: [String: Any] = ["productId": 5968618, "productVariantId": 42, "outOfStock": false,
+                                   "isRedirect": false, "promiseFacet": promise, "domesticDelivery": delivery]
+        func decode(_ quoteRows: [[String: Any]], _ optionItems: [[String: Any]]) -> [FitMatchDiscovery.SizeAvailability]? {
+            let options: [String: Any] = ["meta": ["result": "SUCCESS"], "data": ["basic": groups, "optionItems": optionItems]]
+            return FitMatchDiscoveryCatalog.decodeMusinsaSizeInventory(
+                ["meta": ["result": "SUCCESS"], "data": quoteRows], options: options, productID: "5968618")
+        }
+        #expect(decode([large, medium], items + [variant(43, size: 31, color: 11, goods: 3154695)]) == [
+            .init(id: "41", label: "M", stock: .soldOut), .init(id: "42", label: "L", stock: .inStock)
+        ])
+        #expect(decode([large, medium], items + [variant(43, size: 31, color: 11)]) == nil)
+        var noDelivery = large
+        noDelivery.removeValue(forKey: "domesticDelivery")
+        #expect(decode([noDelivery, medium], items)?.last?.stock == .unknown)
+        noDelivery["domesticDelivery"] = delivery
+        noDelivery["promiseFacet"] = ["fulfillmentType": "DIRECT", "fulfillmentCountryCode": "US"]
+        #expect(decode([noDelivery, medium], items)?.last?.stock == .unknown)
+    }
+
     @Test func uniqloComparesOnlyPurchasableSizesOfSelectedColorAndLength() throws {
         func row(_ id: String, _ color: String, _ length: String, _ price: Int, _ sale: Int) -> [String: Any] {
             let visible = ["showFlag": true]
@@ -304,6 +432,10 @@ extension FitMatchDiscoveryTests {
         let rows = [row("A", "69", "000", 39_900, 29_900), row("B", "69", "000", 39_900, 39_900),
                     row("C", "00", "000", 14_900, 14_900), row("D", "69", "001", 12_900, 12_900)]
         let payload: [String: Any] = ["result": ["productId": "E450259-000", "l2s": rows] as [String: Any]]
+        #expect(FitMatchDiscoveryCatalog.decodeUniqloOffer(
+            payload, inventory: nil, id: "E450259", color: "69", length: nil) == nil)
+        #expect(FitMatchDiscoveryCatalog.decodeUniqloOffer(
+            payload, inventory: nil, id: "E450259", color: "00", length: nil)?.price == 14_900)
         func offer(_ a: String, _ b: String, color: String = "69") throws -> FitMatchDiscoveryCatalog.Offer {
             let stock = ["result": ["A": ["statusCode": a], "B": ["statusCode": b],
                                     "C": ["statusCode": "IN_STOCK"], "D": ["statusCode": "IN_STOCK"]]]

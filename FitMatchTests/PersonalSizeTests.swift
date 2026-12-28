@@ -8,12 +8,12 @@ final class PersonalSizeTests: XCTestCase {
     // projection. Real QA tests are separate from in-memory render tests.
     private let user = UUID()
     private func snapshot(_ status: String = "recommended", score: Int = 97, basis: String = "back_neck_to_hem",
-                          forceSelection: Bool = false) throws -> PersonalSizeSnapshot {
-        let sizeID = UUID(), item = UUID()
+                          forceSelection: Bool = false, repeatOf: PersonalSizeSnapshot? = nil) throws -> PersonalSizeSnapshot {
+        let sizeID = repeatOf?.selectedSizeId ?? UUID(), item = UUID()
         let eligible = forceSelection || status == "recommended" || status == "reference"
         let json = """
-        {"owner_id":"\(user)","request_id":"\(UUID())","product_id":"\(UUID())",
-         "variant_id":"\(UUID())","product_name":"테스트 재킷","color":"19",
+        {"owner_id":"\(user)","request_id":"\(UUID())","product_id":"\(repeatOf?.productId ?? UUID())",
+         "variant_id":"\(repeatOf?.variantId ?? UUID())","product_name":"테스트 재킷","color":"19",
          "group_code":"B","policy":"personal-size-v1","created_at":"2026-12-23",
          "sizes":[{"id":"\(sizeID)","label":"XL"}],
          "status":"\(status)","used_ids":["\(item)"],"excluded":[],
@@ -58,6 +58,65 @@ final class PersonalSizeTests: XCTestCase {
         """
     }
 
+    private func stockRuntime(_ value: PersonalSizeSnapshot, status: String = "SOLD_OUT",
+                              variantID: UUID? = nil, optionID: UUID? = nil, source: String = "uniqlo",
+                              externalVariant: String = "19") throws -> VNextProductRuntimeDTO {
+        let choice = try XCTUnwrap(value.selection)
+        let json = """
+        {"found":true,"product":{"id":"\(value.productId)","source_code":"\(source)","source_product_key":"4827195",
+         "product_name":"테스트","classification_status":"READY","product_structure_code":"SINGLE","audience_code":"MEN"},
+         "variants":[{"id":"\(variantID ?? value.variantId)","source_variant_key":"\(externalVariant)",
+          "sizes":[{"id":"\(optionID ?? choice.id)","size_label":"XL","source_size_key":"XL","canonical_measurements":{},
+           "availability":{"status":"\(status)","evidence_fingerprint":"verified",
+           "observed_at":"2026-12-27T19:03:57.203+00:00","valid_until":"2026-12-27T19:08:57+00:00"}}]}]}
+        """
+        return try JSONDecoder().decode(VNextProductRuntimeDTO.self, from: Data(json.utf8))
+    }
+
+    func testStockRequiresFreshExactOptionAndDoesNotRewriteFit() throws {
+        let value = try snapshot()
+        let at = try Date("2026-12-27T19:05:00Z", strategy: .iso8601)
+        let runtime = try stockRuntime(value)
+        let receipt = try XCTUnwrap(PersonalSizeStock.confirmed(for: value, runtime: runtime))
+        XCTAssertEqual(receipt.status(for: value, at: at), .soldOut)
+        let copy = PersonalSizePresentation(snapshot: value)
+        XCTAssertEqual(copy.purchaseTitle(for: .soldOut), "실측상 XL이 가장 가까워요")
+        XCTAssertEqual(copy.stockNotice(for: .soldOut), "XL은 현재 품절이에요.")
+        XCTAssertEqual(copy.stockNotice(for: .unknown), "XL 재고는 쇼핑몰에서 확인해 주세요.")
+        XCTAssertNil(copy.stockNotice(for: .inStock))
+        XCTAssertEqual(copy.purchaseTitle(for: .inStock), copy.purchaseTitle)
+        XCTAssertEqual(value.selection?.label, "XL")
+        XCTAssertEqual(receipt.status(for: value, at: receipt.expires), .unknown)
+        XCTAssertEqual(receipt.status(for: value, at: at.addingTimeInterval(-120)), .unknown)
+        XCTAssertEqual(receipt.status(for: try snapshot(repeatOf: value), at: at), .unknown)
+        let available = try stockRuntime(value, status: "AVAILABLE")
+        XCTAssertEqual(PersonalSizeStock.confirmed(for: value, runtime: available)?.status(for: value, at: at), .inStock)
+        for wrong in [try stockRuntime(value, status: "UNKNOWN"), try stockRuntime(value, variantID: UUID()),
+                      try stockRuntime(value, optionID: UUID()), try stockRuntime(snapshot())] {
+            XCTAssertNil(PersonalSizeStock.confirmed(for: value, runtime: wrong))
+        }
+    }
+
+    func testMusinsaQuoteMustBeForExactProductAndUniqueSize() async throws {
+        let value = try snapshot()
+        let runtime = try stockRuntime(value, status: "UNKNOWN", source: "musinsa", externalVariant: "__default__")
+        let same = FitMatchDiscovery.SizeAvailability(id: "1204", label: "XL", stock: .soldOut)
+        let other = FitMatchDiscovery.SizeAvailability(id: "1205", label: "XXL", stock: .inStock)
+        let stock = await PersonalSizeStock.musinsa(for: value, runtime: runtime) { key in
+            XCTAssertEqual(key, "4827195")
+            return [other, same]
+        }
+        XCTAssertEqual(stock?.status(for: value, at: .now), .soldOut)
+        for items in [[other], [same, same], []] {
+            let rejected = await PersonalSizeStock.musinsa(for: value, runtime: runtime) { _ in items }
+            XCTAssertNil(rejected)
+        }
+        let wrong = await PersonalSizeStock.musinsa(for: value, runtime: try stockRuntime(value)) { _ in
+            XCTFail("Wrong retailer should never fetch"); return [same]
+        }
+        XCTAssertNil(wrong)
+    }
+
     func testPurchaseFeedbackIsExplicitScopedAndDoesNotChangeTheDecision() throws {
         let suite = "purchase-test-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -84,6 +143,40 @@ final class PersonalSizeTests: XCTestCase {
         try store.save(result, owner: user, bought: choice, comfort: .large)
         store.clear(owner: user)
         XCTAssertEqual(try store.sample(owner: user).observations.count, 0)
+    }
+
+    func testOnlyReportedPurchasesConnectToTheSameExposureAndVariant() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FitMatchPurchaseOutcome(defaults: defaults)
+        let other = UUID()
+        let first = try snapshot()
+        let next = try snapshot(repeatOf: first)
+        let selected = try XCTUnwrap(first.selection?.id)
+        XCTAssertThrowsError(try store.record(first, owner: other))
+        try store.record(first, owner: user)
+        try store.record(first, owner: user)
+        XCTAssertEqual(try store.funnel(owner: user).shown, 1)
+        try store.record(first, owner: user, tapped: true)
+        try store.record(first, owner: user, tapped: true)
+        XCTAssertEqual(try store.funnel(owner: user).tapped, 1)
+        XCTAssertEqual(try store.funnel(owner: user).reported, 0)
+        try store.save(first, owner: user, bought: selected, comfort: .good)
+        XCTAssertEqual(try store.funnel(owner: user).good, 1)
+        XCTAssertEqual(try store.funnel(owner: other).shown, 0)
+        XCTAssertNil(try store.priorFit(for: first, owner: user))
+        XCTAssertNil(try store.priorFit(for: snapshot(), owner: user))
+        XCTAssertThrowsError(try store.priorFit(for: next, owner: other))
+        XCTAssertTrue(try XCTUnwrap(store.priorFit(for: next, owner: user)).contains("XL"))
+        try store.save(first, owner: user, bought: selected, comfort: .small)
+        XCTAssertEqual(try store.funnel(owner: user).good, 0)
+        XCTAssertTrue(try XCTUnwrap(store.priorFit(for: next, owner: user)).contains("다시 확인"))
+        try store.remove(first, owner: user)
+        XCTAssertEqual(try store.funnel(owner: user).reported, 0)
+        XCTAssertNil(try store.priorFit(for: next, owner: user))
+        store.clear(owner: user)
+        XCTAssertEqual(try store.funnel(owner: user).shown, 0)
     }
 
     func testOwnerEvidenceAndRecalculation() async throws {
@@ -137,6 +230,9 @@ final class PersonalSizeTests: XCTestCase {
         let missing = PersonalSizePresentation(snapshot: try snapshot("missing_core"))
         XCTAssertEqual(missing.title, "비교할 실측이 부족해요")
         XCTAssertEqual(missing.nextAction, .checkMeasurements)
+        XCTAssertTrue(missing.explanation.contains("쇼핑몰 사이즈표"))
+        XCTAssertTrue(missing.explanation.contains("내 옷의 측정 방법"))
+        XCTAssertFalse(missing.explanation.contains("내 옷 정보를 보완"))
         XCTAssertEqual(missing.requirement, "같은 기준의 가슴 실측과 기장이 필요해요.")
     }
 
@@ -148,6 +244,96 @@ final class PersonalSizeTests: XCTestCase {
     }
 
     #if FITMATCH_QA
+    func testExplicitPurchaseFeedbackIsPrivateReversibleAndDoesNotChangeHistory() throws {
+        let name = "qa-assistant-purchase-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = FitMatchPurchaseOutcome(defaults: defaults)
+        let original = try snapshot()
+        let saved = try XCTUnwrap(original.selectedSizeId)
+        let next = try snapshot(repeatOf: original)
+        let other = try snapshot()
+        try store.save(original, owner: user, bought: saved, comfort: .small)
+        let table = FitMatchSizeAdvice.tableFor(other, items: other.used)
+        let report = try XCTUnwrap(store.preference(for: other, owner: user, candidates: table))
+        XCTAssertFalse(report.exact)
+        XCTAssertEqual(report.avoid, other.selectedSizeId)
+        XCTAssertThrowsError(try store.preference(for: other, owner: UUID(), candidates: table))
+        let plan = try XCTUnwrap(FitMatchSizeAdvice.plan(next, owner: user, outcomes: store))
+        XCTAssertTrue(plan.usedFeedback)
+        guard case .recover = plan.fallback else { return XCTFail("Do not re-sell the only size marked too small") }
+        XCTAssertEqual(next.selection?.id, saved)
+        XCTAssertEqual(original.selection?.id, saved)
+        try store.remove(original, owner: user)
+        let after = try XCTUnwrap(FitMatchSizeAdvice.plan(next, owner: user, outcomes: store))
+        XCTAssertFalse(after.usedFeedback)
+        XCTAssertEqual(FitMatchShoppingDecision(plan: after).pick?.id, saved)
+        XCTAssertNil(try store.preference(for: other, owner: user, candidates: table))
+    }
+
+    func testAlreadyPurchasedOtherSizeCanOverrideLiveAdviceWithoutChangingReceipt() throws {
+        let name = "qa-assistant-chosen-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = FitMatchPurchaseOutcome(defaults: defaults)
+        var body = outerwearFixture(parka: false)
+        let old = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: JSONSerialization.data(withJSONObject: body))
+        let size = try XCTUnwrap(old.sizes.first { $0.label == "XXL" })
+        try store.save(old, owner: user, bought: size.id, comfort: .good)
+        body["request_id"] = UUID().uuidString
+        let current = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: JSONSerialization.data(withJSONObject: body))
+        let plan = try XCTUnwrap(FitMatchSizeAdvice.plan(current, owner: user, outcomes: store))
+        XCTAssertTrue(plan.usedFeedback)
+        XCTAssertEqual(FitMatchShoppingDecision(plan: plan).pick?.size.label, "XXL")
+        XCTAssertEqual(current.selection?.label, "XL")
+        XCTAssertEqual(old.selection?.label, "XL")
+        store.clear(owner: user)
+        XCTAssertNil(try store.entry(for: old, owner: user))
+    }
+
+    func testDispersedResultShowsClosestSizeWithoutPurchaseDecision() throws {
+        var body = outerwearFixture(parka: false)
+        body["status"] = "dispersed"
+        body.removeValue(forKey: "selected_size_id")
+        let value = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: JSONSerialization.data(withJSONObject: body))
+        try value.validate(owner: user)
+        let view = PersonalSizePresentation(snapshot: value)
+        XCTAssertNil(view.selection)
+        let expected = try XCTUnwrap(value.results.min { ($0.wardrobeDistance ?? .infinity) < ($1.wardrobeDistance ?? .infinity) })
+        XCTAssertEqual(view.purchaseTitle, "실측이 가장 가까운 \(expected.label) 사이즈")
+        XCTAssertTrue(view.explanation.contains("옷장 4벌"))
+    }
+
+    func testDenimEstimateShowsReferenceWithoutPurchaseDecision() throws {
+        let item = UUID()
+        let size = UUID()
+        var body = outerwearFixture(parka: false)
+        body["source"] = "eight_seconds"
+        body["group_code"] = "C"
+        body["status"] = "missing_core"
+        body.removeValue(forKey: "selected_size_id")
+        body["used_ids"] = [String]()
+        body["excluded"] = [["id": item.uuidString, "reason": "missing_core"]]
+        body["results"] = [[String: Any]]()
+        body["garments"] = [["id": item.uuidString, "name": "원턱 와이드 슬랙스", "size": "M",
+                             "measurements": [[String: Any]]()]]
+        body["sizes"] = [["id": size.uuidString, "label": "082(L)"]]
+        var advice: [String: Any] = ["method": "ssf-denim-reference-v1", "item_id": item.uuidString,
+                                    "size_id": size.uuidString, "waist_delta": 1.5,
+                                    "hip_delta": -1.0, "length_delta": 4.0]
+        body["denim_reference"] = advice
+        let snapshot = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: JSONSerialization.data(withJSONObject: body))
+        let view = PersonalSizePresentation(snapshot: snapshot)
+        XCTAssertNil(view.selection)
+        XCTAssertEqual(view.purchaseTitle, "참고 사이즈 082(L)")
+        XCTAssertTrue(view.explanation.contains("원턱 와이드 슬랙스"))
+        XCTAssertTrue(view.explanation.contains("4cm"))
+        advice["item_id"] = UUID().uuidString
+        body["denim_reference"] = advice
+        let invalid = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: JSONSerialization.data(withJSONObject: body))
+        XCTAssertNil(invalid.verifiedDenimReference)
+    }
+
     func testAutomaticDownJacketRouteAndApprovedExplanations() async throws {
         let group = try JSONDecoder().decode(VNextComparisonGroupDTO.self, from: Data(
             #"{"group_code":"B","mapping_source":"RETAILER_CATEGORY","mapping_method":"VERIFIED_CATEGORY_ALIAS"}"#.utf8))
@@ -307,6 +493,8 @@ final class PersonalSizeTests: XCTestCase {
         let value = try validated()
         let display = PersonalSizePresentation(snapshot: value)
         XCTAssertEqual(display.purchaseTitle, "30 사이즈를 추천해요")
+        XCTAssertEqual(display.purchaseTitle(for: .soldOut), "실측상 30 사이즈가 가장 가까워요")
+        XCTAssertEqual(display.stockNotice(for: .soldOut), "30 사이즈는 현재 품절이에요.")
         XCTAssertEqual(display.title, "참고 사이즈 30")
         XCTAssertEqual(display.selection?.score, 96)
         XCTAssertEqual(value.results[1].score, 96)
@@ -438,6 +626,60 @@ final class PersonalSizeTests: XCTestCase {
         add(attachment)
     }
 
+    #if FITMATCH_QA
+    func testSSFWidthIsNotAPurchaseSize() async throws {
+        let item = UUID(), x = UUID(), y = UUID()
+        func make(delta: Int = 1, other: Int = 106, hintId: UUID? = nil, altered: Bool = false) throws -> PersonalSizeSnapshot {
+            let json = """
+            {"owner_id":"\(user)","request_id":"\(UUID())","product_id":"\(UUID())","variant_id":"\(UUID())",
+            "source":"eight_seconds","product_name":"테스트 니트","group_code":"A","policy":"personal-size-v1",
+            "created_at":"2026-12-28","sizes":[{"id":"\(x)","label":"M"},{"id":"\(y)","label":"L"}],
+            "status":"missing_core","used_ids":[],"excluded":[{"id":"\(item)","reason":"missing_core"}],"results":[],
+            "garments":[{"id":"\(item)","name":"울 니트","size":"M","comfort":"good","fit":"regular","measurements":[
+              {"size_id":"\(x)","code":"chest_circumference","basis":"garment_chest_circumference","mode":"CANONICAL","unit":"cm","weight":2,"owned":99,"target":100},
+              {"size_id":"\(y)","code":"chest_circumference","basis":"garment_chest_circumference","mode":"CANONICAL","unit":"cm","weight":2,"owned":99,"target":\(other)}]}],
+            "width_hint":{"method":"ssf-width-v1","code":"chest_circumference","basis":"garment_chest_circumference",
+              "size_id":"\(hintId ?? x)","center":99,"target":100,"delta":\(delta),"step":\(abs(other-100)),
+              "missing":["length"],"item_ids":["\(altered ? UUID() : item)"]}}
+            """
+            return try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: Data(json.utf8))
+        }
+        let snap = try make()
+        try snap.validate(owner: user)
+        let display = PersonalSizePresentation(snapshot: snap)
+        XCTAssertNil(display.selection)
+        XCTAssertNil(display.sizeBadge)
+        XCTAssertEqual(display.purchaseTitle, "가슴둘레 기준 M")
+        XCTAssertTrue(display.explanation.contains("1cm"))
+        XCTAssertNil(try make(delta: 3).validatedHint)
+        XCTAssertNil(try make(other: 98).validatedHint)
+        XCTAssertNil(try make(hintId: UUID()).validatedHint)
+        XCTAssertNil(try make(altered: true).validatedHint)
+        XCTAssertEqual(snap.validatedHint?.missing, ["length"])
+        var regularHeight: CGFloat?
+        for dark in [false, true] {
+            let view = PersonalSizeCard(snapshot: snap)
+                .padding(16).frame(width: 375).background(Color(.systemGroupedBackground))
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .dynamicTypeSize(dark ? .xxLarge : .large)
+            // This card contains a single disclosure instead of the comparison table.
+            // Check that the larger font grows the card without increasing its width.
+            let image = try await renderPurchaseView(view, dark: dark, fullComparison: false)
+            XCTAssertEqual(image.size.width, 375, accuracy: 0.5)
+            if dark {
+                let initial = try XCTUnwrap(regularHeight)
+                XCTAssertGreaterThan(image.size.height, initial)
+            } else {
+                regularHeight = image.size.height
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = dark ? "ssf-width-dark" : "ssf-width-light"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+    #endif
+
     func testParkaCardRendersWithAndWithoutModelSelection() async throws {
         let data = try JSONSerialization.data(withJSONObject: outerwearFixture(parka: true))
         let snap = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: data)
@@ -454,13 +696,18 @@ final class PersonalSizeTests: XCTestCase {
     }
 
     // SwiftUI ImageRenderer omits the native Menu. Capture the mounted controls as well.
-    private func renderPurchaseView<V: View>(_ view: V) async throws -> UIImage {
+    private func renderPurchaseView<V: View>(_ view: V, dark: Bool = false, fullComparison: Bool = true) async throws -> UIImage {
         let host = UIHostingController(rootView: view.tint(.primary))
         host.safeAreaRegions = []
         let size = host.sizeThatFits(in: CGSize(width: 375, height: 1600))
-        XCTAssertGreaterThan(size.height, 250)
+        if fullComparison {
+            XCTAssertGreaterThan(size.height, 250)
+        } else {
+            // Preserve a full touch row and space for the title, explanation and warning.
+            XCTAssertGreaterThan(size.height, 44 + 32 + 3 * UIFont.preferredFont(forTextStyle: .body).lineHeight)
+        }
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
-        window.overrideUserInterfaceStyle = .light
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
         window.rootViewController = host
         window.isHidden = false
         defer {

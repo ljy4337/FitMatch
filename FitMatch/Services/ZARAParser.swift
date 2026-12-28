@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import WebKit
 
 enum ZARAIntegrationAvailability {
@@ -21,6 +22,7 @@ struct ZARAProductIdentity: Equatable, Sendable {
     let internalProductID: String
     let productReference: String
     let resolutionSource: ResolutionSource
+    var colorCode: String? = nil
 }
 
 /// ZARA KR publishes actual garment measurements in `measureGuideInfo`.
@@ -215,7 +217,9 @@ struct ZARAParser: ProductURLParsing, ZARACategoryResumableParsing {
             guard !sizes.isEmpty else { throw ProductURLParserError.automaticParsingUnavailable }
 
             var resolved = info
-            resolved.sizes = sizes
+            resolved.sizes = ZARAProductPageParser.applyingAvailability(
+                to: sizes, from: detailsCapture, identity: identity
+            )
             // This parser reports garment facts. Server group policy decides
             // whether these measurements can be compared with the selected Closet item.
             resolved.measurementAvailability = .actualMeasurements
@@ -750,14 +754,13 @@ private enum ZARARequestHeaders {
 
 enum ZARAProductPageParser {
     static func styleNumber(from url: URL) -> String? {
-        firstMatch(in: url.absoluteString, pattern: #"-p(\d{8})\.html"#)
+        firstMatch(in: url.path, pattern: #"-p(\d{8})\.html$"#)
     }
 
     static func variantID(from url: URL) -> String? {
-        guard let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?
-            .first(where: { $0.name == "v1" })?
-            .value,
+        let selections = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.filter { $0.name == "v1" } ?? []
+        guard selections.count == 1, let value = selections.first?.value,
               value.range(of: #"^\d+$"#, options: .regularExpression) != nil else {
             return nil
         }
@@ -825,7 +828,8 @@ enum ZARAProductPageParser {
             productReference: productReference,
             resolutionSource: requestedVariantID == nil
                 ? .embeddedAnalyticsSelectedVariant
-                : .urlVariantVerifiedByEmbeddedAnalytics
+                : .urlVariantVerifiedByEmbeddedAnalytics,
+            colorCode: firstMatch(in: analytics, pattern: #""colorCode"\s*:\s*"([0-9]{3})""#)
         )
     }
 
@@ -911,6 +915,13 @@ enum ZARAProductPageParser {
         metadata.normalPrice = price
         metadata.currencyCode = "KRW"
 
+        // A later storefront lookup must open the same selected colour.
+        // Keep the observed source URL separately for retailer evidence.
+        var canonicalURL = URLComponents(url: sourceURL, resolvingAgainstBaseURL: false)
+        if variantID(from: sourceURL) != identity.catentryID {
+            let query = (canonicalURL?.queryItems ?? []).filter { $0.name != "v1" }
+            canonicalURL?.queryItems = query + [URLQueryItem(name: "v1", value: identity.catentryID)]
+        }
         return ParsedProductInfo(
             sourceURL: sourceURL,
             sourceType: .officialStore,
@@ -923,7 +934,7 @@ enum ZARAProductPageParser {
             productID: identity.internalProductID,
             imageURLString: imageURL,
             price: price,
-            canonicalURLString: sourceURL.absoluteString,
+            canonicalURLString: canonicalURL?.url?.absoluteString ?? sourceURL.absoluteString,
             sourceCategoryPath: classification.path,
             sourceCategoryDepth1: classification.sectionName,
             sourceCategoryDepth2: family,
@@ -932,6 +943,98 @@ enum ZARAProductPageParser {
             productMetadata: metadata,
             measurementAvailability: .unavailable
         )
+    }
+
+    /// The product endpoint uses separate identifiers for the parent product,
+    /// the selected colour entry, and the individual purchasable size.
+    static func selectedOfferDetails(
+        in payload: [String: Any], style: String, variant: String, verifiedPage: ZARAProductIdentity?
+    ) -> (color: [String: Any], market: [String: Any], analytics: [String: Any])? {
+        guard let analytics = payload["analyticsData"] as? [String: Any],
+              let market = analytics["page"] as? [String: Any], market["shop"] as? String == "KR",
+              let color = analytics["colorCode"] as? String,
+              color.range(of: #"^[0-9]{3}$"#, options: .regularExpression) != nil,
+              storefrontIdentifier(analytics["catentryId"]) == variant,
+              let product = payload["product"] as? [String: Any],
+              let internalID = storefrontIdentifier(product["id"]),
+              internalID == storefrontIdentifier(analytics["productId"]),
+              let detail = product["detail"] as? [String: Any],
+              let reference = detail["reference"] as? String, reference.hasPrefix(style + "-"),
+              analytics["productRef"] as? String == reference,
+              let colors = detail["colors"] as? [[String: Any]] else { return nil }
+        if let verifiedPage {
+            guard verifiedPage.styleNumber == style, verifiedPage.catentryID == variant,
+                  verifiedPage.internalProductID == internalID, verifiedPage.productReference == reference,
+                  verifiedPage.colorCode.map({ $0 == color }) ?? true else { return nil }
+        }
+        let matches = colors.filter { $0["id"] as? String == color || storefrontIdentifier($0["productId"]) == variant }
+        guard matches.count == 1, let selected = matches.first,
+              selected["id"] as? String == color,
+              storefrontIdentifier(selected["productId"]) == variant else { return nil }
+        return (selected, market, analytics)
+    }
+
+    private static func storefrontIdentifier(_ value: Any?) -> String? {
+        let text: String
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            text = number.stringValue
+        } else if let string = value as? String {
+            text = string
+        } else {
+            return nil
+        }
+        guard let id = Int(text), id > 0 else { return nil }
+        return String(id)
+    }
+
+    static func applyingAvailability(
+        to sizes: [ParsedProductSize], from capture: FitMatchRetailerAPIResponseCapture?,
+        identity: ZARAProductIdentity, now: Date = .now
+    ) -> [ParsedProductSize] {
+        guard let capture, capture.httpStatus == 200 else { return sizes }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let url = URL(string: capture.requestURL), ProductURLSupport.isZARAURL(url),
+              url.scheme == "https", url.path.hasPrefix("/kr/ko/"), styleNumber(from: url) == identity.styleNumber,
+              variantID(from: url) == identity.catentryID, let observed = formatter.date(from: capture.collectedAt),
+              (0..<300).contains(now.timeIntervalSince(observed)),
+              let payload = (try? JSONSerialization.jsonObject(with: capture.body)) as? [String: Any],
+              let detail = selectedOfferDetails(in: payload, style: identity.styleNumber,
+                                                variant: identity.catentryID, verifiedPage: identity),
+              let color = detail.color["id"] as? String, let options = detail.color["sizes"] as? [[String: Any]]
+        else { return sizes }
+        let optionIDs = options.compactMap { storefrontIdentifier($0["sku"]) }
+        guard optionIDs.count == options.count, Set(optionIDs).count == optionIDs.count else { return sizes }
+        let byName = Dictionary(grouping: options) { $0["name"] as? String ?? "" }
+        let chartByName = Dictionary(grouping: sizes, by: \.name)
+        return sizes.map { size in
+            // The chart has no purchasable SKU. Require an exact, unique full
+            // retailer label in both responses for this one verified colour.
+            guard !size.name.isEmpty, chartByName[size.name]?.count == 1,
+                  let matches = byName[size.name], matches.count == 1, let option = matches.first,
+                  let sku = storefrontIdentifier(option["sku"]),
+                  let raw = option["availability"] as? String else { return size }
+            let status: String
+            switch raw.lowercased() {
+            case "in_stock", "low_in_stock", "low_on_stock": status = "AVAILABLE"
+            case "out_of_stock", "sold_out": status = "SOLD_OUT"
+            default: return size
+            }
+            var stocked = size
+            stocked.availabilityStatus = status
+            stocked.availabilityObservedAt = observed
+            stocked.availabilityValidUntil = observed.addingTimeInterval(300)
+            stocked.availabilityEvidence = [
+                "provider": "zara_kr",
+                "provider_entity": "product.detail.colors.sizes",
+                "internal_product_id": identity.internalProductID,
+                "catentry_id": identity.catentryID,
+                "color_code": color,
+                "sku": sku,
+                "stock_status_code": raw
+            ]
+            return stocked
+        }
     }
 
     /// KR storefront analytics publishes the selected offer in whole won.

@@ -48,8 +48,13 @@ struct FitMatchTasteProfileTests {
         ]
         let all = FitMatchDiscoveryCatalog.initial
         let catalog = all.filter { originalIDs.contains($0.id) }
-        #expect(Set(all.map(\.id)).count == 29)
-        #expect(all.filter { $0.shop == .eightSeconds }.count == 4)
+        #expect(Set(all.map(\.id)).count == all.count)
+        #expect(all.count == 49)
+        #expect(all.filter { $0.shop == .eightSeconds }.count == 16)
+        let cardigans = all.filter { $0.shop == .eightSeconds && $0.features.kind == "cardigan" }
+        #expect(cardigans.count == 6)
+        #expect(cardigans.allSatisfy { $0.category == .outer && Traits.from($0).garmentType == "cardigan" })
+        #expect(Traits.from(category: .outer, name: "카디건", initial: .init(), detail: .cardigan).garmentType == "cardigan")
         let expanded = compare(all, inputs: profiles(anchoredAt: sampleProducts()), source: "Expanded QA catalog")
         for result in expanded {
             #expect(Set(result.scores.map(\.id)) == Set(all.map(\.id)))

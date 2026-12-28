@@ -66,6 +66,8 @@ ModelContainer/environment → session observation/recovery → authenticated or
 
 READ FIRST: `FitMatchShareExtension/ShareViewController.swift`, `FitMatch/Services/SharedURLStore.swift`, `FitMatch/ContentView.swift`.
 
+Safari의 한국 유니클로 상품은 `FitMatchShareExtension/FitMatchProductPage.js`가 페이지 주소에서 품번과 색상·기장·사이즈 코드만 전달한다. `Shared/FitMatchShareAttachmentExtractor.swift`가 공식 주소와 상품 경로를 대조한다. 다른 상품과 합성하거나 원문 페이지를 저장하지 않는다.
+
 Read URL/plain text → App Group pending URL + destination (legacy default Compare) → active app reads SharedURLStore → Compare or linked Closet registration routing. The Share UI sets the destination against the exact URL/generation before opening its route. Closet entry passes that URL to the existing LinkClosetRegistrationView and begins its normal product load once; it does not create a separate parser or persistence path. Verify consumption/routing separately from physical Share Sheet handoff.
 
 Close cancels only this extension's saved URL/generation through `Shared/FitMatchSharedURLHandoff.swift`; cancelled extraction callbacks cannot save or open it again.
@@ -78,7 +80,11 @@ Compare start URL card / AddClosetMethodSheet → shared camera sheet (QR/EAN-13
 
 ### FLOW-PRODUCT-LOAD — 상품 링크 불러오기
 
+유니클로 · `UniqloURLResolver.selectedURL` → 공식 선택 코드와 확인 가능한 색상·기장 목록 대조 → 옵션을 보존한 주소. 품번의 -000은 색상 선택 근거가 아니다. 에잇세컨즈 실측표는 해당 단일 표의 cm 헤더 아래 직접 표와 figure.table 안 표만 허용한다.
+
 에잇세컨즈 · 앱과 공유 확장은 `Shared/FitMatchProductURLRouting.swift`에서 SSF샵의 한국 에잇세컨즈 상품 상세 링크만 받는다. `EightSecondsStorefront` → `EightSecondsParser` → 기존 상품 관측·서버 판정으로 이어진다. GM 상품 번호, 색상별 SKU, 옵션 IT 번호와 실측표 열을 분리한다. 바지·카디건 분류와 실측 승인 기준은 `supabase/sql/qa/20261227100000_eight_seconds_retailer_reference.sql` 참고. 다른 SSF 브랜드와 태그 스캔은 추가하지 않았다.
+
+에잇세컨즈 QA 추가 기준은 `supabase/sql/qa/20261228044500_qa400_retailer_classification.sql` 다음에 `20261228080000_eight_seconds_mixed_mini.sql`을 적용한다. SSF 여성 미니에는 치마바지와 스커트가 섞여 있어 공식 설명과 실측표를 검토한 개별 상품만 기존 서버 예외 테이블에서 구분한다. 새 미니 상품의 그룹은 미확정으로 둔다. 긴소매 원피스는 전체 공식 코드와 경로가 일치해야 한다. 그룹 확인과 비교 준비, 자동 추천은 별개로 판정한다.
 
 READ FIRST: `FitMatch/Services/ProductURLParserService.swift`, `FitMatch/ViewModels/ShoppingProductViewModel.swift`, `FitMatch/Services/FitMatchServerAuthorityCoordinator.swift`, `FitMatch/Services/FitMatchSupabaseProductResolver.swift`.
 
@@ -131,6 +137,14 @@ Closet list deletion uses native trailing swipeActions like History. Both full s
 Deletion owner detail: `FitMatchClosetDeletionAction` → `FitMatchClosetSyncCoordinator.deleteServerFirst` → `FitMatchClosetDeletionTransaction`. Serializes with uploads: deletion waits for an active sync (100ms asynchronous checks, bounded at 300 waits), then acquires the same coordinator lock before any deletion work. Account-generation changes/cancellation stop waiting; a stalled sync returns explicit retry guidance. Validates account/exact receipt, journals ambiguous intent, then commits local deletion. Pending retry reconciles already-absent server rows and removes remaining local data before uploads. Missing deletion service never means success. Duplicate Closet client/server identities fail closed through `FitMatchVNextContractValidator.uniqueIdentityIndex`. Tests: `FitMatchClosetDeletionTransactionTests` and the no-Simulator contract script.
 
 ### FLOW-COMPARE — 상품 비교 전체
+
+2026-12-28 · QA 쇼핑 비서. CompareFlowSheet.loadPersonalSize → PersonalSizeService.recommend(v2, 에잇세컨즈 v4) → 검증된 개인화 스냅샷과 후보 실측 → FitMatchSizeAdvice.plan → FitMatchShoppingDecision.evaluate. 장단점이 다른 근소한 후보는 먼저 AI로 판단한다. 한 후보로 좁혀졌으면 바로 표시하고 설명만 보강한다. 실제 핏이나 옷에 따라 결과가 갈릴 때 FitMatchShoppingCard에서 한 번만 묻는다. 답변은 같은 계정·요청·상품·색상에서만 적용한다. 기존 직접 비교는 별도 버튼과 최신 서버 승인을 유지한다.
+
+설정 → AI 진단 → 자동 추천에서 기기 모델, 공개 상품 분석, 실측 대체, 질문 전후와 구매 후 평가 반영을 구분한다. 보류 응답에서 추가한 제안과 사용자의 한 번 답변은 해당 화면에만 적용한다. 서버 기록은 기존 계약을 유지한다. 아래의 이전 QA 기록에서 보류 화면 정책만 이 항목으로 대체한다.
+
+2026-12-28 QA 에잇세컨즈 · CompareFlowSheet → PersonalSizeService → fitmatch_personal_size_v3 → v2 보류 시에만 ssf_approved_lengths_v1, ssf_width_hint_v1 → PersonalSizeCard. 직접 비교·다른 판매처와 이전 빌드는 유지.
+
+QA29 · fitmatch_personal_size_v4 → 기존 v3 보류 시 SSF 데님과 검증된 무신사 바지 한 벌의 단면·둘레 환산 참고치 → PersonalSizeCard. 기존 판정이나 직접 비교 기록을 갱신하지 않는다.
 
 QA 26 · CompareFlowSheet → fitmatch_personal_size_v2 → 기존 후보 승인 및 단일 미평가 재검토 → PersonalSizeCard. 기존 앱의 조회는 v1, 새 앱은 fitmatch_personal_size_history_v2에서 두 종류를 함께 읽는다. 착용감 반영은 정확한 후보 ID 확인 후 FitMatchClosetWearFeedbackEditor → saveClosetWearFeedback → 서버 재조회 → 새 비교 요청. 직접 비교는 별도 선택.
 
@@ -195,7 +209,7 @@ Sleeve exclusion diagnostics: `FitMatchVNextDTOs.VNextAuthorizedCandidateDTO` re
 
 ### FLOW-HISTORY — 비교 기록
 
-QA · RecommendationHistoryView → PersonalSizeHistoryView → fitmatch_personal_size_history_v1 → saved PersonalSizeCard. This owner-scoped snapshot list is independent of direct history below.
+QA · RecommendationHistoryView → PersonalSizeHistoryView → fitmatch_personal_size_history_v2 → saved PersonalSizeCard. This owner-scoped snapshot list is independent of direct history below. The visibility migration applied in development exposes fitmatch_personal_size_hide_history_v1. The server identifies the owner, returns the exact hidden request ID and excludes that row from both history versions. After validating the receipt, Swift removes the row and refreshes the same owner’s Home preview. The stored snapshot remains available for request replay.
 
 The History list and grid derive rows and categories directly from the current SwiftData query, including equal-count replacements. Detail lookup uses the selected comparison ID.
 
@@ -217,11 +231,19 @@ Home, History, Global Search and Result observe `FavoriteProductStore.shared`. U
 
 ### FLOW-DISCOVERY — 상품 추천
 
-에잇세컨즈 · `FitMatchDiscoveryCatalog.initial`의 팬츠 2개와 카디건 2개는 `eightSecondsOffer`가 가격과 판매 옵션을 갱신한다. 최근 본 옷에는 추적용 쿼리를 제거한 공식 상품 주소만 남긴다.
+QA28 · 추천 → 관심 등록 → FitMatchDiscoveryModel.bindSavedOffers / applyOffer → FitMatchOfferWatch. 추천 목록과 달리 관심 필터에서 품절·보유·열람 상품도 유지한다. 같은 계정·카탈로그 URL의 새 관측만 가격 기록과 앱 내 알림에 사용한다. 해제 또는 계정 삭제로 정리한다.
+
+QA28 · CompareFlowSheet의 현재 제안 → FitMatchPurchaseOutcome.record → 쇼핑몰 버튼 선택 → 기록에서 자발적 착용감 저장 → 다음 동일 상품과 옵션의 PersonalSizeCard.priorFit 및 설정의 QA 진단. 클릭은 구매로 집계하지 않는다. 과거 결과와 서버의 선정 사이즈는 수정하지 않는다.
+
+에잇세컨즈 · `FitMatchDiscoveryCatalog.initial`의 팬츠와 카디건 16개는 `eightSecondsOffer`가 가격과 판매 옵션을 갱신한다. 최근 본 옷에는 추적용 쿼리를 제거한 공식 상품 주소만 남긴다.
 
 2026-12-27 · QA 통합 후보. 홈 추천 상품과 추천 탭은 같은 DiscoveryModel을 사용한다. 상품 상세 진입 시에만 열람 신호를 남긴다. 정가·할인과 재고는 판매처 조회 결과다. 관심·쇼핑몰 필터와 가격 정렬을 적용할 수 있다. QA 진단은 설정에서만 접근한다.
 
 홈 최근 추천 / 기록 → 개인화 추천 기록 → 당시 결과 → 구매 후 착용감. 구매 사이즈와 착용감을 직접 선택한 뒤에만 이 기기의 계정별 후기에 반영한다. 서버의 추천·직접 비교·내 옷장 실측은 변경하지 않는다. 추천과 기록 RPC는 두 빌드 모두 v2이며 운영 적용 전 별도 서버 검증이 필요하다.
+
+2026-12-28 · QA400 보완 작업본 · `CompareFlowSheet.loadPersonalSize` → `PersonalSizeStock` → `PersonalSizeCard`. 현재 결과에서만 상품·색상·사이즈·계정·요청과 관측 유효기간을 대조한다. 무신사 재고가 없으면 검증된 단일 옵션 표에서만 별도로 조회한다. 품절이면 가장 가까운 실측과 품절 사실을 함께 표시한다. 미확인이면 쇼핑몰 확인을 안내한다. 저장된 판정·기록과 직접 비교, AI 설명은 그대로 둔다.
+
+2026-12-28 · QA400 보완 작업본 · 자라 일반 링크는 실제로 연 상품 페이지에서 스타일·상품 ID·선택 색상 ID를 확인해 가격과 SKU별 재고를 조회한다. 무신사는 판매가·쿠폰 적용가와 실제 배송 옵션을 분리한다. 가격 또는 상품 전체 재고로 사이즈 재고를 채우지 않는다.
 
 2026-12-26 · QA 26 이후 · 추천 목록 또는 상품 상세 → FitMatchDiscoveryModel.refreshOffers / refreshOpened → FitMatchDiscoveryCatalog → 쇼핑몰 공개 응답 → applyOffer → 조회 시점 기준 유효성 검사 → TasteDiscoveryPrice / TasteDiscoveryStock. 품절·판매 중지는 추천에서 제외한다. 상세 판매 정책은 [DISCOVERY](Docs/Completion/DISCOVERY.md)를 따른다.
 

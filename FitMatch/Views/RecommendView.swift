@@ -115,15 +115,16 @@ struct RecommendView: View {
             shop: selectedShop
         )
 
-        let recent = display(feed.recent)
-        let taste = display(feed.taste)
+        let recent = favoritesOnly ? [] : display(feed.recent)
+        let taste = display(favoritesOnly ? model.savedOffers(shop: selectedShop) : feed.taste)
+        let notices = model.currentNotices().count
         return LazyVStack(alignment: .leading, spacing: 16) {
             #if FITMATCH_QA
             VStack(alignment: .leading, spacing: 8) {
                 heading
                 shopFilters
             }
-            if let owner = authSession.authenticatedUserID {
+            if !favoritesOnly, let owner = authSession.authenticatedUserID {
                 let snapshot = model.sharedInput(owner: owner, closet: closet, history: history).snapshot
                 ShoppingIntentCard(insight: snapshot, analysis: model.interpretation(snapshot, owner: owner),
                                    feed: feed, choose: { model.choose($0, owner: owner, action: $1) },
@@ -135,6 +136,20 @@ struct RecommendView: View {
             shopFilters
             #endif
 
+            if !favoritesOnly, notices > 0 {
+                Button {
+                    selectedShop = nil
+                    favoritesOnly = true
+                } label: {
+                    HStack {
+                        Label("관심 상품 \(notices)개에 가격 인하·재입고 소식이 있어요", systemImage: "bell.badge")
+                        Spacer()
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                    }.font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("discovery.offer.alerts")
+            }
             if favoritesOnly && recent.isEmpty && taste.isEmpty {
                 ContentUnavailableView {
                     Label("저장한 추천 상품이 없어요", systemImage: "heart")
@@ -154,8 +169,8 @@ struct RecommendView: View {
             if !taste.isEmpty {
                 if !recent.isEmpty { Divider() }
                 productSection(
-                    title: feed.hasSignals ? "취향에 맞는 상품" : "쇼핑몰별 둘러보기",
-                    subtitle: feed.highlights,
+                    title: favoritesOnly ? "관심 상품" : (feed.hasSignals ? "추천 상품" : "쇼핑몰별 둘러보기"),
+                    subtitle: favoritesOnly ? "추천 탭을 열면 가격과 재고를 확인해요." : feed.highlights,
                     subtitleID: "discovery.taste.highlights",
                     picks: taste, showsOrder: recent.isEmpty
                 )
@@ -380,7 +395,8 @@ struct RecommendView: View {
     }
 
     private func productDetail(_ item: FitMatchDiscovery.Item, owner: UUID, reason: String? = nil) -> some View {
-        TasteDiscoveryDetail(item: model.detailItem(item), reason: reason) {
+        TasteDiscoveryDetail(item: model.detailItem(item), reason: favoritesOnly ? nil : reason,
+                             observations: model.watched[item.url.absoluteString]?.history ?? []) {
             guard authSession.authenticatedUserID == owner else { return }
             pendingComparison = (owner, item.url.absoluteString)
             activeSheet = nil
@@ -389,6 +405,8 @@ struct RecommendView: View {
             guard authSession.authenticatedUserID == owner else { return }
             model.recordView(item, owner: owner)
             await model.refreshOpened(item) { authSession.authenticatedUserID == owner }
+            guard !Task.isCancelled, authSession.authenticatedUserID == owner else { return }
+            model.markOfferRead(item, owner: owner)
         }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -438,7 +456,6 @@ private struct TasteDiscoveryProductCard: View {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 0) {
                     TasteDiscoveryPhoto(item: item)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.shop.title)
                             .font(.caption.weight(.semibold))
@@ -450,7 +467,7 @@ private struct TasteDiscoveryProductCard: View {
                         TasteDiscoveryPrice(item: item, loading: loading)
                             .padding(.top, 2)
                     }
-                    .padding(.horizontal, 4).padding(.top, 10)
+                    .padding(.horizontal, 9).padding(.top, 10)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -472,7 +489,7 @@ private struct TasteDiscoveryProductCard: View {
                         if accepted { onShopOpened() }
                     }
                 } label: {
-                    Label("쇼핑몰", systemImage: "arrow.up.right")
+                    Label("사러 가기", systemImage: "arrow.up.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                         .frame(minWidth: 44, minHeight: 44)
@@ -480,10 +497,10 @@ private struct TasteDiscoveryProductCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isLink)
-                .accessibilityLabel("\(item.name) 쇼핑몰에서 보기")
+                .accessibilityLabel("\(item.name) 사러 가기")
                 .accessibilityIdentifier("discovery.shop.link.\(item.id)")
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 9)
 
             if let reason, !reason.isEmpty {
                 Text(reason)
@@ -492,10 +509,12 @@ private struct TasteDiscoveryProductCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .lineSpacing(2)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 9)
                     .padding(.bottom, 10)
             }
         }
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -507,6 +526,7 @@ private struct DiscoveryHeart: View {
         let saved = store.isFavorite(item.url.absoluteString)
         Button { _ = store.toggle(item.url.absoluteString) } label: {
             Image(systemName: saved ? "heart.fill" : "heart")
+                .foregroundStyle(saved ? .red : .primary)
                 .font(.body.weight(.medium)).frame(width: 32, height: 32)
                 .background(.regularMaterial, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -608,6 +628,7 @@ struct TasteDiscoveryStock: View {
 private struct TasteDiscoveryDetail: View {
     let item: FitMatchDiscovery.Item
     let reason: String?
+    let observations: [FitMatchOfferWatch.Change]
     let onCompare: () -> Void
 
     var body: some View {
@@ -659,6 +680,23 @@ private struct TasteDiscoveryDetail: View {
                     Text("상품 기준 재고예요. 사이즈별 재고는 쇼핑몰에서 확인해 주세요.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                if !observations.isEmpty {
+                    Divider()
+                    DisclosureGroup("관심 등록 후 가격·재고 기록") {
+                        ForEach(observations) { observation in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(observation.date.formatted(.dateTime.month().day().hour().minute()))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if let price = observation.price {
+                                    Text(TasteDiscoveryPresentation.price(price)).monospacedDigit()
+                                }
+                                if !observation.message.isEmpty { Text(observation.message).font(.subheadline.weight(.semibold)) }
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                        }
+                        Text("이 기기에서 확인한 최근 90일의 변동을 최대 30건 보여드려요. 관심을 해제하면 기록이 삭제돼요.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }.tint(.primary).accessibilityIdentifier("discovery.offer.history")
+                }
                 if let reason, !reason.isEmpty {
                     Divider()
                     Text("추천 이유").font(.headline)
@@ -674,7 +712,7 @@ private struct TasteDiscoveryDetail: View {
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 10) {
                 Link(destination: item.url) {
-                    Label("쇼핑몰", systemImage: "arrow.up.right")
+                    Label("사러 가기", systemImage: "arrow.up.right")
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15))
                 }

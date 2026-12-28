@@ -74,7 +74,7 @@ final class ShareViewController: UIViewController {
 
         openButton.setTitle("상품 비교", for: .normal)
         openButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .bold)
-        openButton.tintColor = .white
+        openButton.tintColor = .systemBackground
         openButton.backgroundColor = .label
         openButton.layer.cornerRadius = 14
         openButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
@@ -83,7 +83,7 @@ final class ShareViewController: UIViewController {
 
         closetButton.setTitle("내 옷 추가", for: .normal)
         closetButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .bold)
-        closetButton.tintColor = .white
+        closetButton.tintColor = .systemBackground
         closetButton.backgroundColor = .label
         closetButton.layer.cornerRadius = 14
         closetButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
@@ -315,7 +315,7 @@ final class ShareViewController: UIViewController {
     private func updateActionButtonAppearance() {
         for button in [openButton, closetButton] {
             button.backgroundColor = button.isEnabled ? .label : .secondarySystemBackground
-            button.tintColor = button.isEnabled ? .white : .secondaryLabel
+            button.tintColor = button.isEnabled ? .systemBackground : .secondaryLabel
         }
     }
 }

@@ -23,7 +23,8 @@ struct RecommendationHistoryView: View {
     @State private var isTopChromeVisible = true
     @State private var isShowingClosetSavedToast = false
     @State private var hidingHistoryIDs = Set<UUID>()
-    @State private var pendingDeleteHistory: RecommendationHistory?
+    @State private var pendingDeleteIDs: [UUID] = []
+    @State private var selection = ContentCollectionSelection()
     var onRecompare: ((FitMatchHistoryRecompareAction.StartRequest) -> Void)?
     var onStartCompare: (() -> Void)?
     var onLogout: (() -> Void)?
@@ -84,20 +85,20 @@ struct RecommendationHistoryView: View {
         } message: {
             Text(saveErrorMessage ?? "")
         }
-        .alert("이 비교 기록을 삭제할까요?", isPresented: Binding(
-            get: { pendingDeleteHistory != nil },
-            set: { if !$0 { pendingDeleteHistory = nil } }
+        .alert("선택한 비교 기록을 삭제할까요?", isPresented: Binding(
+            get: { !pendingDeleteIDs.isEmpty },
+            set: { if !$0 { pendingDeleteIDs = [] } }
         )) {
             Button("취소", role: .cancel) {
-                pendingDeleteHistory = nil
+                pendingDeleteIDs = []
             }
             Button("삭제", role: .destructive) {
-                guard let history = pendingDeleteHistory else { return }
-                pendingDeleteHistory = nil
-                deleteHistory(history)
+                let ids = pendingDeleteIDs
+                pendingDeleteIDs = []
+                deleteHistories(ids)
             }
         } message: {
-            Text("이 비교 기록을 목록에서 삭제할까요?")
+            Text("비교 기록 \(pendingDeleteIDs.count)건이 목록에서 삭제됩니다.")
         }
         .overlay(alignment: .top) {
             if isShowingClosetSavedToast {
@@ -110,6 +111,8 @@ struct RecommendationHistoryView: View {
             invalidateClosetPreparation()
         }
         .onChange(of: authSession.authenticatedUserID) {
+            selection = .init()
+            pendingDeleteIDs = []
             showPersonalHistory = false
             invalidateClosetPreparation()
             closetRegistrationPreparation = nil
@@ -151,7 +154,12 @@ struct RecommendationHistoryView: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 20)
-            ContentFilterBar(filters: historyFilterItems, layout: historyLayoutBinding)
+            if selection.active {
+                ContentSelectionBar(selection: $selection) { pendingDeleteIDs = Array(selection.ids) }
+            } else {
+                ContentFilterBar(filters: historyFilterItems, layout: historyLayoutBinding,
+                                 onSelectItems: makeFilteredHistories().isEmpty ? nil : { selection.active = true })
+            }
         }
         .padding(.top, 8)
     }
@@ -170,9 +178,9 @@ struct RecommendationHistoryView: View {
     @ViewBuilder
     private var historyContent: some View {
         switch historyLayout {
-        case .list:
+        case .list, .largeList:
             historyList
-        case .grid:
+        case .grid, .denseGrid:
             historyGrid
         }
     }
@@ -191,31 +199,11 @@ struct RecommendationHistoryView: View {
                     .listRowInsets(EdgeInsets(top: 36, leading: 20, bottom: 24, trailing: 20))
             } else {
                 ForEach(displayedHistories) { history in
-                    HistoryCard(
-                        history: history,
-                        isFavorite: isFavorite(history),
-                        isPreparingClosetRegistration: preparingHistoryClosetIDs.contains(history.id),
-                        isClosetRegistrationBusy: !preparingHistoryClosetIDs.isEmpty
-                    ) {
-                        toggleFavorite(history)
-                    } onOpen: {
-                        openShoppingMall(history)
-                    } onRecompare: {
-                        recompare(history)
-                    } onAddToCloset: {
-                        prepareHistoryClosetRegistration(history)
-                    } onShowDetail: {
-                        showDetail(history)
-                    }
+                    historyEntry(history, grid: false)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
-                    // Temporarily disabled: restore these lines to re-enable
-                    // right-swipe favorite assignment/removal.
-//                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-//                        favoriteSwipeButton(for: history)
-//                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        deleteSwipeButton(for: history)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if !selection.active { deleteSwipeButton(for: history) }
                     }
                 }
             }
@@ -241,16 +229,7 @@ struct RecommendationHistoryView: View {
                 } else {
                 LazyVGrid(columns: gridColumns, spacing: 14) {
                     ForEach(displayedHistories) { history in
-                        HistoryGridCard(
-                            history: history,
-                            isFavorite: isFavorite(history),
-                            onToggleFavorite: {
-                                toggleFavorite(history)
-                            },
-                            onShowDetail: {
-                                showDetail(history)
-                            }
-                        )
+                        historyEntry(history, grid: true)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -363,7 +342,7 @@ struct RecommendationHistoryView: View {
     }
 
     private var gridColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2)
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: historyLayout.columnCount(accessible: typeSize.isAccessibilitySize))
     }
 
     private var selectedHistoryForDetail: RecommendationHistory? {
@@ -391,47 +370,116 @@ struct RecommendationHistoryView: View {
         }
     }
 
-    private func deleteHistory(_ history: RecommendationHistory) {
-        guard !hidingHistoryIDs.contains(history.id) else { return }
-
-        guard history.isServerBackedVNextHistory else {
-            deleteHistoryLocally(history)
-            return
-        }
-
-        guard let comparisonSync else {
-            saveErrorMessage = "비교 기록 삭제 서비스를 준비하지 못했어요. 문제가 계속되면 문의해 주세요."
-            return
-        }
-
-        let historyID = history.id
-        hidingHistoryIDs.insert(historyID)
+    private func deleteHistories(_ ids: [UUID]) {
+        guard hidingHistoryIDs.isEmpty, !ids.isEmpty else { return }
+        let owner = authSession.authenticatedUserID
+        selection = .init()
+        hidingHistoryIDs = Set(ids)
         Task { @MainActor in
-            defer { hidingHistoryIDs.remove(historyID) }
-            let outcome = await FitMatchHistoryVisibilityAction.delete(
-                history,
-                in: modelContext,
-                comparisonSync: comparisonSync
-            )
-            if let message = outcome.userVisibleMessage {
-                saveErrorMessage = message
+            defer { hidingHistoryIDs = [] }
+            var removed = 0
+            for id in ids {
+                guard authSession.authenticatedUserID == owner else { return }
+                guard let history = histories.first(where: { $0.id == id }) else { continue }
+                let outcome = await FitMatchHistoryVisibilityAction.delete(
+                    history, in: modelContext, comparisonSync: comparisonSync
+                )
+                guard authSession.authenticatedUserID == owner else { return }
+                if let message = outcome.userVisibleMessage {
+                    saveErrorMessage = removed == 0 ? message : "\(removed)건 삭제 후 중단했어요. " + message
+                    break
+                }
+                removed += 1
             }
         }
     }
 
-    private func deleteHistoryLocally(
-        _ history: RecommendationHistory,
-        localSaveFailureMessage: String = "비교 기록을 삭제하지 못했어요. 다시 시도해 주세요."
-    ) {
-        let outcome = FitMatchHistoryVisibilityAction.deleteLocally(
-            history,
-            in: modelContext,
-            afterServerHide: false
-        )
-        if let message = outcome.userVisibleMessage {
-            saveErrorMessage = outcome == .localPersistenceFailed
-                ? localSaveFailureMessage
-                : message
+    private func historyEntry(_ history: RecommendationHistory, grid: Bool) -> some View {
+        let large = historyLayout == .largeList
+        let decision = history.sizeComparisonDecision
+        return ZStack(alignment: grid ? .topTrailing : .trailing) {
+            Group {
+                if grid {
+                    VStack(alignment: .leading, spacing: 8) {
+                        AtelierProductImage(imageURLString: history.productImageURLStringForDisplay,
+                                            category: history.product.category)
+                            .aspectRatio(0.87, contentMode: .fit)
+                        historyEntryText(history, title: decision.sizeTitle)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 8)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        ProductThumbnailView(imageURLString: history.productImageURLStringForDisplay,
+                                             category: history.product.category,
+                                             width: large ? 88 : 56, height: large ? 98 : 62,
+                                             cornerRadius: 12)
+                        historyEntryText(history, title: decision.sizeTitle)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(8)
+                    .padding(.trailing, 44)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(.rect(cornerRadius: 14))
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
+                    .exclusively(before: TapGesture())
+                    .onEnded { gesture in
+                        switch gesture {
+                        case .first:
+                            if !selection.active { selection.toggle(history.id) }
+                        case .second:
+                            if selection.active { selection.toggle(history.id) }
+                            else { showDetail(history) }
+                        }
+                    }
+            )
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selection.ids.contains(history.id) ? [.isSelected, .isButton] : .isButton)
+            .accessibilityAction {
+                if selection.active { selection.toggle(history.id) }
+                else { showDetail(history) }
+            }
+            .accessibilityAction(named: "선택") { selection.toggle(history.id) }
+
+            if selection.active {
+                ContentSelectionMark(selected: selection.ids.contains(history.id))
+                    .padding(4)
+            } else {
+                Button { toggleFavorite(history) } label: {
+                    Image(systemName: isFavorite(history) ? "heart.fill" : "heart")
+                        .foregroundStyle(isFavorite(history) ? .red : .primary)
+                        .frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .buttonStyle(.borderless)
+                .padding(4)
+                .accessibilityLabel(isFavorite(history) ? "관심 해제" : "관심 등록")
+                .contextMenu {
+                    Button("보유한 옷으로 등록", systemImage: "plus") { prepareHistoryClosetRegistration(history) }
+                        .disabled(!preparingHistoryClosetIDs.isEmpty)
+                    Button("사러 가기", systemImage: "arrow.up.right") { openShoppingMall(history) }
+                        .disabled(history.product.sourceURLString == nil)
+                    Button("지금 옷장으로 비교", systemImage: "arrow.clockwise") { recompare(history) }
+                        .disabled(history.product.sourceURLString == nil)
+                }
+            }
+        }
+        .disabled(!hidingHistoryIDs.isEmpty)
+    }
+
+    private func historyEntryText(_ history: RecommendationHistory, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(history.productNameForDisplay)
+                .font(.subheadline.bold())
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            Text(title + " " + history.recommendedSizeForDisplay)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -473,7 +521,7 @@ struct RecommendationHistoryView: View {
     private func deleteSwipeButton(for history: RecommendationHistory) -> some View {
         // Keep the row visible while confirmation is pending.
         Button {
-            pendingDeleteHistory = history
+            pendingDeleteIDs = [history.id]
         } label: {
             Label("삭제", systemImage: "trash")
         }

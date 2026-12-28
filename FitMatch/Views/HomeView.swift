@@ -17,19 +17,8 @@ struct HomeView: View {
     @EnvironmentObject private var session: FitMatchAuthSessionStore
 
     #if FITMATCH_QA
-    @ViewBuilder private var styleBriefing: some View {
-        if let owner = session.authenticatedUserID {
-            let snapshot = discovery.sharedInput(owner: owner, closet: cachedUserFits, history: histories).snapshot
-            if snapshot.summary != nil || snapshot.fact != nil {
-                let analysis = discovery.interpretation(snapshot, owner: owner)
-                let topic = snapshot.feedback?.target ?? analysis?.target ?? snapshot.recent
-                let feed = discovery.feed(owner: owner, closet: cachedUserFits, history: histories, shop: nil)
-                let related = topic.map { target in
-                    (feed.recent + feed.taste).contains { target.matches(.from($0.item)) }
-                } ?? false
-                StyleBriefingCard(snapshot: snapshot, analysis: analysis, related: related, open: onShop)
-            }
-        }
+    private var styleBriefing: some View {
+        StyleBriefingCard()
     }
     #endif
 
@@ -54,20 +43,12 @@ struct HomeView: View {
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if let snapshot = latestPersonalSize,
-                       snapshot.ownerId == session.authenticatedUserID,
-                       let pick = snapshot.selection {
-                        latestPersonalSizeCard(snapshot, pick: pick)
-                    } else if let latestComparison = recentHistories.first {
-                        latestComparisonCard(latestComparison)
-                    }
-                    compareLink
+                    recentComparisonSection
                     closetDashboardSection
                     #if FITMATCH_QA
                     styleBriefing
                     #endif
                     productRecommendations
-                    recentComparisonSection
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 18)
@@ -90,6 +71,12 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FitMatch.personalSizeSaved"))) { notice in
             guard let owner = session.authenticatedUserID, notice.object as? UUID == owner else { return }
+            personalHistoryRevision = UUID()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PersonalSizeService.historyHiddenNotification)) { notice in
+            guard let owner = session.authenticatedUserID, notice.object as? UUID == owner,
+                  let hiddenID = notice.userInfo?["requestID"] as? UUID else { return }
+            if latestPersonalSize?.id == hiddenID { latestPersonalSize = nil }
             personalHistoryRevision = UUID()
         }
         .task(id: PersonalHistoryRequest(owner: session.authenticatedUserID, revision: personalHistoryRevision)) {
@@ -139,42 +126,16 @@ struct HomeView: View {
                 .navigationBarTitleDisplayMode(.inline)
             }
         } label: {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("최근 사이즈 추천", systemImage: "clock.arrow.circlepath")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(snapshot.productName)
-                        .font(.title3.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(pick.label.fitMatchKoreanSizeDisplayName)
-                            .font(.largeTitle.bold())
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(snapshot.status == .recommended ? "추천 사이즈" : "참고 사이즈")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    Label("추천 근거", systemImage: "arrow.right")
-                        .font(.subheadline.bold())
-                        .padding(.top, 5)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if !typeSize.isAccessibilitySize {
-                    Image(systemName: "ruler")
-                        .font(.largeTitle.weight(.light))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 66, height: 86)
-                        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14))
-                        .accessibilityHidden(true)
-                }
+            HomePreviewTile(title: snapshot.productName) {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay { Image(systemName: "ruler").font(.title2) }
+                    .accessibilityHidden(true)
+            } details: {
+                Text((snapshot.status == .recommended ? "추천 사이즈 " : "참고 사이즈 ")
+                     + pick.label.fitMatchKoreanSizeDisplayName)
+                    .font(.caption.weight(.semibold))
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-            .contentShape(RoundedRectangle(cornerRadius: 20))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("home.latestPersonalSize")
@@ -258,16 +219,11 @@ struct HomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 10) {
-                        ForEach(userFits.prefix(5)) { item in
-                            HomeClosetPreviewCard(item: item)
-                                .frame(width: typeSize.isAccessibilitySize ? 150 : 105)
-                        }
+                HomePreviewShelf {
+                    ForEach(userFits.prefix(5)) { item in
+                        HomeClosetPreviewCard(item: item)
                     }
-                    .scrollTargetLayout()
                 }
-                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
             }
         }
     }
@@ -275,36 +231,30 @@ struct HomeView: View {
     private var productRecommendations: some View {
         let feed = discovery.feed(owner: session.authenticatedUserID, closet: cachedUserFits,
                                   history: histories, shop: nil)
-        let picks = Array((feed.recent + feed.taste).prefix(2))
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2)
+        let picks = (feed.recent + feed.taste).prefix(5)
 
         return VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("취향에 맞는 상품", actionTitle: "더보기", action: onShop)
+            sectionHeader("추천 상품", actionTitle: "더보기", action: onShop)
 
             if picks.isEmpty {
                 Text(discovery.isLoading ? "상품을 불러오는 중이에요." : "추천 탭에서 지금 판매 중인 옷을 살펴보세요.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                HomePreviewShelf {
                     ForEach(picks) { pick in
                         Button {
                             if let onOpenShopProduct { onOpenShopProduct(pick.item) } else { onShop() }
                         } label: {
-                            VStack(alignment: .leading, spacing: 8) {
+                            HomePreviewTile(title: pick.item.name) {
                                 AtelierProductImage(imageURLString: pick.item.imageURL, category: pick.item.category)
-                                    .aspectRatio(0.87, contentMode: .fit)
+                            } details: {
                                 Text(pick.item.shop.title)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
-                                Text(pick.item.name)
-                                    .font(.subheadline.bold())
-                                    .fixedSize(horizontal: false, vertical: true)
                                 TasteDiscoveryPrice(item: pick.item, loading: discovery.isLoading)
                                 TasteDiscoveryStock(item: pick.item, loading: discovery.isLoading)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("home.product.\(pick.item.id)")
@@ -315,51 +265,52 @@ struct HomeView: View {
     }
 
     private var recentComparisonSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionHeader("최근 비교", actionTitle: "전체보기", action: onOpenHistory)
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("최근 비교", actionTitle: "전체 보기", action: onOpenHistory)
+            HomePreviewShelf {
+                if let snapshot = latestPersonalSize, snapshot.ownerId == session.authenticatedUserID,
+                   let pick = snapshot.selection {
+                    latestPersonalSizeCard(snapshot, pick: pick)
+                }
+                ForEach(recentHistories.prefix(5)) { history in
+                    recentComparisonTile(history)
+                }
+            }
+        }
+    }
 
-            ForEach(recentHistories.prefix(3)) { history in
-                NavigationLink {
-                    RecommendationResultView(result: history)
+    private func recentComparisonTile(_ history: RecommendationHistory) -> some View {
+        ZStack(alignment: .topTrailing) {
+            NavigationLink {
+                RecommendationResultView(result: history)
+            } label: {
+                HomePreviewTile(title: history.productNameForDisplay) {
+                    AtelierProductImage(imageURLString: history.productImageURLStringForDisplay,
+                                        category: history.product.category)
+                } details: {
+                    Text(history.sizeComparisonDecision.sizeTitle + " " + history.recommendedSizeForDisplay)
+                        .font(.caption.weight(.semibold))
+                }
+            }
+            .buttonStyle(.plain)
+            if history.product.sourceURLString != nil {
+                Button {
+                    _ = favoriteStore.toggle(history.product.sourceURLString)
                 } label: {
-                    HStack(spacing: 12) {
-                        ProductThumbnailView(imageURLString: history.product.imageURLStringForDisplay,
-                                             category: history.product.category, width: 48, height: 58,
-                                             cornerRadius: 10)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(history.product.brand?.name ?? history.product.sourceDisplayName)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Text(history.product.name)
-                                .font(.subheadline.bold())
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("\(history.sizeComparisonDecision.sizeTitle) \(history.recommendedSizeForDisplay)")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 44)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
+                    Image(systemName: isFavorite(history) ? "heart.fill" : "heart")
+                        .foregroundStyle(isFavorite(history) ? .red : .primary)
+                        .frame(width: 32, height: 32)
+                        .background(.regularMaterial, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    Button(isFavorite(history) ? "관심 해제" : "관심", systemImage: isFavorite(history) ? "heart.slash" : "heart") {
-                        _ = favoriteStore.toggle(history.product.sourceURLString)
-                    }
-                    Button("다시 비교", systemImage: "arrow.trianglehead.clockwise") {
-                        recompare(history)
-                    }
-                    .disabled(history.product.sourceURLString == nil)
-                }
-                Divider()
+                .accessibilityLabel(isFavorite(history) ? "관심 해제" : "관심 등록")
             }
+        }
+        .contextMenu {
+            Button("지금 옷장으로 비교", systemImage: "arrow.clockwise") { recompare(history) }
+                .disabled(history.product.sourceURLString == nil)
         }
     }
 
@@ -414,6 +365,40 @@ private struct HomeTrailingIconStyle: LabelStyle {
     }
 }
 
+private struct HomePreviewShelf<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 10) {
+                content
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+    }
+}
+
+private struct HomePreviewTile<Thumbnail: View, Details: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
+    @ViewBuilder let thumbnail: Thumbnail
+    @ViewBuilder let details: Details
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            thumbnail.aspectRatio(0.81, contentMode: .fit)
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+            details
+        }
+        .frame(width: typeSize.isAccessibilitySize ? 150 : 105, alignment: .topLeading)
+        .contentShape(Rectangle())
+    }
+}
+
 private struct HomeClosetPreviewCard: View {
     let item: UserFit
 
@@ -421,9 +406,8 @@ private struct HomeClosetPreviewCard: View {
         NavigationLink {
             ClosetItemDetailView(item: item)
         } label: {
-            VStack(alignment: .leading, spacing: 7) {
+            HomePreviewTile(title: item.productName) {
                 AtelierProductImage(imageURLString: item.imageURLStringForDisplay, category: item.category)
-                    .aspectRatio(0.81, contentMode: .fit)
                     .overlay(alignment: .bottomLeading) {
                         Text(item.sizeName.fitMatchKoreanSizeDisplayName)
                             .font(.caption.bold())
@@ -433,12 +417,9 @@ private struct HomeClosetPreviewCard: View {
                             .background(Color(.systemBackground), in: Capsule())
                             .padding(6)
                     }
-                Text(item.productName)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
+            } details: {
+                EmptyView()
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(item.productName), \(item.sizeName.fitMatchKoreanSizeDisplayName)")
         }

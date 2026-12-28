@@ -33,12 +33,15 @@ struct CompareFlowSheet: View {
     @State private var isShowingSizeTableRecovery = false
     @Environment(\.openURL) private var openURL
     @State private var personalResult: PersonalSizeSnapshot?
+    @State private var personalStock: PersonalSizeStock?
+    #if FITMATCH_QA
+    @State private var shoppingDecision: FitMatchShoppingDecision?
+    #endif
     @State private var personalRequestID = UUID()
     @State private var personalFailed = false
     @ObservedObject private var comparisonFavorites = FavoriteProductStore.shared
     @State private var onDeviceInsight = false
     @State private var showsPersonalFeedback = false
-    @State private var garmentEvent: UUID?
     @State private var garmentHighlight: String?
     @State private var garmentAttempt: UUID?
     @State private var showDirect = false
@@ -466,8 +469,10 @@ private extension CompareFlowSheet {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            #if !FITMATCH_QA
             Text("같은 종류의 옷을 등록하면 다음 비교에 활용할 수 있어요.")
                 .font(.subheadline).multilineTextAlignment(.center)
+            #endif
             PrimaryButton(title: "내 옷 실측 직접 입력") { showManualCloset = true }
             Button("닫기") { dismissComparisonAfterMissingReference() }
         }
@@ -584,6 +589,7 @@ private extension CompareFlowSheet {
                             let saved = comparisonFavorites.isFavorite(url)
                             Button { _ = comparisonFavorites.toggle(url) } label: {
                                 Image(systemName: saved ? "heart.fill" : "heart")
+                                    .foregroundStyle(saved ? .red : .primary)
                                     .font(.title3).frame(width: 44, height: 44)
                             }
                             .buttonStyle(.plain)
@@ -601,13 +607,50 @@ private extension CompareFlowSheet {
                 }
                 let generation = personalSessionGeneration
                 let feedbackItem = unratedItem(for: personalResult)
-                PersonalSizeCard(snapshot: personalResult, highlight: garmentHighlight, onDeviceInsight: onDeviceInsight,
-                    onNextAction: onNextAction, imageURL: { id in
-                        guard let localID = serverReferenceSelectionPlan?.candidates.first(where: {
-                            $0.closetItemID == id && $0.isSelectable
-                        })?.clientItemID else { return nil }
-                        return rows.first { $0.id == localID }?.item.imageURLStringForDisplay
-                    }, onRate: feedbackItem == nil ? nil : { showsPersonalFeedback = true })
+                let image: (UUID) -> String? = { id in
+                    guard let localID = serverReferenceSelectionPlan?.candidates.first(where: {
+                        $0.closetItemID == id && $0.isSelectable
+                    })?.clientItemID else { return nil }
+                    return rows.first { $0.id == localID }?.item.imageURLStringForDisplay
+                }
+                let ordinary = PersonalSizeCard(snapshot: personalResult, purchaseStock: personalStock,
+                    highlight: garmentHighlight, onDeviceInsight: onDeviceInsight,
+                    priorFit: try? FitMatchPurchaseOutcome().priorFit(for: personalResult, owner: personalResult.ownerId),
+                    onNextAction: onNextAction, imageURL: image,
+                    onRate: feedbackItem == nil ? nil : { showsPersonalFeedback = true })
+                Group {
+                    #if FITMATCH_QA
+                    if let decision = shoppingDecision, decision.belongs(to: personalResult) {
+                        let stock = personalStock?.status(for: personalResult, at: .now, advice: decision.pick?.id) ?? .unknown
+                        let alternate = stock == .soldOut ? decision.pick.flatMap {
+                            PersonalSizeStock.alternative($0, in: personalResult,
+                                runtime: serverReferenceSelectionPlan?.target.runtime.vnext, at: .now)
+                        } : nil
+                        if personalResult.selection != nil && !decision.plan.usedFeedback {
+                            ordinary
+                            if let alternate { Text(alternate).font(.subheadline) }
+                        } else {
+                            FitMatchShoppingCard(decision: decision, stock: stock, alternative: alternate,
+                                image: image, add: { showManualCloset = true }) { answer in
+                                guard isCurrentPersonalRequest(personalResult.requestId, owner: personalResult.ownerId,
+                                                               generation: generation), step == .comparisonSummary,
+                                      serverReferenceSelectionPlan?.targetVariantID == personalResult.variantId,
+                                      var current = shoppingDecision, !current.answered else { return }
+                                current.answer(answer, for: personalResult)
+                                guard current.answered, let chosen = current.pick else { return }
+                                shoppingDecision = current
+                                personalStock = PersonalSizeStock.confirmed(for: personalResult,
+                                    runtime: serverReferenceSelectionPlan?.target.runtime.vnext, advice: chosen.id)
+                                FitMatchAIDiagnostics.shared.recordShopping(current.trace, for: personalResult)
+                            }
+                        }
+                    } else {
+                        ordinary
+                    }
+                    #else
+                    ordinary
+                    #endif
+                }
                     .sheet(isPresented: $showsPersonalFeedback) {
                         if let item = feedbackItem, let serverID = personalResult.usedIds.first {
                             NavigationStack {
@@ -623,19 +666,37 @@ private extension CompareFlowSheet {
                             }
                         }
                     }
-                    .task(id: personalResult.requestId) { await explainGarment(personalResult) }
-                    #if FITMATCH_QA
-                    .onChange(of: garmentHighlight) { _, value in
-                        guard let value, isCurrentPersonalRequest(personalResult.requestId, owner: personalResult.ownerId,
-                                                                  generation: generation) else { return }
-                        if onDeviceInsight {
-                            FitMatchAIDiagnostics.shared.appliedLocal(value, to: personalResult.requestId,
-                                                                    owner: personalResult.ownerId)
-                        } else if let event = garmentEvent {
-                            FitMatchAIDiagnostics.shared.applied(event, message: "AI가 고른 비교 포인트 · " + value)
-                        }
+                    .task(id: liveSizeID) {
+                        await trackPersonalStock(personalResult, generation: generation)
                     }
-                    #endif
+                    .task(id: personalResult.requestId) {
+                        guard let owner = authSession.authenticatedUserID, personalResult.ownerId == owner,
+                              personalRequestID == personalResult.requestId else { return }
+                        if liveSizeID == personalResult.selectedSizeId {
+                            try? FitMatchPurchaseOutcome().record(personalResult, owner: owner)
+                        }
+                        #if FITMATCH_QA
+                        if let decision = shoppingDecision, decision.belongs(to: personalResult) {
+                            recordShopping(decision, for: personalResult)
+                            // The size is final. Never make the shopper wait for an
+                            // explanation or allow a late model to change the answer.
+                            if !decision.answered, decision.plan.options.count == 1,
+                               garmentAttempt != personalResult.requestId {
+                                garmentAttempt = personalResult.requestId
+                                let result = await FitMatchShoppingDecision.evaluate(decision.plan,
+                                    publicRows: shoppingPublicRows(for: personalResult))
+                                guard isCurrentPersonalRequest(personalResult.requestId, owner: owner, generation: generation),
+                                      step == .comparisonSummary, result.pick?.id == liveSizeID,
+                                      serverReferenceSelectionPlan?.targetVariantID == personalResult.variantId,
+                                      shoppingDecision?.answered == false else { return }
+                                applyDecision(result, for: personalResult)
+                                recordShopping(result, for: personalResult)
+                            }
+                        }
+                        #else
+                        await explainGarment(personalResult)
+                        #endif
+                    }
             } else if personalFailed {
                 FitMatchCard {
                     VStack(alignment: .leading, spacing: 10) {
@@ -727,6 +788,15 @@ private extension CompareFlowSheet {
             && PersonalSizePresentation(snapshot: personalResult).selection != nil
     }
 
+    private var liveSizeID: UUID? {
+        #if FITMATCH_QA
+        if let personalResult, let shoppingDecision, shoppingDecision.belongs(to: personalResult) {
+            return shoppingDecision.pick?.id
+        }
+        #endif
+        return personalResult?.selectedSizeId
+    }
+
     private var personalSessionGeneration: UUID? {
         #if FITMATCH_QA
         FitMatchAIDiagnostics.shared.generation
@@ -740,6 +810,53 @@ private extension CompareFlowSheet {
             authSession.authenticatedUserID == owner && personalSessionGeneration == generation
     }
 
+    private func trackPersonalStock(_ snapshot: PersonalSizeSnapshot, generation: UUID?) async {
+        let size = liveSizeID
+        func isCurrent() -> Bool {
+            size == liveSizeID && isCurrentPersonalRequest(snapshot.requestId, owner: snapshot.ownerId, generation: generation)
+                && personalResult?.requestId == snapshot.requestId && step == .comparisonSummary
+                && serverReferenceSelectionPlan?.targetVariantID == snapshot.variantId
+        }
+        guard isCurrent(), let currentSize = size else { return }
+        if (personalStock?.status(for: snapshot, at: .now, advice: currentSize) ?? .unknown) == .unknown {
+            let quote = await PersonalSizeStock.musinsa(for: snapshot, runtime: serverReferenceSelectionPlan?.target.runtime.vnext, advice: currentSize) {
+                await FitMatchDiscoveryCatalog.musinsaInventory(for: $0)
+            }
+            guard isCurrent() else { return }
+            personalStock = quote
+        }
+        // Expire the live notice even when the user keeps this sheet open.
+        guard let expires = personalStock?.expires else { return }
+        try? await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow)))
+        if isCurrent(), personalStock?.expires == expires { personalStock = nil }
+    }
+
+    #if FITMATCH_QA
+    private func shoppingPublicRows(for result: PersonalSizeSnapshot) -> [FitMatchAI.Row] {
+        guard let product = serverReferenceSelectionPlan?.target.runtime.vnext?.product,
+              product.id == result.productId, product.productName == result.productName,
+              ["uniqlo", "zara", "musinsa", "eight_seconds"].contains(product.sourceCode) else { return [] }
+        return FitMatchAIDiagnostics.publicRows(name: product.productName, category: currentProduct?.sourceCategoryPath)
+    }
+
+    private func applyDecision(_ decision: FitMatchShoppingDecision, for snapshot: PersonalSizeSnapshot) {
+        shoppingDecision = decision
+        if !decision.plan.usedFeedback, let choice = decision.pick, snapshot.selectedSizeId == choice.id,
+           let code = choice.focus, decision.origin != .rules {
+            onDeviceInsight = decision.origin == .device
+            garmentHighlight = snapshot.briefing(focus: [code])
+        }
+    }
+
+    private func recordShopping(_ decision: FitMatchShoppingDecision, for snapshot: PersonalSizeSnapshot) {
+        let diagnostics = FitMatchAIDiagnostics.shared
+        diagnostics.recordShopping(decision.trace, for: snapshot)
+        if let event = decision.event, let axis = decision.pick?.selectedAxis,
+           snapshot.selection == nil || decision.plan.usedFeedback || garmentHighlight != nil {
+            diagnostics.applied(event, message: "상품 분석 반영 · " + axis.title)
+        }
+    }
+    #else
     func explainGarment(_ snapshot: PersonalSizeSnapshot) async {
         guard garmentAttempt != snapshot.requestId, hasPersonalOptions,
               personalRequestID == snapshot.requestId, snapshot.ownerId == authSession.authenticatedUserID,
@@ -758,23 +875,8 @@ private extension CompareFlowSheet {
             garmentHighlight = local
             return
         }
-        #if FITMATCH_QA
-        let log = FitMatchAIDiagnostics.shared
-        let rows = FitMatchAIDiagnostics.publicRows(name: target.productName, category: currentProduct?.sourceCategoryPath)
-        guard !rows.isEmpty else { return }
-        do {
-            let result = try await log.call(.garment, owner: snapshot.ownerId, rows: rows, request: snapshot.requestId)
-            guard isCurrentPersonalRequest(snapshot.requestId, owner: snapshot.ownerId, generation: generation),
-                  personalResult?.requestId == snapshot.requestId, step == .comparisonSummary,
-                  result.event.verifiedAI, let highlight = result.context?.highlight(snapshot) else { return }
-            garmentEvent = result.event.id
-            garmentHighlight = highlight
-        } catch {
-            // Transport, quota, cancellation and invalid output are journaled by call().
-            // The independently validated result stays visible.
-        }
-        #endif
     }
+    #endif
 
     func loadPersonalSize() async {
         guard let plan = serverReferenceSelectionPlan, let user = authSession.authenticatedUserID else {
@@ -793,14 +895,31 @@ private extension CompareFlowSheet {
             )
             guard isCurrentPersonalRequest(request, owner: user, generation: generation),
                   result.requestId == request, result.ownerId == user, step == .comparisonSummary else { return }
+            #if FITMATCH_QA
+            let diagnostics = FitMatchAIDiagnostics.shared
+            diagnostics.recordSize(result, for: user)
+            if let proposal = FitMatchSizeAdvice.plan(result, owner: user) {
+                if proposal.options.count > 1 {
+                    let evaluated = await FitMatchShoppingDecision.evaluate(proposal, publicRows: shoppingPublicRows(for: result))
+                    guard isCurrentPersonalRequest(request, owner: user, generation: generation),
+                          serverReferenceSelectionPlan?.targetVariantID == result.variantId,
+                          step == .comparisonSummary else { return }
+                    applyDecision(evaluated, for: result)
+                } else {
+                    let note = proposal.options.isEmpty ? "판단에 필요한 추가 AI 호출 없음" : "한 가지 사이즈 확정 · 설명 확인 중"
+                    shoppingDecision = FitMatchShoppingDecision(plan: proposal, reason: note)
+                }
+            }
+            personalStock = PersonalSizeStock.confirmed(for: result, runtime: plan.target.runtime.vnext,
+                                                       advice: shoppingDecision?.pick?.id)
+            #else
+            personalStock = PersonalSizeStock.confirmed(for: result, runtime: plan.target.runtime.vnext)
+            #endif
             personalResult = result
             if PersonalSizePresentation(snapshot: result).selection != nil {
                 NotificationCenter.default.post(name: Notification.Name("FitMatch.personalSizeSaved"), object: user)
                 FitMatchDiscoveryRecentStore.shared.recordCompletion(viewModel, owner: user)
             }
-            #if FITMATCH_QA
-            FitMatchAIDiagnostics.shared.recordSize(result, for: user)
-            #endif
         } catch {
             guard isCurrentPersonalRequest(request, owner: user, generation: generation),
                   step == .comparisonSummary else { return }
@@ -826,8 +945,11 @@ private extension CompareFlowSheet {
         showsPersonalFeedback = false
         garmentAttempt = nil
         garmentHighlight = nil
-        garmentEvent = nil
+        #if FITMATCH_QA
+        shoppingDecision = nil
+        #endif
         personalResult = nil
+        personalStock = nil
         personalFailed = false
         showDirect = false
         showManualCloset = false
@@ -836,6 +958,10 @@ private extension CompareFlowSheet {
 
     func openPersonalProduct(_ product: Product) {
         guard let destination = FitMatchProductURLOpeningAction.destination(for: product) else { return }
+        if let value = personalResult, let owner = authSession.authenticatedUserID,
+           value.requestId == personalRequestID, liveSizeID == value.selectedSizeId {
+            try? FitMatchPurchaseOutcome().record(value, owner: owner, tapped: true)
+        }
         switch destination {
         case .musinsaApp(let appURL, let fallback):
             openURL(appURL) { if !$0 { openURL(fallback) } }
@@ -1661,6 +1787,29 @@ private extension CompareFlowSheet {
         let sameGroupCandidates = returnedCandidates.filter {
             $0.comparisonGroupCode == targetComparisonGroupCode
         }
+
+        #if FITMATCH_QA
+        if let group = FitMatchComparisonGroup(rawValue: targetComparisonGroupCode) {
+            let name = group.displayName
+            let confirmedEmpty = plan.serverClosetItemCount == 0 && userFits.isEmpty
+            let onlyOtherGroups = plan.serverClosetItemCount != nil &&
+                returnedCandidates.count == plan.serverClosetItemCount && !returnedCandidates.isEmpty &&
+                Set(returnedCandidates.map(\.closetItemID)).count == returnedCandidates.count &&
+                returnedCandidates.allSatisfy { $0.comparisonGroupCode != nil } && sameGroupCandidates.isEmpty
+            if confirmedEmpty || onlyOtherGroups {
+                return MissingReferencePresentation(
+                    title: FitMatchSizeAdvice.emptyTitle(targetComparisonGroupCode),
+                    message: "평소 잘 맞는 \(name) 한 벌을 등록하면 바로 비교할 수 있어요.")
+            }
+            if sameGroupCandidates.contains(where: {
+                $0.decision == .measurementsRequired || $0.reasonCode == FitMatchComparisonBlockReason.noCommonMeasurements.rawValue
+            }) {
+                let needed = ["C","D"].contains(targetComparisonGroupCode) ? "허리와 엉덩이, 기장" : "품과 기장"
+                return MissingReferencePresentation(title: "내 옷과 같은 기준의 실측이 필요해요",
+                    message: "옷장에 \(name) \(sameGroupCandidates.count)벌이 있어요. 상품과 함께 비교할 수 있는 \(needed) 치수를 확인해 주세요.")
+            }
+        }
+        #endif
 
         if plan.serverClosetItemCount == 0, userFits.isEmpty {
             return MissingReferencePresentation(
