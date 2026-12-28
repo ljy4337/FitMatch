@@ -1318,24 +1318,15 @@ private struct MainTabView: View {
     }
 
     private func presentClosetAddMethodFromNewTask() {
-        activeSheet = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            presentSheet(.closetAddMethod)
-        }
+        enqueueEntryRequest(.closetAddMethod)
     }
 
     private func presentClosetLinkRegistrationFromNewTask(initialURL: String? = nil) {
-        activeSheet = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            presentSheet(.closetLinkRegistration(initialURL.map { ClosetLinkRequest(initialURL: $0) }))
-        }
+        enqueueEntryRequest(.closetLinkRegistration(initialURL.map { ClosetLinkRequest(initialURL: $0) }))
     }
 
     private func presentManualClosetAddFromNewTask() {
-        activeSheet = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            presentSheet(.manualClosetAdd)
-        }
+        enqueueEntryRequest(.manualClosetAdd)
     }
 
 }
