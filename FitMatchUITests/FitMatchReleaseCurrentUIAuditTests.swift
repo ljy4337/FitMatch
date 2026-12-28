@@ -124,10 +124,15 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
             filter.tap()
             for id in ids {
                 let card = app.buttons["discovery.product.\(id)"]
-                for _ in 0..<6 {
-                    if card.exists { break }
+                for _ in 0..<8 {
+                    if filter.isHittable { break }
+                    app.swipeDown()
+                }
+                for _ in 0..<8 {
+                    if card.exists && card.isHittable { break }
                     app.swipeUp(velocity: .slow)
                 }
+                XCTAssertTrue(card.isHittable, "Product card is offscreen: \(id)")
                 let price = NSPredicate(format: "exists == true AND label CONTAINS %@", "원")
                 let visible = XCTNSPredicateExpectation(predicate: price, object: card)
                 let result = XCTWaiter.wait(for: [visible], timeout: 22)
