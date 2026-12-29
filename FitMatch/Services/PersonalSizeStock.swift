@@ -85,7 +85,6 @@ struct PersonalSizeStock {
     }
 }
 
-#if FITMATCH_QA
 extension PersonalSizeStock {
     /// Compare the sold-out size to a verified in-stock option. Don't promote
     /// another colour, an expired observation or the first available label.
@@ -114,4 +113,3 @@ extension PersonalSizeStock {
         return "재고가 있는 \(next.size.label) 사이즈는 \(pick.size.label)보다 \(change) \(warning)"
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import Foundation
 import Combine
 import Supabase
@@ -82,6 +81,7 @@ struct ShoppingAggregate: Encodable, Hashable {
     }
 }
 
+#if FITMATCH_QA
 @MainActor
 final class ShoppingShadow: ObservableObject {
     typealias Journal = FitMatchAIDiagnostics

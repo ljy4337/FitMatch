@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import Foundation
 
 /// A shopping decision for this request only. Never a direct-comparison
@@ -447,4 +446,3 @@ struct FitMatchSizeAdvice {
             note: "부위마다 알맞은 사이즈가 달라요. 가장 바꾸고 싶은 곳을 골라 주세요.", answers: answers)))
     }
 }
-#endif

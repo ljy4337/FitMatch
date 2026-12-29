@@ -194,7 +194,7 @@ Deno.serve(async (request: Request) => {
 
   let config
   try {
-    config = configuration(env)
+    config = configuration(env, action)
   } catch {
     if (!qa) return error("not_configured", 503)
     const meta = { ...usageMeta(null, now, traceId), error_code: "not_configured" }

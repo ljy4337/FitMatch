@@ -15,11 +15,9 @@ struct FitMatchPurchaseOutcome {
         let comfort: FitMatchWearComfort
         let recordedAt: Date
 
-        #if FITMATCH_QA
         // Absent in older entries. Only the garment actually bought is observed.
         var group: String?
         var measures: [String: Double]?
-        #endif
 
         var followsSuggestion: Bool { suggested == bought }
     }
@@ -122,7 +120,6 @@ struct FitMatchPurchaseOutcome {
         var entry = Entry(request: snapshot.requestId, product: snapshot.productId, variant: snapshot.variantId,
                           suggested: suggestion.id, bought: bought, policy: snapshot.policy,
                           level: snapshot.status.rawValue, comfort: comfort, recordedAt: Date())
-        #if FITMATCH_QA
         if let actual = snapshot.results.first(where: { $0.id == bought }) {
             entry.group = snapshot.groupCode
             var observations = [String: Double]()
@@ -134,7 +131,6 @@ struct FitMatchPurchaseOutcome {
             }
             entry.measures = observations
         }
-        #endif
         rows.append(entry)
         try write(rows, owner: owner)
     }
@@ -164,7 +160,6 @@ struct FitMatchPurchaseOutcome {
     }
 }
 
-#if FITMATCH_QA
 extension FitMatchPurchaseOutcome {
     struct Preference {
         let prefer: UUID?
@@ -208,4 +203,3 @@ extension FitMatchPurchaseOutcome {
         return nil
     }
 }
-#endif

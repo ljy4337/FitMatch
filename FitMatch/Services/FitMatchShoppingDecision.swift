@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import Foundation
 #if canImport(FoundationModels)
 import FoundationModels
@@ -99,7 +98,7 @@ struct FitMatchShoppingDecision {
         return decision
     }
 
-    static func publicFocus(_ context: FitMatchAIDiagnostics.GarmentContext, plan: Plan, event: UUID) -> Self? {
+    static func publicFocus(_ context: FitMatchAI.GarmentContext, plan: Plan, event: UUID?) -> Self? {
         guard context.applies(to: plan.snapshot.groupCode) else { return nil }
         for code in context.focus {
             guard let pick = plan.focused(code) else { continue }
@@ -153,14 +152,20 @@ struct FitMatchShoppingDecision {
             #endif
             // Same public product-only contract as the previous QA build.
             // No wardrobe, prior purchases, option scores or answers leave the device.
-            guard !publicRows.isEmpty, FitMatchAIDiagnostics.available, !Task.isCancelled else {
+            guard !publicRows.isEmpty, !Task.isCancelled else {
                 return Self(plan: plan, reason: "기기 AI 및 공개 상품 분석 미사용")
             }
             do {
+                #if FITMATCH_QA
+                guard FitMatchAIDiagnostics.available else { return Self(plan: plan) }
                 let r = try await FitMatchAIDiagnostics.shared.call(.garment, owner: plan.snapshot.ownerId,
                                                                   rows: publicRows, request: plan.snapshot.requestId)
                 if r.event.verifiedAI, let context = r.context,
                    let result = publicFocus(context, plan: plan, event: r.event.id) { return result }
+                #else
+                let context = try await FitMatchAI.garmentContext(rows: publicRows, owner: plan.snapshot.ownerId)
+                if let result = publicFocus(context, plan: plan, event: nil) { return result }
+                #endif
                 return Self(plan: plan, reason: "상품 분석과 일치하는 근거 없음 · 실측으로 대체")
             } catch {
                 return Self(plan: plan, reason: "상품 분석 실패 · 실측으로 대체")
@@ -186,4 +191,3 @@ struct FitMatchShoppingDecision {
         return Self(plan: plan, reason: "분석 시간 초과 또는 취소 · 실측으로 대체")
     }
 }
-#endif

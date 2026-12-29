@@ -26,10 +26,8 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
         let sizeId: UUID
         let code, basis, unit, mode: String
         let owned, target, weight: Double
-        #if FITMATCH_QA
         let sourcePolicy, sourceMethod, rawCode, ownedSchema, targetSchema: String?
         let policyCode, policyVersion, policyChecksum: String?
-        #endif
     }
 
     struct Metric: Decodable, Identifiable {
@@ -124,7 +122,6 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
             abs(metric.delta) <= 2 * metric.step && (!widths.contains(metric.code) || !metric.warning)
         }
     }
-    #if FITMATCH_QA
     struct WidthHint: Decodable {
         let method, code, basis: String
         let sizeId: UUID
@@ -153,7 +150,6 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
         else { return nil }
         return (advice, garment, size)
     }
-    #endif
     let sensitivity: Sensitivity?
     let requestedGroup: String?
     let ownerId, requestId, productId, variantId: UUID
@@ -391,20 +387,14 @@ enum PersonalSizeService {
               variants.count == 1, let runtime = variants.first else { throw Failure.invalid }
         let params = Request(p_request_id: request, p_product_id: plan.target.productID,
                              p_variant_id: variant, p_requested_group: requestedGroup)
-        #if FITMATCH_QA
         let rpc = plan.target.runtime.vnext?.product?.sourceCode == "eight_seconds"
             ? "fitmatch_personal_size_v4" : "fitmatch_personal_size_v2"
-        #else
-        let rpc = "fitmatch_personal_size_v2"
-        #endif
         let data = try await fetch(rpc, owner: owner, params: params)
         let snapshot = try decode(PersonalSizeSnapshot.self, data: data)
         try snapshot.validate(owner: owner)
-        #if FITMATCH_QA
         if snapshot.denimReference != nil, snapshot.verifiedDenimReference == nil {
             throw Failure.invalid
         }
-        #endif
         guard snapshot.requestId == request, snapshot.productId == plan.target.productID,
               snapshot.variantId == variant, snapshot.groupCode == group,
               snapshot.sizes.count == runtime.sizes.count,
@@ -424,7 +414,6 @@ enum PersonalSizeService {
     static func validatePreviews(_ snapshot: PersonalSizeSnapshot, source: String?,
                                  lookup: (UUID) -> VNextEligibleCandidateSizesDTO?) throws {
         var ids = Set(snapshot.citedGarments.map(\.id))
-        #if FITMATCH_QA
         // QA shopping advice can read previously uncited partial and directional
         // facts. Recheck their live previews too, without widening history rights.
         if !snapshot.status.offersSize {
@@ -434,7 +423,6 @@ enum PersonalSizeService {
             guard source == "eight_seconds" else { throw Failure.invalid }
             ids.formUnion(hint.itemIds)
         }
-        #endif
         for garment in snapshot.garments where ids.contains(garment.id) {
             guard let preview = lookup(garment.id), preview.allowed,
                   preview.referenceClosetItemID == garment.id, preview.targetProductID == snapshot.productId,
@@ -444,7 +432,6 @@ enum PersonalSizeService {
                       let row = preview.candidates.first(where: { $0.productSizeID == fact.sizeId }),
                       row.authorization.allowed, !row.authorization.excludedMeasurementCodes.contains(fact.code)
                 else { throw Failure.invalid }
-                #if FITMATCH_QA
                 // Only the personal RPC can certify a same-ruler length. It is
                 // never added to the independent direct-comparison preview.
                 if fact.sourcePolicy != nil {
@@ -452,7 +439,6 @@ enum PersonalSizeService {
                     else { throw Failure.invalid }
                     continue
                 }
-                #endif
                 guard row.comparisonMeasurements.contains(where: {
                     $0.measurementCode == fact.code && $0.basisCode == fact.basis
                         && $0.unitCode.lowercased() == fact.unit && $0.weight == fact.weight
@@ -472,8 +458,6 @@ enum PersonalSizeService {
         return page
     }
 
-    static let historyHiddenNotification = Notification.Name("FitMatch.personalSizeHistoryHidden")
-
     static func hideHistory(owner: UUID, requestID: UUID) async throws {
         let data = try await fetch(
             "fitmatch_personal_size_hide_history_v1", owner: owner, params: ["p_request_id": requestID]
@@ -492,7 +476,6 @@ enum PersonalSizeService {
     }
 }
 
-#if FITMATCH_QA
 extension PersonalSizeSnapshot {
     fileprivate func validatesLength(_ fact: Evidence, in garment: Garment, row: VNextAuthorizedCandidateDTO) -> Bool {
         let auth = row.authorization
@@ -600,4 +583,3 @@ extension PersonalSizeSnapshot {
         return hint
     }
 }
-#endif

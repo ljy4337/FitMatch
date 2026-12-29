@@ -10,7 +10,7 @@
 
 2026-12-27 · QA 통합 후보의 추가 진입점
 
-- HomeView.latestPersonalSizeCard, PersonalSizeHistoryView.loadPage → PersonalSizeService.history → fitmatch_personal_size_history_v2. CompareFlowSheet → PersonalSizeService.recommend → fitmatch_personal_size_v2.
+- RecommendationHistoryView → PersonalSizeHistoryView.loadPage → PersonalSizeService.history → fitmatch_personal_size_history_v2. CompareFlowSheet → PersonalSizeService.recommend → fitmatch_personal_size_v2.
 - QA28 · ContentView.MainTabView → FitMatchDiscoveryModel → FitMatchOfferWatch. 관심 변동, 품절 유지, 가격·할인 종료·재입고. 원본 가격과 재고는 판매처 입력만 쓴다.
 - QA28 · FitMatchStyleProfileView.BrandSizeSummary → 실제 잘 맞는 옷만 브랜드·비교 그룹별로 센다. FitMatchAIDiagnosticsView → 구매 후 응답과 Luna 요청별 표준 추산. 과거 구매는 같은 상품·옵션·구매 사이즈 ID에서만 다시 보여준다.
 - FitMatchPurchaseFeedback → FitMatchPurchaseOutcome. 구매한 사이즈와 추천 사이즈를 분리한다. 기기 내 계정별 표본을 제품 옵션마다 최신 한 건으로 집계하고 QA 진단에서 확인한다.

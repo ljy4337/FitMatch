@@ -248,9 +248,7 @@ struct ContentView: View {
                             }
                         }
                     )
-                    #if FITMATCH_QA
                     .id(signedInUserID)
-                    #endif
                     .environment(\.fitMatchClosetSyncCoordinator, closetSync)
                     .environment(\.fitMatchComparisonSyncCoordinator, comparisonSync)
                     .environmentObject(authSession)

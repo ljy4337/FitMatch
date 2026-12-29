@@ -162,7 +162,6 @@ struct MyClosetView: View {
                 Text("내 옷장").font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                #if FITMATCH_QA
                 NavigationLink {
                     StyleProfileView(group: nil)
                 } label: {
@@ -173,7 +172,6 @@ struct MyClosetView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("qa.style.closet")
-                #endif
             }
             .padding(.horizontal, 20)
             if selection.active {

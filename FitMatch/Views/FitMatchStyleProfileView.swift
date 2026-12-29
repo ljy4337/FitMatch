@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import SwiftUI
 import SwiftData
 
@@ -141,10 +140,12 @@ struct StyleProfileView: View {
             } header: {
                 Text((group?.displayName ?? "전체 옷장") + " · \(active.count)벌")
             }
+            #if FITMATCH_QA
             if let owner = session.authenticatedUserID {
                 StyleConsentSection(owner: owner, input: insight.aggregate, analysis: model.shadow)
                     .modifier(StyleAnalysisTask(owner: owner, input: insight.aggregate, analysis: model.shadow))
             }
+            #endif
             if group == nil, !insight.categories.isEmpty {
                 Section("보유 의류") {
                     ForEach(insight.categories.keys.sorted { $0.rawValue < $1.rawValue }) { key in
@@ -200,6 +201,7 @@ struct StyleProfileView: View {
     }
 }
 
+#if FITMATCH_QA
 struct StyleAnalysisTask: ViewModifier {
     let owner: UUID
     let input: ShoppingAggregate
@@ -266,6 +268,8 @@ private struct StyleConsentSection: View {
         .disabled(analysis.busy(owner))
     }
 }
+
+#endif
 
 struct ShoppingIntentCard: View {
     let insight: ShoppingInsight
@@ -371,4 +375,3 @@ struct ShoppingIntentPicker: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } } }
     }
 }
-#endif

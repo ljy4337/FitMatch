@@ -1,4 +1,3 @@
-#if FITMATCH_QA
 import SwiftUI
 
 /// Live advice only. Saved decisions continue to show the original receipt.
@@ -140,5 +139,4 @@ struct ShoppingDecisionTestHost: View {
         }
     }
 }
-#endif
 #endif

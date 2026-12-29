@@ -172,10 +172,10 @@ function observedResponse(content, extra = {}) {
   })
 }
 
-test("garment context accepts only two bounded public text fields in QA", () => {
+test("garment context accepts only two bounded public text fields in QA and production", () => {
   const input = garmentContext("[Uniqlo] 심리스다운재킷", "아우터 > 다운 & 패딩 > 심리스")
   assert.equal(adviceRequest(input, true).input.action, "garment_context")
-  assert.throws(() => adviceRequest(input, false), /input/)
+  assert.equal(adviceRequest(input, false).input.action, "garment_context")
   for (const illegal of [
     {...input,user_id:"private"},
     {...input,bypass_cache:true},
@@ -187,7 +187,9 @@ test("garment context accepts only two bounded public text fields in QA", () => 
     garmentContext("x".repeat(81), ""),
     garmentContext("다운 재킷", "x".repeat(161)),
     garmentContext("https://shop.example/1", "재킷")
-  ]) assert.throws(() => adviceRequest(illegal, true), /input/)
+  ]) {
+    for (const qa of [true, false]) assert.throws(() => adviceRequest(illegal, qa), /input/)
+  }
 })
 
 test("garment context sends a public title and category, then reuses the vetted result", async () => {
@@ -533,7 +535,17 @@ const qaSettings = (setting, name = "FITMATCH_AI_KEY") => configuration(field =>
   field === "SUPABASE_URL" ? "https://hnkplvyegonlhumlejst.supabase.co" :
     field === name ? setting : undefined)
 
-test("QA OpenAI default is Luna only at the verified QA origin and explicit pins win", () => {
+test("production shopping uses the QA model while legacy actions retain their default", () => {
+  const env = field => field === "FITMATCH_AI_KEY" ? key : undefined
+  for (const action of ["catalog_style", "garment_context"]) {
+    assert.equal(configuration(env, action).model, qaSettings(key).model)
+  }
+  for (const action of ["recommend", "compare"]) {
+    assert.equal(configuration(env, action).model, "gpt-5.4-mini")
+  }
+})
+
+test("QA OpenAI default uses the verified QA origin and explicit pins win", () => {
   for (const name of ["FITMATCH_AI_KEY","OPENAI_API_KEY","fitmatch test key"]) {
     assert.equal(qaSettings(key,name).model,"gpt-6-luna")
   }

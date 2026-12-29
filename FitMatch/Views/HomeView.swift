@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 import SwiftData
 import UIKit
@@ -16,25 +15,15 @@ struct HomeView: View {
     @EnvironmentObject private var discovery: FitMatchDiscoveryModel
     @EnvironmentObject private var session: FitMatchAuthSessionStore
 
-    #if FITMATCH_QA
     private var styleBriefing: some View {
         StyleBriefingCard()
     }
-    #endif
 
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
     @Query(sort: \UserFit.updatedAt, order: .reverse) private var cachedUserFits: [UserFit]
     @ObservedObject private var favoriteStore = FavoriteProductStore.shared
     @State private var isTopChromeVisible = true
     @State private var recompareErrorMessage: String?
-    @State private var latestPersonalSize: PersonalSizeSnapshot?
-    @State private var personalHistoryRevision = UUID()
-
-    private struct PersonalHistoryRequest: Equatable {
-        let owner: UUID?
-        let revision: UUID
-    }
-
     private var userFits: [UserFit] {
         cachedUserFits.filter(\.isActiveClosetItem)
     }
@@ -43,11 +32,9 @@ struct HomeView: View {
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    recentComparisonSection
+                    if !recentHistories.isEmpty { recentComparisonSection }
                     closetDashboardSection
-                    #if FITMATCH_QA
                     styleBriefing
-                    #endif
                     productRecommendations
                 }
                 .padding(.horizontal, 20)
@@ -69,19 +56,6 @@ struct HomeView: View {
         .background(Color(.systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FitMatch.personalSizeSaved"))) { notice in
-            guard let owner = session.authenticatedUserID, notice.object as? UUID == owner else { return }
-            personalHistoryRevision = UUID()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: PersonalSizeService.historyHiddenNotification)) { notice in
-            guard let owner = session.authenticatedUserID, notice.object as? UUID == owner,
-                  let hiddenID = notice.userInfo?["requestID"] as? UUID else { return }
-            if latestPersonalSize?.id == hiddenID { latestPersonalSize = nil }
-            personalHistoryRevision = UUID()
-        }
-        .task(id: PersonalHistoryRequest(owner: session.authenticatedUserID, revision: personalHistoryRevision)) {
-            await loadLatestPersonalSize(owner: session.authenticatedUserID)
-        }
         .task {
             await discovery.refreshOffers()
         }
@@ -95,50 +69,6 @@ struct HomeView: View {
         } message: {
             Text(recompareErrorMessage ?? "")
         }
-    }
-
-    private func loadLatestPersonalSize(owner: UUID?) async {
-        if latestPersonalSize?.ownerId != owner { latestPersonalSize = nil }
-        guard let owner else { return }
-        do {
-            let history = try await PersonalSizeHistoryView.loadPage(owner: owner, offset: 0)
-            guard !Task.isCancelled, session.authenticatedUserID == owner else { return }
-            latestPersonalSize = history.first
-        } catch {
-            // The latest direct comparison remains available if the saved
-            // recommendation cannot be refreshed.
-        }
-    }
-
-    private func latestPersonalSizeCard(_ snapshot: PersonalSizeSnapshot, pick: PersonalSizeSnapshot.Result) -> some View {
-        NavigationLink {
-            if snapshot.ownerId == session.authenticatedUserID {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(snapshot.productName).font(.title3.bold())
-                        PersonalSizeCard(snapshot: snapshot, isHistory: true)
-                        FitMatchPurchaseFeedback(snapshot: snapshot).id(snapshot.requestId)
-                    }
-                    .padding(20)
-                    .padding(.bottom, 112)
-                }
-                .navigationTitle("추천 당시의 결과")
-                .navigationBarTitleDisplayMode(.inline)
-            }
-        } label: {
-            HomePreviewTile(title: snapshot.productName) {
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.secondarySystemGroupedBackground))
-                    .overlay { Image(systemName: "ruler").font(.title2) }
-                    .accessibilityHidden(true)
-            } details: {
-                Text((snapshot.status == .recommended ? "추천 사이즈 " : "참고 사이즈 ")
-                     + pick.label.fitMatchKoreanSizeDisplayName)
-                    .font(.caption.weight(.semibold))
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("home.latestPersonalSize")
     }
 
     private func latestComparisonCard(_ history: RecommendationHistory) -> some View {
@@ -268,10 +198,6 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("최근 비교", actionTitle: "전체 보기", action: onOpenHistory)
             HomePreviewShelf {
-                if let snapshot = latestPersonalSize, snapshot.ownerId == session.authenticatedUserID,
-                   let pick = snapshot.selection {
-                    latestPersonalSizeCard(snapshot, pick: pick)
-                }
                 ForEach(recentHistories.prefix(5)) { history in
                     recentComparisonTile(history)
                 }

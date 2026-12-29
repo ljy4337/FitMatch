@@ -38,7 +38,7 @@ final class PersonalSizeUITests: XCTestCase {
         let home = app.buttons["새 작업"]
         XCTAssertTrue(home.waitForExistence(timeout: 25))
         let history = app.buttons["기록"]
-        let entry = app.buttons["개인화 추천 기록"]
+        let entry = app.buttons["사이즈 추천 기록"]
         tap(history)
         if !entry.waitForExistence(timeout: 4), home.exists { tap(history) }
         tap(entry)
@@ -82,7 +82,7 @@ final class PersonalSizeUITests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["기록"].waitForExistence(timeout: 12))
         app.buttons["기록"].tap()
-        XCTAssertTrue(app.buttons["개인화 추천 기록"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["사이즈 추천 기록"].waitForExistence(timeout: 5))
         capture("separate-history")
         app.buttons["내 옷장"].tap()
         let analysis = app.buttons["qa.style.closet"].firstMatch
@@ -164,15 +164,17 @@ final class PersonalSizeUITests: XCTestCase {
         """
         app.launch()
         defer { app.terminate() }
+        XCTAssertTrue(app.buttons["기록"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["home.latestPersonalSize"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "합성 다운재킷")).firstMatch.exists)
+        app.buttons["기록"].tap()
+        let entry = app.buttons["사이즈 추천 기록"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
         if !preview {
-            let homeResult = app.buttons["home.latestPersonalSize"]
-            XCTAssertTrue(homeResult.waitForExistence(timeout: 8))
-            XCTAssertTrue(homeResult.label.contains("합성 다운재킷"))
-            let homeShot = XCTAttachment(screenshot: app.screenshot())
-            homeShot.name = "qa27-personal-home"
-            homeShot.lifetime = .keepAlways
-            add(homeShot)
-            homeResult.tap()
+            let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "합성 다운재킷")).firstMatch
+            XCTAssertTrue(saved.waitForExistence(timeout: 5))
+            saved.tap()
             let recommending = app.navigationBars["추천 당시의 결과"]
             XCTAssertTrue(recommending.waitForExistence(timeout: 5))
             XCTAssertEqual(app.staticTexts["personal-size-decision"].label, "참고 사이즈 XL")
@@ -201,11 +203,6 @@ final class PersonalSizeUITests: XCTestCase {
             add(feedbackShot)
             recommending.buttons.firstMatch.tap()
         }
-        XCTAssertTrue(app.buttons["기록"].waitForExistence(timeout: 12))
-        app.buttons["기록"].tap()
-        let entry = app.buttons["개인화 추천 기록"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "합성 다운재킷")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("참고 사이즈 XL"))
@@ -253,9 +250,17 @@ final class PersonalSizeUITests: XCTestCase {
 
         let sizes = app.buttons["personal-size-other-sizes"]
         XCTAssertTrue(sizes.exists)
+        // History shows the original garments inline, independently of the size table.
+        let garment = app.staticTexts["다운 파카 L"]
+        let heading = app.staticTexts["비교에 사용한 내 옷"]
+        let measurement = app.staticTexts["가슴단면 70cm"]
+        XCTAssertTrue(heading.exists && garment.exists)
+        XCTAssertFalse(measurement.exists)
         sizes.tap()
-        XCTAssertTrue(app.staticTexts["가슴단면 70cm"].exists)
-        XCTAssertFalse(app.staticTexts["다운 파카 L"].exists)
+        XCTAssertTrue(measurement.waitForExistence(timeout: 3))
+        XCTAssertTrue(garment.exists && heading.exists)
+        XCTAssertLessThan(measurement.frame.minY, heading.frame.minY)
+        XCTAssertLessThan(heading.frame.minY, garment.frame.minY)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "qa22-reference-history"
         shot.lifetime = .keepAlways

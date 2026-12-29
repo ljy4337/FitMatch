@@ -218,6 +218,8 @@ final class FitMatchDiscoveryModel: ObservableObject {
     func interpretation(_ snapshot: ShoppingInsight, owner: UUID?) -> ShoppingAggregate.Answer? {
         shadow.answer(owner: owner, input: snapshot.aggregate, now: .now)
     }
+    #else
+    func interpretation(_ snapshot: ShoppingInsight, owner: UUID?) -> ShoppingAggregate.Answer? { nil }
     #endif
     private var styleRequestRevision = UUID()
 

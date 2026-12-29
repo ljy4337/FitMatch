@@ -87,7 +87,8 @@ struct FitMatchClosetWearFeedbackTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("wear-migration.store")
         let id = UUID()
-        try createV1Store(url: url, id: id)
+        let historyID = UUID()
+        try createV1Store(url: url, id: id, historyID: historyID)
 
         do {
             let container = try v2Container(url: url)
@@ -104,9 +105,17 @@ struct FitMatchClosetWearFeedbackTests {
         let container = try v2Container(url: url)
         let item = try #require(ModelContext(container).fetch(FetchDescriptor<UserFit>()).first)
         #expect(item.wearFeedback == .init(comfort: .good, fit: .over))
+        let histories = try ModelContext(container).fetch(FetchDescriptor<RecommendationHistory>())
+        #expect(histories.count == 1)
+        let history = try #require(histories.first)
+        #expect(history.id == historyID)
+        #expect(history.userFit.id == id)
+        #expect(history.product.name == "이전 비교 상품")
+        #expect(history.recommendedSize.name == "L")
+        #expect(history.product.sizes.contains { $0.id == history.recommendedSize.id })
     }
 
-    private func createV1Store(url: URL, id: UUID) throws {
+    private func createV1Store(url: URL, id: UUID, historyID: UUID) throws {
         let schema = Schema(versionedSchema: FitMatchSchemaBeforeWearFeedback.self)
         let container = try ModelContainer(
             for: schema, configurations: [ModelConfiguration(schema: schema, url: url)]
@@ -130,7 +139,21 @@ struct FitMatchClosetWearFeedbackTests {
             semanticStatusRawValue: "mapped", createdAt: now, updatedAt: now
         )
         item.measurementRecords = [measurement]
+        let size = FitMatchSchemaBeforeWearFeedback.ProductSize(
+            id: UUID(), name: "L", shoulder: 49, chest: 58, totalLength: 70,
+            sleeveLength: 63, displayOrder: 0, createdAt: now, updatedAt: now
+        )
+        let product = FitMatchSchemaBeforeWearFeedback.Product(
+            id: UUID(), name: "이전 비교 상품", categoryRawValue: ClothingCategory.outer.rawValue,
+            sourceRawValue: "uniqlo", notes: "", createdAt: now, updatedAt: now, sizes: [size]
+        )
+        let history = FitMatchSchemaBeforeWearFeedback.RecommendationHistory(
+            id: historyID, totalDifference: 4, shoulderDifference: 1, chestDifference: 1,
+            totalLengthDifference: 1, sleeveLengthDifference: 1, reason: "기존 비교",
+            createdAt: now, product: product, recommendedSize: size, userFit: item
+        )
         context.insert(item)
+        context.insert(history)
         try context.save()
     }
 

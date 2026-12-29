@@ -28,7 +28,7 @@ final class FitMatchUITests: XCTestCase {
 
         app.buttons["기록"].tap()
         XCTAssertTrue(
-            app.staticTexts["아직 비교한 상품이 없어요."].waitForExistence(timeout: 3),
+            app.staticTexts["아직 직접 비교한 상품이 없어요."].waitForExistence(timeout: 3),
             "기록 탭의 빈 상태가 표시되어야 합니다."
         )
 

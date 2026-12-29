@@ -7,8 +7,8 @@ const providers = {
   anthropic: { url: "https://api.anthropic.com/v1/messages", model: "claude-haiku-4-5" },
   gemini: { url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", model: "gemini-4-neon" }
 }
-const qaOpenAIModel = "gpt-6-luna"
-export function configuration(env) {
+const shoppingModel = "gpt-6-luna"
+export function configuration(env, action = "") {
   const setting = env("FITMATCH_AI_KEY")
   const raw = (setting ?? env("OPENAI_API_KEY") ?? env("fitmatch test key") ?? "").trim()
   const profile = raw.startsWith("{") ? JSON.parse(raw) : { key: raw }
@@ -22,8 +22,11 @@ export function configuration(env) {
   if (!provider || (profile.provider !== undefined && profile.provider !== provider) ||
       (!setting && provider !== "openai")) throw Error("configuration")
   const {url,model: defaultModel} = providers[provider]
-  const qaOpenAI = provider === "openai" && isQAProject(env("SUPABASE_URL"))
-  const model = profile.model ?? (qaOpenAI ? qaOpenAIModel : defaultModel)
+  // New public-product actions share the QA model. Preserve legacy production
+  // compare/recommend defaults and explicit provider settings.
+  const shopping = action === "garment_context" || action === "catalog_style"
+  const useShoppingModel = provider === "openai" && (isQAProject(env("SUPABASE_URL")) || shopping)
+  const model = profile.model ?? (useShoppingModel ? shoppingModel : defaultModel)
   if (typeof model !== "string" || !/^[\w.-]{1,80}$/.test(model)) throw Error("configuration")
   return {provider,key,url,model}
 }
@@ -127,9 +130,8 @@ export function adviceRequest(body, qa) {
     }
   }
   const input = validate(body)
-  if ((input.action === "garment_context" && !qa) ||
-      (body.bypass_cache !== undefined &&
-        (!qa || input.action !== "catalog_style" || typeof body.bypass_cache !== "boolean"))) throw Error("input")
+  if (body.bypass_cache !== undefined &&
+      (!qa || input.action !== "catalog_style" || typeof body.bypass_cache !== "boolean")) throw Error("input")
   return {input, qa, probe:false, bypassCache:body.bypass_cache === true}
 }
 
@@ -387,7 +389,7 @@ export async function advise({action,count,items,profile}, config, send = fetch,
     ],
     response_format:{type:"json_object"},
     // These small replies only select validated codes. Keep the output budget for JSON.
-    ...(qa && config.provider === "openai" && config.model === qaOpenAIModel ? {reasoning_effort:"none"} : {}),
+    ...(config.provider === "openai" && config.model === shoppingModel ? {reasoning_effort:"none"} : {}),
     ...(config.provider === "openai" ? {max_completion_tokens:tokenLimit,store:false} : {max_tokens:tokenLimit})
   }
   const claude = config.provider === "anthropic"

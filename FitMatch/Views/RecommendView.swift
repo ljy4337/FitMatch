@@ -76,14 +76,12 @@ struct RecommendView: View {
         .sheet(item: $activeSheet, onDismiss: openPendingComparison) { sheet in
             NavigationStack {
                 switch sheet {
-                #if FITMATCH_QA
                 case .intent(let owner):
                     ShoppingIntentPicker { target in
                         guard authSession.authenticatedUserID == owner else { return }
                         model.choose(target, owner: owner)
                         activeSheet = nil
                     }
-                #endif
                 case .recent(let owner):
                     recentProducts(owner: owner)
                 case .product(let item, let owner, let reason):
@@ -119,7 +117,6 @@ struct RecommendView: View {
         let taste = display(favoritesOnly ? model.savedOffers(shop: selectedShop) : feed.taste)
         let notices = model.currentNotices().count
         return LazyVStack(alignment: .leading, spacing: 16) {
-            #if FITMATCH_QA
             VStack(alignment: .leading, spacing: 8) {
                 heading
                 shopFilters
@@ -129,12 +126,10 @@ struct RecommendView: View {
                 ShoppingIntentCard(insight: snapshot, analysis: model.interpretation(snapshot, owner: owner),
                                    feed: feed, choose: { model.choose($0, owner: owner, action: $1) },
                                    open: { activeSheet = .intent(owner) })
+                #if FITMATCH_QA
                 .modifier(StyleAnalysisTask(owner: owner, input: snapshot.aggregate, analysis: model.shadow))
+                #endif
             }
-            #else
-            heading
-            shopFilters
-            #endif
 
             if !favoritesOnly, notices > 0 {
                 Button {
@@ -424,17 +419,13 @@ struct RecommendView: View {
     }
 
     private enum Sheet: Identifiable {
-        #if FITMATCH_QA
         case intent(UUID)
-        #endif
         case recent(UUID)
         case product(FitMatchDiscovery.Item, owner: UUID, reason: String?)
 
         var id: String {
             switch self {
-            #if FITMATCH_QA
             case .intent(let owner): "intent.\(owner)"
-            #endif
             case .recent(let owner): "recent.\(owner)"
             case .product(let item, let owner, _): "product.\(owner).\(item.id)"
             }

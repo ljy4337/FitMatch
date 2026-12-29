@@ -117,11 +117,12 @@ globalThis.fetch = async (input, init) => {
   check(req.headers.get("authorization") === "Bearer "+fixture.providerKey, "upstream missing provider key")
   check(![fixture.owner,fixture.secondOwner].some(id => JSON.stringify(body).includes(id)),
     "provider received user identifier")
-  check(body.model === (qa ? "gpt-6-luna" : "gpt-5.4-mini"), "unexpected default model")
-  check(qa ? body.reasoning_effort === "none" : !("reasoning_effort" in body), "unexpected reasoning effort")
+  const modelInput = JSON.parse(body.messages[1].content)
+  const shopping = qa || !Array.isArray(modelInput) || modelInput.length === 4
+  check(body.model === (shopping ? "gpt-6-luna" : "gpt-5.4-mini"), "unexpected default model")
+  check(shopping ? body.reasoning_effort === "none" : !("reasoning_effort" in body), "unexpected reasoning effort")
   check(body.store === false && body.response_format.type === "json_object" &&
     body.messages[0].content.includes("JSON"), "bounded JSON instructions")
-  const modelInput = JSON.parse(body.messages[1].content)
   let content
   if (Array.isArray(modelInput)) {
     content = modelInput.length === 4 ? {styles:["minimal","classic","sport","street"]} : {indices:[1,0]}
@@ -271,10 +272,14 @@ if (qa) {
   check((await post("owner",{action:"shopping_intent_v1",mode:"mock",scenario:"denim_slacks"})).status === 400,
     "production accepted shopping intent")
   check((await post("owner",probe)).status === 400, "production accepted probe")
-  check((await post("second-owner",garment)).status === 400, "production accepted garment context")
+  const garmentResponse = await post("second-owner",garment)
+  const garmentBody = await garmentResponse.json()
+  check(garmentResponse.status === 200 && garmentBody.action === "garment_context" &&
+    garmentBody.subtype === "down_jacket" && garmentBody.focus.join() === "chest_width,back_length" &&
+    !("meta" in garmentBody), "production public garment context contract")
   const resp = await post("owner",compare)
   const data = await resp.json()
   check(resp.status === 200 && data.action === "compare" && !("meta" in data), "production envelope changed")
-  check(Number(calls) === 1 && writes === 0, "production recorded telemetry")
+  check(Number(calls) === 2 && writes === 0, "production recorded telemetry")
 }
 console.log(qa ? "QA HTTP handler contract PASS" : "Production-configuration HTTP handler contract PASS")

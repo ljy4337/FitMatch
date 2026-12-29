@@ -131,7 +131,7 @@ struct RecommendationHistoryView: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { showPersonalHistory = true } label: {
                 HStack(spacing: 10) {
-                    Label("개인화 추천 기록", systemImage: "ruler")
+                    Label("사이즈 추천 기록", systemImage: "ruler")
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
@@ -146,7 +146,7 @@ struct RecommendationHistoryView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("개인화 추천 기록")
+            .accessibilityLabel("사이즈 추천 기록")
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
 
@@ -545,7 +545,7 @@ private struct EmptyRecommendationHistoryView: View {
                     .frame(width: 132, height: 132)
 
                 VStack(spacing: 6) {
-                    Text("아직 비교한 상품이 없어요.")
+                    Text("아직 직접 비교한 상품이 없어요.")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
                     Text("상품을 비교하면 결과가 여기에 저장돼요.")
