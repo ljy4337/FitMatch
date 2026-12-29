@@ -115,7 +115,8 @@ final class FitMatchGateJourneyUITests: XCTestCase {
         tap(save)
         expect(app.buttons["편집"])
         reopenCloset()
-        tap(button("QA27"))
+        tap(button("Manual item"))
+        expect(app.staticTexts["FitMatchQA27"].firstMatch)
         tap(app.buttons["편집"])
         tap(app.buttons["삭제"])
         if app.alerts.buttons["삭제"].waitForExistence(timeout: 2) { app.alerts.buttons["삭제"].tap() }
