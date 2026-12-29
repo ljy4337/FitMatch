@@ -170,7 +170,16 @@ final class FitMatchGateJourneyUITests: XCTestCase {
         tap(app.buttons["M 사이즈로 분석하기"])
         expect(app.staticTexts["비교 사이즈"])
         snapshot("C-M")
-        tap(app.buttons["result.changeCloset"])
+        let changeCloset = app.buttons["result.changeCloset"]
+        let registerCloset = app.buttons["보유한 옷으로 등록"]
+        expect(changeCloset)
+        expect(registerCloset)
+        // A control can be in the accessibility tree below the fixed register button.
+        for _ in 0..<5 where changeCloset.frame.maxY > registerCloset.frame.minY {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertLessThanOrEqual(changeCloset.frame.maxY, registerCloset.frame.minY)
+        tap(changeCloset)
         let other = app.buttons.matching(NSPredicate(format: "label CONTAINS '커버롤' AND label CONTAINS '보유 사이즈 3XL,'"))
         expect(other.firstMatch)
         XCTAssertEqual(other.count, 1)
