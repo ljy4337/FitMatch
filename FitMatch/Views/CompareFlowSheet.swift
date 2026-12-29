@@ -3169,7 +3169,7 @@ struct ManualComparisonSizeEditor: View {
         case .chest: return $option.chest
         case .totalLength: return $option.totalLength
         case .sleeveLength: return $option.sleeveLength
-        case .upperAbdomen, .upperWaist: return .constant("")
+        case .upperAbdomen, .upperWaist, .upperArmWidth: return .constant("")
         case .waist: return $option.waist
         case .hip: return $option.hip
         case .thigh: return $option.thigh

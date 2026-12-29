@@ -1830,7 +1830,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 // Both preserve local personal Closet authority.
                 try applyRemoteAuthority(existingRemoteItem, to: item)
             } else if let product = item.sourceProduct,
-                      let request = product.fitMatchDatabaseResolutionRequest() {
+                      let request = product.fitMatchClosetReferenceRequest() {
                 do {
                     let authority = try await authorityCoordinator.resolveProductAuthority(
                         request: request,

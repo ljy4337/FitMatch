@@ -80,7 +80,7 @@ Compare start URL card / AddClosetMethodSheet → shared camera sheet (QR/EAN-13
 
 ### FLOW-PRODUCT-LOAD — 상품 링크 불러오기
 
-유니클로 · `UniqloURLResolver.selectedURL` → 공식 선택 코드와 확인 가능한 색상·기장 목록 대조 → 옵션을 보존한 주소. 품번의 -000은 색상 선택 근거가 아니다. 에잇세컨즈 실측표는 해당 단일 표의 cm 헤더 아래 직접 표와 figure.table 안 표만 허용한다.
+유니클로 · `UniqloURLResolver.selection`에서 공식 품번과 옵션을 대조한다. 색상이 없는 다색 상품은 단일 기본 기장과 전체 색상별 의류 실측이 확인될 때만 `UniqloSizeAPIParser.parseSharedChart`로 공통 표를 사용한다. 품번의 -000은 색상 선택 근거가 아니다. 에잇세컨즈 실측표는 해당 단일 표의 cm 헤더 아래 직접 표와 figure.table 안 표만 허용한다.
 
 에잇세컨즈 · 앱과 공유 확장은 `Shared/FitMatchProductURLRouting.swift`에서 SSF샵의 한국 에잇세컨즈 상품 상세 링크만 받는다. `EightSecondsStorefront` → `EightSecondsParser` → 기존 상품 관측·서버 판정으로 이어진다. GM 상품 번호, 색상별 SKU, 옵션 IT 번호와 실측표 열을 분리한다. 바지·카디건 분류와 실측 승인 기준은 `supabase/sql/qa/20261227100000_eight_seconds_retailer_reference.sql` 참고. 다른 SSF 브랜드와 태그 스캔은 추가하지 않았다.
 
@@ -321,7 +321,9 @@ READ FIRST: `FitMatch/Services/UniqloParser.swift` (also defines UniqloSizeAPIPa
 - Compare official color-specific/generic charts when the specific chart is missing/incomplete; keep clothing measurements distinct from body-size recommendations.
 - For different official chart URLs, start preferred and generic receipts together, and start exact product/stock availability reads alongside them. Request a shared chart URL once. Apply the existing larger-chart/tie selection and stock annotations only after all required receipts settle. Product/stock transport is typed-data-only and must not manufacture an unused generic JSON projection; size-chart/evidence captures retain their immutable projection.
 - Stock failure leaves UNKNOWN; never infer measurements or comparison eligibility from availability.
-- E491320 -000/-001/-002 semantic equivalence remains unverified. Do not assert equality solely because details requests normalize the core ID. Preserve official breadcrumb, audience, collection and length facts.
+- UNIQLO KR 1.3 uses E###### for the legacy -000 key and the full E######-NNN key for nonzero suffixes. E491320-000/-001/-002 yielded 15/55/69 respectively. The chart request key is the full product ID plus an optional two-digit colour segment. Preserve official breadcrumb, audience, collection and length facts.
+- With several colours and no colour selection, request the generic and all colour charts together. Require the same product, complete size labels/codes, identical garment rows, and the sole PLD 000. Keep the product/price-group/PLD scope without colour, price or inventory claims. Missing or conflicting evidence stops the import.
+- 1.3 SQL for `classification_decision` and `product_comparison_group` is in `supabase/sql/qa/20261229050000_uniqlo_product_suffix.sql`. Applied to FitMatch development as `20261229070145_qa13_uniqlo_product_suffix`. Production excluded. For the opt-in development journey see `FitMatchTests/FitMatch13RetailerJourneyTests.swift` and `Docs/QA/FitMatch13/README.md`.
 
 ### PROVIDER-ZARA
 

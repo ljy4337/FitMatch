@@ -1,3 +1,70 @@
+## 2026-12-29 16:48 KST · 1.3 개발 체크포인트와 운영 전환 조건
+
+사용자 요청으로 `1.3`에 네 판매처 수정과 개발 서버 SQL·검증 근거를 함께 보존한다. 개발을 이어 갈 경로는 `../FitMatch13`이다. 기준은 `main 2ec866c`이며 기존 `bugfix1012` 작업은 별도다. 이번 테스트 대상은 `FitMatch-QA`의 `Release-QA` 1.3(36)이다. Apple에서 QA 1.2(35) VALID와 1.3(36) 미접수를 확인했다. 빌드 번호는 아카이브 명령에서만 지정한다.
+
+**1.3 개발 완료 후에도 1.2 앱이 업데이트 없이 동작해야 한다.** [1.2 호환성 검증 및 운영 순서](FitMatchReleaseGate.md#13-운영-반영-전-12-호환성)를 따른다. 현 단계에선 개발 서버만 사용한다. 운영 변경, QA·main 승격, 심사 제출과 출시는 별도다. 아래 95건은 개발 서비스 검사 결과이며 1.2·1.3 혼용과 전체 출시 검증은 NOT RUN이다.
+
+## 2026-12-29 16:36 KST · 1.3 개발 서버 상품 조회·옷장·비교
+
+작업 경로는 `/Users/jinyoung/Developer/FitMatchLocal/FitMatch13`, 브랜치 `1.3`, 기준 `main 2ec866c`다. 공통 Git은 `/Users/jinyoung/Developer/FitMatchLocal/FitMatch/.git`이다. 사용자 요청으로 개발 서버에만 유니클로 품번 수정 `20261229070145_qa13_uniqlo_product_suffix`를 적용했다. 두 함수 정의와 권한을 확인했다. 운영 접속·변경, Git 커밋·푸시·병합, 배포는 없었다.
+
+- 첫 검증에서 유니클로 분류 재조회 후 실측 식별자 누락, 에잇세컨즈 복원 상품의 비교 조회 실패, 자라 위팔단면의 계산 실패가 재현됐다. 최초 실측 식별자 유지, 공식 링크와 서버 상품·옵션·사이즈 대조, 서버가 승인한 위팔단면의 별도 계산으로 수정했다. 수동 입력 필드나 서버 비교 정책은 늘리지 않았다.
+- FitMatch-QA Debug-QA, 공유 iPhone 17e iOS 26.3에서 최종 95/95 PASS. 네 판매처 실상품 14개, 조회 사이즈 69개, 옷장 등록과 재조회 14건, 공식 표 대조 81/81. 성인 12건의 61개 사이즈 비교와 추천 기록 재조회 PASS. 무신사↔자라 교차 2건 포함. 자동 그룹이 없는 유니클로 바지 2건은 옷장과 세션에서 각각 그룹 C를 직접 지정했다. 유니클로 키즈 2건은 성인 전용 정책에 따른 비교 차단 PASS. 계정 간 격리 PASS.
+- 처음 중단된 자라 비교 2건은 서버에 저장된 원래 승인 스냅샷으로 재처리하고 결과를 대조했다. 전체 시도에서 만든 테스트 옷 36건과 비교 22건은 앱 API로 삭제 또는 숨김 처리한 뒤 활성 옷·미완료 비교·표시 비교가 각각 0건임을 개발 DB에서 확인했다. 판매처 관측과 보존 이력은 유지했다. 래퍼 정상 종료, 진행 중인 빌드·시뮬레이터·하위 작업 없음.
+- 이 결과는 앱의 실제 서비스와 메모리 SwiftData 검증이다. 화면 조작, 실기기, 전체 Release Gate는 NOT RUN. 앞선 111개 링크 감사에서 실측 미제공 3건과 조회 실패 4건은 별도다. 다음 단계는 필요 시 개발 앱 화면과 실기기에서 등록·비교를 확인하고, 출시 전 별도의 호환성 검증을 진행하는 것이다. 운영 작업은 별도 승인이 필요하다.
+
+[개발 QA 결과와 상품별 내역](QA/FitMatch13/README.md)
+
+1.3 미커밋 경로는 아래와 같다. 기존 bugfix1012의 수정 3건과 삭제 268건은 보존했다.
+
+- `Docs/CodexSessionHandoff.md`
+- `"FitMatch Behavior Map.md"`
+- `FitMatch.xcodeproj/project.pbxproj`
+- `FitMatch/Models/GarmentMeasurements.swift`
+- `FitMatch/Models/ManualMeasurementEntry.swift`
+- `FitMatch/Models/MeasurementCode.swift`
+- `FitMatch/Models/ProductMetadata.swift`
+- `FitMatch/Services/EightSecondsParser.swift`
+- `FitMatch/Services/FitMatchClosetSyncCoordinator.swift`
+- `FitMatch/Services/FitMatchProductAuthorityPayloadBuilder.swift`
+- `FitMatch/Services/FitMatchServerAuthorityCoordinator.swift`
+- `FitMatch/Services/MeasurementComparisonEngine.swift`
+- `FitMatch/Services/MeasurementLegacyBackfillService.swift`
+- `FitMatch/Services/MeasurementResolver.swift`
+- `FitMatch/Services/MusinsaFallbackSizeParser.swift`
+- `FitMatch/Services/MusinsaParser.swift`
+- `FitMatch/Services/RecommendationService.swift`
+- `FitMatch/Services/UniqloParser.swift`
+- `FitMatch/Services/VNextHistoryCacheHydrator.swift`
+- `FitMatch/Services/ZARAParser.swift`
+- `FitMatch/ViewModels/AddClosetItemViewModel.swift`
+- `FitMatch/ViewModels/ShoppingProductViewModel.swift`
+- `FitMatch/Views/AddClosetItemView.swift`
+- `FitMatch/Views/CompareFlowSheet.swift`
+- `FitMatch/Views/RecommendationResultView.swift`
+- `FitMatchTests/ExperimentalMeasurementScoreV2Tests.swift`
+- `FitMatchTests/FitMatchReleaseAuthenticatedSupport.swift`
+- `FitMatchTests/FitMatchReleaseLiveProductAuditTests.swift`
+- `FitMatchTests/MusinsaParserConcurrencyTests.swift`
+- `FitMatchTests/SharedSelectionTests.swift`
+- `FitMatchTests/ZARAParserConcurrencyTests.swift`
+- `Docs/QA/FitMatch13/README.md`
+- `Docs/QA/FitMatch13/eight-seconds-urls.txt`
+- `Docs/QA/FitMatch13/uniqlo-selected-urls.txt`
+- `FitMatchTests/FitMatch13RetailerContractTests.swift`
+- `FitMatchTests/FitMatch13RetailerJourneyTests.swift`
+- `supabase/sql/qa/20261229050000_uniqlo_product_suffix.sql`
+- `supabase/sql/tests/uniqlo_product_suffix_LocalRegression.sql`
+
+## 2026-12-29 14:15 KST · 1.3 네 판매처 실측 조회 · 로컬 검증
+
+원격 기본 브랜치는 main이며 master는 없었다. 시작 시 원격·로컬 main과 QA가 2ec866c로 일치했다. 별도 작업 트리 /Users/jinyoung/Developer/FitMatchLocal/FitMatch13 에 로컬 1.3 브랜치를 만들었다. 앱과 공유 확장 버전은 1.3, 빌드 번호 유지. 기존 bugfix1012의 수정 3건과 삭제 268건을 보존했다.
+
+- 유니클로는 품번 끝자리와 색상을 분리한다. 색상 미지정 다색 링크는 단일 기본 기장, 사이즈 목록, 공식 공통 표와 각 색상 의류 표의 일치가 확인될 때만 제품 단위로 전달한다. 임의 색상이나 재고를 만들지 않는다. E491320 세 품번의 색상은 15·55·69다. 무신사·자라·유니클로 실측 취소가 정상 결과나 수동 복구로 넘어가지 않도록 했다. 에잇세컨즈 파서는 유지했다.
+- FitMatch-QA Debug-QA 공유 iPhone 17e에서 관련 검사 81/81 PASS. 기존 90건 자동 실측 62 → 83, 에잇세컨즈 21/21 추가. 자동 104건의 500개 사이즈·2,764개 원본 항목 대조 PASS. 유니클로 별도 색상 지정 21/21 PASS. 전체 링크 감사는 실패 4건 때문에 FAIL. 혼합 주소 1, 없는 색상 1, 상세 404 1, 자라 상품 확인 실패 1. 자라 공식 표 404 세 건은 직접 입력 복구로 별도 집계. [표본과 재검사 기준](QA/FitMatch13/README.md). 수정 전 색상 없는 유니클로 2건은 모두 실패했고, 무신사와 자라의 취소 회귀 검사도 각각 실패한 뒤 수정했다. 판매처 실측 조회와 서버 승인·저장 성공을 구분한다.
+- [서버 수정안](../supabase/sql/qa/20261229050000_uniqlo_product_suffix.sql)은 기존 E###### 키와 0이 아닌 세 자리 접미사가 있는 키의 공식 ID를 정확히 대조한다. 로컬 1.2 기반 회귀 7건 및 구버전 계약 전후 대조 PASS. 실상품 응답 24건의 별도 부분 카탈로그 재생에서 품번 거부는 없었고 세부 분류는 REVIEW_REQUIRED였다. 이 결과만으로 비교 가능 여부를 확정하지 않는다.
+- 서버 수정안은 격리 PostgreSQL 17에서만 검증했다. 다음 단계는 개발 환경에서 품번별 등록 및 사용자 선택 비교와 구버전 호환을 확인하는 것이다. 원격 DB 적용·실기기·전체 Release Gate는 NOT RUN. 커밋·푸시·병합·TestFlight·심사·공개는 하지 않았다. 1.2 수동 출시 조건은 유지한다.
+
 ## 2026-12-29 · 1.2 기록과 운영 호환 검증
 
 이후 업데이트의 기준은 같은 Git 커밋에서 QA TestFlight와 운영 앱을 만들고, 전체 Gate를 통과한 QA만 main에 승격하는 것이다. 서버 환경·인증·데이터·진단은 분리하고 사용자 기능과 API 계약을 맞춘다. 기존 설치의 옷장·비교·기록·계정 격리와 신규 설치를 모두 검증한다. 운영 구버전 호환과 복구를 확인한 서버부터 적용하고 기존 공개판과 후보를 운영에서 재검증한 다음 심사에 제출한다. 심사와 공개는 별도다.

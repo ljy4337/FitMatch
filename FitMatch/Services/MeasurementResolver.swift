@@ -271,6 +271,7 @@ enum MeasurementResolver {
         case .hem: .hem
         case .footLength: .footLength
         case .underBust: .underBust
+        case .upperArmWidth: .upperArmWidth
         }
     }
 

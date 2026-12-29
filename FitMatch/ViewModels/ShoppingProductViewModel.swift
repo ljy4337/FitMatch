@@ -880,7 +880,8 @@ final class ShoppingProductViewModel: ObservableObject {
         do {
             let authority = try await serverAuthorityCoordinator.refreshProductAuthority(
                 request: request,
-                expectedProductID: previousAuthority.productID
+                expectedProductID: previousAuthority.productID,
+                sourceObservationID: previousAuthority.sourceObservationID
             )
             try Task.checkCancellation()
             switch authority.status {
@@ -1906,7 +1907,7 @@ final class ShoppingProductViewModel: ObservableObject {
                 targetObservation: frozenObservation(for: product),
                 referenceRequest: usesExplicitUserAuthority
                     ? nil
-                    : item.sourceProduct?.fitMatchDatabaseResolutionRequest(),
+                    : item.sourceProduct?.fitMatchClosetReferenceRequest(),
                 referenceObservation: usesExplicitUserAuthority
                     ? nil
                     : item.sourceProduct?.fitMatchProductObservationRequest(),
@@ -2962,6 +2963,7 @@ struct ClothingSizeForm: Identifiable, Equatable {
         case .hem: return .hemWidthEdgeToEdge
         case .footLength: return .footLengthHeelToToe
         case .underBust: return .underBustWidthEdgeToEdge
+        case .upperArmWidth: return nil
         }
     }
 
@@ -2971,7 +2973,7 @@ struct ClothingSizeForm: Identifiable, Equatable {
         case .chest: return chest
         case .totalLength: return totalLength
         case .sleeveLength: return sleeveLength
-        case .upperAbdomen, .upperWaist: return ""
+        case .upperAbdomen, .upperWaist, .upperArmWidth: return ""
         case .waist: return waist
         case .hip: return hip
         case .thigh: return thigh

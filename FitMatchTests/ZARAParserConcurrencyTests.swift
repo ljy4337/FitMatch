@@ -35,6 +35,15 @@ struct ZARAParserConcurrencyTests {
     }
 
     @Test func cancelledSlowGuideCannotProduceALateZaraProduct() async throws {
+        try await assertCancellation(from: ZARAConcurrencyFixture.url)
+    }
+
+    @Test func cancellationDuringExactGuideWithoutV1IsNotManualRecovery() async throws {
+        let url = try #require(URL(string: "https://www.zara.com/kr/ko/item-p04166166.html"))
+        try await assertCancellation(from: url)
+    }
+
+    private func assertCancellation(from url: URL) async throws {
         let guideGate = ZARAGuideGate()
         let details = ZARADetailsRecorder()
         let parser = ZARAParser(
@@ -43,7 +52,7 @@ struct ZARAParserConcurrencyTests {
             productDetailsLoader: ZARAConcurrencyDetailsLoader(recorder: details)
         )
         let task = Task { @MainActor in
-            try await parser.parse(from: ZARAConcurrencyFixture.url)
+            try await parser.parse(from: url)
         }
 
         do {

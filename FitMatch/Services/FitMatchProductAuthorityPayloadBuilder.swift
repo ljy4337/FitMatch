@@ -1,6 +1,24 @@
 import Foundation
 
 extension Product {
+    /// A restored SSF Closet item has server variant/size UUIDs but no retailer
+    /// variant key. Resolve the product by its verified URL and product key only.
+    /// The coordinator checks the exact server variant and size on read-back.
+    /// This request cannot supply a missing retailer observation.
+    func fitMatchClosetReferenceRequest() -> FitMatchProductResolutionRequest? {
+        guard let facts = fitMatchParsedRetailerFacts() else { return nil }
+        guard facts.sourceName == EightSecondsParser.name,
+              facts.productMetadata.externalVariantID == nil else {
+            return facts.fitMatchDatabaseResolutionRequest()
+        }
+        guard let key = facts.productID, FitMatchProductURLRouting.eightSecondsProductID(facts.sourceURL) == key,
+              !facts.productName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return FitMatchProductResolutionRequest(source: EightSecondsParser.source,
+            externalProductID: key, productName: facts.productName, sourceCategoryPath: facts.sourceCategoryPath,
+            audience: FitMatchCanonicalAudience.code(from: facts.productMetadata.genderCodes),
+            sourceCategoryCodes: nil)
+    }
+
     /// Recreates the retailer-fact envelope needed by the existing v4 runtime
     /// from a sourced SwiftData product. It deliberately carries stored facts
     /// only; no local canonical classification is promoted as retailer truth.

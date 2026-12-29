@@ -105,7 +105,9 @@ struct MusinsaParser: ProductURLParsing {
             )
             failedActualSizeCapture = nil
         } catch {
-            if Task.isCancelled { throw CancellationError() }
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
             #if DEBUG
             FitMatchDebugLogger.event(screen: "상품 분석", action: "무신사 실측 조회", state: "실패", details: "오류=\(error.localizedDescription)")
             #endif

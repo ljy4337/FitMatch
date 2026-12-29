@@ -611,7 +611,7 @@ struct AddClosetItemView: View {
             return $viewModel.totalLength
         case .sleeveLength:
             return $viewModel.sleeveLength
-        case .upperAbdomen, .upperWaist:
+        case .upperAbdomen, .upperWaist, .upperArmWidth:
             return .constant("")
         case .waist:
             return $viewModel.waist
@@ -982,7 +982,7 @@ private struct DirectMeasurementDiagram: View {
             return .top
         }
         switch kind {
-        case .shoulder, .chest, .totalLength, .sleeveLength, .upperAbdomen, .upperWaist, .underBust:
+        case .shoulder, .chest, .totalLength, .sleeveLength, .upperAbdomen, .upperWaist, .underBust, .upperArmWidth:
             return .top
         case .waist, .hip, .thigh, .rise, .hem:
             return .bottom
@@ -1061,6 +1061,7 @@ private struct DirectMeasurementDiagram: View {
                 : (point(0.22, 0.90), point(0.45, 0.90))
         case .footLength: return (point(0.14, 0.78), point(0.88, 0.78))
         case .underBust: return (point(0.29, 0.58), point(0.71, 0.58))
+        case .upperArmWidth: return (point(0.72, 0.26), point(0.84, 0.21))
         }
     }
 

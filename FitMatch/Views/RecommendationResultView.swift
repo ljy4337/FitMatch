@@ -1388,6 +1388,7 @@ struct RecommendationResultView: View {
         case .hem: return "밑단"
         case .footLength: return "발길이"
         case .underBust: return "밑가슴"
+        case .upperArmWidth: return kind.title
         }
     }
 
@@ -2479,7 +2480,7 @@ enum MeasurementDifferenceReferenceText {
         let value = formattedCentimeters(abs(difference))
         let direction: String
         switch kind {
-        case .shoulder, .chest, .upperAbdomen, .upperWaist,
+        case .shoulder, .chest, .upperAbdomen, .upperWaist, .upperArmWidth,
              .waist, .hip, .thigh, .hem, .underBust:
             direction = difference > 0 ? "넓어요" : "좁아요"
         case .totalLength, .sleeveLength, .rise, .footLength:
@@ -2699,7 +2700,7 @@ enum ResultReferenceComparisonAction {
                 targetObservation: targetObservation,
                 referenceRequest: usesExplicitUserAuthority
                     ? nil
-                    : reference.sourceProduct?.fitMatchDatabaseResolutionRequest(),
+                    : reference.sourceProduct?.fitMatchClosetReferenceRequest(),
                 referenceObservation: usesExplicitUserAuthority
                     ? nil
                     : reference.sourceProduct?.fitMatchProductObservationRequest()

@@ -684,6 +684,7 @@ struct VNextHistoryCacheHydrator {
             case .hem: result.hem = value
             case .footLength: result.footLength = value
             case .underBust: result.underBust = value
+            case .upperArmWidth: result.upperArmWidth = value
             }
         }
         return result

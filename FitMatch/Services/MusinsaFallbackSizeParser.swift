@@ -1493,6 +1493,7 @@ private extension GarmentMeasurements {
         case .hem: hem = value
         case .footLength: footLength = value
         case .underBust: underBust = value
+        case .upperArmWidth: upperArmWidth = value
         case .unknown: break
         }
     }

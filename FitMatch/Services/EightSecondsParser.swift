@@ -5,8 +5,8 @@ import Foundation
 @MainActor
 enum EightSecondsParser {
     private typealias Store = EightSecondsStorefront
-    static let source = "eight_seconds"
-    static let name = "에잇세컨즈"
+    nonisolated static let source = "eight_seconds"
+    nonisolated static let name = "에잇세컨즈"
 
     static func parse(from url: URL, onProgress: (ProductAnalysisPhase) -> Void) async throws -> ParsedProductInfo {
         let product = try await Store.fetchProduct(from: url)

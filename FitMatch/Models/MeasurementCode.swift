@@ -32,6 +32,7 @@ enum MeasurementCode: String, Codable, CaseIterable, Hashable {
     case skirtLengthWaistToHem = "skirt_length_waist_to_hem"
     case footLengthHeelToToe = "foot_length_heel_to_toe"
     case underBustWidthEdgeToEdge = "under_bust_width_edge_to_edge"
+    case upperArmWidthEdgeToEdge = "upper_arm_width_edge_to_edge"
     case unknown
     case legacyUnknown = "legacy_unknown"
 }
@@ -78,6 +79,7 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
         "total_length",
         "under_bust_circumference",
         "under_bust_width",
+        "upper_arm_width",
         "waist_circumference",
         "waist_width"
     ]
@@ -153,6 +155,9 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
             return projection(code, .hemWidthEdgeToEdge, .hem)
         case "under_bust_width":
             return projection(code, .underBustWidthEdgeToEdge, .underBust)
+        case "upper_arm_width":
+            guard basisCode == "upper_arm_edge_to_edge" else { return nil }
+            return projection(code, .upperArmWidthEdgeToEdge, .upperArmWidth)
         // The app has no exact local semantic code for these circumference
         // facts.  Preserve their original code/value/unit but do not project
         // them onto the corresponding width axis.
@@ -210,6 +215,8 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
             return "back_rise"
         case .underBustWidthEdgeToEdge:
             return "under_bust_width"
+        case .upperArmWidthEdgeToEdge:
+            return "upper_arm_width"
         case .standardBodyChestCircumference,
              .upperAbdomenWidthEdgeToEdge,
              .upperWaistWidthEdgeToEdge,
@@ -297,6 +304,8 @@ extension MeasurementCode {
             return .footLength
         case .underBustWidthEdgeToEdge:
             return .underBust
+        case .upperArmWidthEdgeToEdge:
+            return .upperArmWidth
         case .unknown, .legacyUnknown:
             return nil
         }
@@ -333,6 +342,7 @@ extension MeasurementCode {
         case .skirtLengthWaistToHem: return "허리부터 밑단까지 스커트 길이"
         case .footLengthHeelToToe: return "뒤꿈치부터 발끝까지"
         case .underBustWidthEdgeToEdge: return "밑가슴 단면"
+        case .upperArmWidthEdgeToEdge: return MeasurementKind.upperArmWidth.title
         case .unknown, .legacyUnknown: return nil
         }
     }
@@ -353,6 +363,7 @@ enum MeasurementDisplayKind: String, Codable, CaseIterable, Hashable {
     case hem
     case footLength = "foot_length"
     case underBust = "under_bust"
+    case upperArmWidth = "upper_arm_width"
 }
 
 enum MeasurementUnit: String, Codable, Hashable {
@@ -601,6 +612,7 @@ extension MeasurementKind {
         case .hem: return .hem
         case .footLength: return .footLength
         case .underBust: return .underBust
+        case .upperArmWidth: return .upperArmWidth
         }
     }
 }

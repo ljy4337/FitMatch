@@ -277,6 +277,8 @@ struct MeasurementComparisonEngine {
                   let identity = Self.authorizedMeasurementIdentity(
                     for: metric.measurementCode
                   ),
+                  identity.kind != .upperArmWidth
+                    || (metric.basisCode == "upper_arm_edge_to_edge" && metric.unitCode.lowercased() == "cm"),
                   metric.referenceValue.isFinite,
                   metric.targetValue.isFinite,
                   metric.difference.isFinite,
@@ -358,6 +360,8 @@ struct MeasurementComparisonEngine {
             return (.chestCircumferenceGarment, .chest)
         case "shoulder_width":
             return (.shoulderWidthSeamToSeam, .shoulder)
+        case "upper_arm_width":
+            return (.upperArmWidthEdgeToEdge, .upperArmWidth)
         case "sleeve_length":
             return (.sleeveShoulderSeamToCuff, .sleeveLength)
         case "sleeve_center_back_length":
@@ -553,6 +557,7 @@ struct MeasurementComparisonEngine {
         case .hemWidthEdgeToEdge: return .hem
         case .footLengthHeelToToe: return .footLength
         case .underBustWidthEdgeToEdge: return .underBust
+        case .upperArmWidthEdgeToEdge: return .upperArmWidth
         case .unknown, .legacyUnknown: return nil
         }
     }
@@ -614,6 +619,8 @@ struct MeasurementComparisonEngine {
             return .footLength
         case .underBustWidthEdgeToEdge:
             return .underBust
+        case .upperArmWidthEdgeToEdge:
+            return .upperArmWidth
         case .unknown, .legacyUnknown:
             return record.displayKind.flatMap { displayKind in
                 MeasurementKind.allCases.first { $0.displayKind == displayKind }
@@ -1021,6 +1028,7 @@ private extension GarmentMeasurements {
         case .hem: hem = value
         case .footLength: footLength = value
         case .underBust: underBust = value
+        case .upperArmWidth: upperArmWidth = value
         }
     }
 }

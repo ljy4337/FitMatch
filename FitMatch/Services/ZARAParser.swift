@@ -182,6 +182,7 @@ struct ZARAParser: ProductURLParsing, ZARACategoryResumableParsing {
             detailsCaptureTask,
             resolvedSizeGuide
         )
+        try Task.checkCancellation()
         if let detailsCapture, detailsCapture.jsonObject != nil {
             info.retailerAPIEvidence = FitMatchRetailerAPIEvidence(
                 contractVersion: FitMatchRetailerAPIEvidence.zaraParentVariantContract,

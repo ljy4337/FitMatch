@@ -62,6 +62,9 @@ enum FitMatchMeasurementStandard {
             return definition(kind, "한쪽 바짓단의 양쪽 끝을 수평으로 측정", "양쪽 바짓단을 합산하지 마세요.", 5...90)
         case .footLength:
             return definition(kind, "신발 안쪽의 뒤꿈치 끝부터 발가락 끝까지 측정", "발의 실측 길이와 신발 외부 길이를 입력하지 마세요.", 10...40)
+        case .upperArmWidth:
+            // Catalog-only axis. Not offered by any manual category.
+            return definition(kind, "소매 위쪽의 양쪽 끝을 수평으로 측정", "소매길이나 둘레와 구분하세요.", Double.leastNormalMagnitude...Double.greatestFiniteMagnitude)
         case .underBust:
             return definition(kind, "밑가슴 밴드를 편 상태에서 양쪽 끝을 수평으로 측정", "밑가슴둘레가 아닌 옷의 단면값을 입력하세요.", 15...80)
         }
@@ -261,6 +264,7 @@ enum ManualMeasurementRecordFactory {
         case .hem: return .hemWidthEdgeToEdge
         case .footLength: return .footLengthHeelToToe
         case .underBust: return .underBustWidthEdgeToEdge
+        case .upperArmWidth: return .upperArmWidthEdgeToEdge
         }
     }
 
