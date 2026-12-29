@@ -112,8 +112,13 @@ final class FitMatchGateJourneyUITests: XCTestCase {
         let brand = app.textFields["브랜드명 입력"]
         tap(brand)
         brand.typeText("FitMatchQA27")
+        let enteredBrand = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "FitMatchQA27"), object: brand
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [enteredBrand], timeout: 8), .completed)
         tap(save)
         expect(app.buttons["편집"])
+        expect(app.staticTexts["FitMatchQA27"].firstMatch)
         reopenCloset()
         tap(button("Manual item"))
         expect(app.staticTexts["FitMatchQA27"].firstMatch)
