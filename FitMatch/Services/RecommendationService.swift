@@ -934,6 +934,7 @@ struct RecommendationService {
             case .hem: measurements.hem = measurement.targetValue
             case .footLength: measurements.footLength = measurement.targetValue
             case .underBust: measurements.underBust = measurement.targetValue
+            case .upperArmWidth: measurements.upperArmWidth = measurement.targetValue
             }
         }
         return ProductSize(

@@ -615,6 +615,7 @@ private final class P3ExperimentalFixtureBundleToken {}
         case .hem: return .hemWidthEdgeToEdge
         case .footLength: return .footLengthHeelToToe
         case .underBust: return .underBustWidthEdgeToEdge
+        case .upperArmWidth: return .upperArmWidthEdgeToEdge
         }
     }
 
@@ -814,6 +815,7 @@ private final class P3ExperimentalFixtureBundleToken {}
             case .hem: values.hem = value + offset
             case .footLength: values.footLength = value + offset
             case .underBust: values.underBust = value + offset
+            case .upperArmWidth: values.upperArmWidth = value + offset
             }
         }
         let size = ProductSize(name: name, measurements: values)

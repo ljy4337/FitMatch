@@ -5,6 +5,8 @@ enum FitMatchDiscovery {
     enum Shop: String, CaseIterable, Identifiable, Codable, Sendable {
         case zara, musinsa, uniqlo
         case eightSeconds = "eight_seconds"
+        case andar
+        case topTen = "topten"
 
         var id: String { rawValue }
         var title: String {
@@ -13,6 +15,8 @@ enum FitMatchDiscovery {
             case .musinsa: "무신사"
             case .uniqlo: "유니클로"
             case .eightSeconds: "에잇세컨즈"
+            case .andar: "안다르"
+            case .topTen: "탑텐"
             }
         }
 
@@ -20,6 +24,8 @@ enum FitMatchDiscovery {
             guard url.scheme == "https", url.user == nil, url.password == nil,
                   let host = url.host(percentEncoded: false)?.lowercased() else { return nil }
             if FitMatchProductURLRouting.eightSecondsProductID(url) != nil { return .eightSeconds }
+            if FitMatchProductURLRouting.topTenProductID(url) != nil { return .topTen }
+            if FitMatchProductURLRouting.andarProductID(url) != nil { return .andar }
             return switch host {
             case "zara.com", "www.zara.com": .zara
             case "musinsa.com", "www.musinsa.com": .musinsa
@@ -33,10 +39,21 @@ enum FitMatchDiscovery {
         func retainedProductURL(_ url: URL) -> URL? {
             guard Self.retailer(for: url) == self,
                   var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+            if self == .topTen, let id = FitMatchProductURLRouting.topTenProductID(url) {
+                return URL(string: "https://topten10.goodwearmall.com/product/\(id)/detail")
+            }
+            if self == .andar, let id = FitMatchProductURLRouting.andarProductID(url) {
+                var canonical = URLComponents(string: "https://andar.co.kr/product/detail.html")
+                canonical?.queryItems = [URLQueryItem(name: "product_no", value: id)]
+                if let itemCode = FitMatchProductURLRouting.andarItemCode(url) {
+                    canonical?.queryItems?.append(URLQueryItem(name: "item_code", value: itemCode))
+                }
+                return canonical?.url
+            }
             let allowed: Set<String> = switch self {
             case .zara: ["v1"]
             case .uniqlo: ["colorDisplayCode", "pldDisplayCode"]
-            case .musinsa, .eightSeconds: []
+            case .musinsa, .eightSeconds, .andar, .topTen: []
             }
             let selection = components.queryItems?.filter {
                 allowed.contains($0.name) && $0.value?.range(of: #"^\d{1,12}$"#, options: .regularExpression) != nil
@@ -57,6 +74,8 @@ enum FitMatchDiscovery {
             let code: String?
             switch self {
             case .eightSeconds: code = FitMatchProductURLRouting.eightSecondsProductID(url)
+            case .topTen: code = FitMatchProductURLRouting.topTenProductID(url)
+            case .andar: code = FitMatchProductURLRouting.andarProductID(url)
             case .zara: code = ZARAProductPageParser.styleNumber(from: url)
             case .musinsa: code = MusinsaURLResolver().extractProductID(from: url)
             case .uniqlo: code = UniqloURLResolver().extractProductID(from: url.absoluteString)

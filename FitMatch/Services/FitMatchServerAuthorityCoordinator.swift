@@ -991,7 +991,8 @@ actor FitMatchServerAuthorityCoordinator {
     /// evidence fingerprint and revision.
     func refreshProductAuthority(
         request: FitMatchProductResolutionRequest,
-        expectedProductID: UUID
+        expectedProductID: UUID,
+        sourceObservationID: UUID? = nil
     ) async throws -> FitMatchServerProductAuthority {
         try Task.checkCancellation()
         let runtime = try await remote.fetchProductRuntime(request)
@@ -999,7 +1000,8 @@ actor FitMatchServerAuthorityCoordinator {
         return try validatedAuthority(
             runtime,
             request: request,
-            expectedProductID: expectedProductID
+            expectedProductID: expectedProductID,
+            sourceObservationID: sourceObservationID
         )
     }
 
@@ -2397,6 +2399,14 @@ actor FitMatchServerAuthorityCoordinator {
                     classification: authority.classification
                   ) else {
                 return nil
+            }
+            if request.source == EightSecondsParser.source
+                || request.source == AndarParser.source || request.source == TopTenParser.source {
+                guard let variantID = reference.variantID, let sizeID = reference.productSizeID,
+                      let variants = authority.runtime.vnext?.variants.filter({ $0.id == variantID }),
+                      variants.count == 1,
+                      variants[0].sizes.filter({ $0.id == sizeID }).count == 1
+                else { return nil }
             }
             return .serverConfirmed
         case "manual_override":

@@ -22,7 +22,7 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
             if !button.isHittable { app.swipeUp() }
             button.tap()
         }
-        XCTAssertTrue(app.buttons["qa.style.home"].waitForExistence(timeout: 18))
+        XCTAssertFalse(app.buttons["qa.style.home"].exists)
         XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 14))
         app.buttons["추천"].tap()
         XCTAssertTrue(app.buttons["discovery.recent"].waitForExistence(timeout: 6))
@@ -34,11 +34,7 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
         tap("qa.ai.open")
         XCTAssertTrue(app.buttons["qa.ai.probe"].waitForExistence(timeout: 6))
         capture("ai-dashboard")
-        tap("qa.ai.profile")
-        XCTAssertTrue(app.buttons["내 옷장 다시 분석"].waitForExistence(timeout: 5))
-        capture("ai-profile")
-        app.buttons["내 옷장 다시 분석"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertFalse(app.buttons["qa.ai.profile"].exists)
         tap("qa.ai.size")
         XCTAssertTrue(app.staticTexts["가슴단면 · 내 옷보다 2.0cm 작아요"].waitForExistence(timeout: 6))
         capture("ai-size")
@@ -50,8 +46,8 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
         tap("qa.ai.shopping")
         XCTAssertTrue(app.buttons["추천 다시 계산"].waitForExistence(timeout: 5))
         app.buttons["추천 다시 계산"].tap()
-        tap("qa.intent.mock")
-        XCTAssertTrue(app.staticTexts["qa.intent.preview"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["qa.intent.enable"].exists)
+        XCTAssertFalse(app.buttons["qa.intent.manage"].exists)
         capture("ai-shopping")
         app.navigationBars.buttons.firstMatch.tap()
         app.swipeUp()
@@ -88,6 +84,51 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
     }
 
     @MainActor
+    func testClosetAnalysisHiddenOnHomeWithMultipleGarments() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fitmatchUITesting", "-fitmatchUITestOwnedHistory", "-qaClosetGuideSamples",
+                               "-FitMatch.hasCompletedOnboarding", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["내 옷장"].firstMatch.waitForExistence(timeout: 18))
+        XCTAssertFalse(app.buttons["qa.style.home"].exists)
+        XCTAssertFalse(app.staticTexts["옷장 분석"].exists)
+    }
+
+    @MainActor
+    func testClosetAnalysisLinkInList() {
+        verifyClosetAnalysisLink(layout: "list")
+    }
+
+    @MainActor
+    func testClosetAnalysisLinkInGridWithLargeText() {
+        verifyClosetAnalysisLink(layout: "grid", largeText: true)
+    }
+
+    @MainActor
+    private func verifyClosetAnalysisLink(layout: String, largeText: Bool = false) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-fitmatchUITesting", "-fitmatchUITestOwnedHistory",
+                               "-FitMatch.hasCompletedOnboarding", "YES", "-FitMatch.closetViewLayout", layout]
+        if largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        }
+        app.launch()
+        defer { app.terminate() }
+        let tab = app.buttons["내 옷장"].firstMatch
+        XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 35))
+        tab.tap()
+        XCTAssertTrue(app.buttons["보기 방식 변경"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["qa.style.closet"].exists)
+        XCTAssertFalse(app.staticTexts["옷장 분석"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "closet-header-" + layout
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor
     func testStyleAndInterestRoundTrip() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -110,18 +151,9 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
             if !view.isHittable { app.swipeUp() }
             view.tap()
         }
-        XCTAssertTrue(element("qa.style.home").waitForExistence(timeout: 18))
-        capture("qa22-home")
-        tap("qa.style.home")
-        XCTAssertTrue(element("qa.style.count").waitForExistence(timeout: 6))
-        let count = element("qa.style.count").label
-        capture("qa23-profile")
-        tap("qa.intent.enable")
-        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4))
-        capture("qa23-consent")
-        app.alerts.buttons["취소"].tap()
-        XCTAssertFalse(element("qa.intent.revoke").exists)
-        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 18))
+        XCTAssertFalse(element("qa.style.home").exists)
+        capture("home-without-analysis")
         app.buttons["추천"].tap()
         if element("qa.intent.clear").waitForExistence(timeout: 2) { tap("qa.intent.clear") }
         tap("qa.intent.pick")
@@ -134,14 +166,8 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
         tap("qa.intent.clear")
         XCTAssertTrue(element("qa.intent.pick").waitForExistence(timeout: 4))
         app.buttons["내 옷장"].tap()
-        tap("qa.style.closet")
-        XCTAssertTrue(element("qa.style.count").waitForExistence(timeout: 6))
-        XCTAssertEqual(element("qa.style.count").label, count)
-        XCTAssertFalse(element("fitmatch-wear-item").exists)
-        capture("qa22-closet-profile")
-        tap("qa.style.edit")
-        XCTAssertTrue(element("fitmatch-wear-item").waitForExistence(timeout: 6))
-        capture("qa22-edit")
+        XCTAssertTrue(app.buttons["보기 방식 변경"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(element("qa.style.closet").exists)
     }
 
     @MainActor
@@ -155,8 +181,6 @@ final class FitMatchAIDiagnosticUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let homeAnalysis = app.buttons["qa.style.home"].firstMatch
-        XCTAssertTrue(homeAnalysis.waitForExistence(timeout: 25))
         let closet = app.buttons["내 옷장"].firstMatch
         XCTAssertTrue(closet.waitForExistence(timeout: 10))
         closet.tap()

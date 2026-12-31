@@ -49,7 +49,9 @@ struct FitMatchTasteProfileTests {
         let all = FitMatchDiscoveryCatalog.initial
         let catalog = all.filter { originalIDs.contains($0.id) }
         #expect(Set(all.map(\.id)).count == all.count)
-        #expect(all.count == 49)
+        #expect(all.count == 57)
+        #expect(all.filter { $0.shop == .topTen }.count == 4)
+        #expect(all.filter { $0.shop == .andar }.count == 4)
         #expect(all.filter { $0.shop == .eightSeconds }.count == 16)
         let cardigans = all.filter { $0.shop == .eightSeconds && $0.features.kind == "cardigan" }
         #expect(cardigans.count == 6)
@@ -222,6 +224,8 @@ struct FitMatchTasteProfileTests {
         let host: String
         switch store {
         case .eightSeconds: host = "www.ssfshop.com"
+        case .topTen: host = "topten10.goodwearmall.com"
+        case .andar: host = "andar.co.kr"
         case .zara: host = "www.zara.com"
         case .musinsa: host = "www.musinsa.com"
         case .uniqlo: host = "www.uniqlo.com"

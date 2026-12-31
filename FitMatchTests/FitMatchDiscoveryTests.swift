@@ -11,6 +11,8 @@ struct FitMatchDiscoveryTests {
         let page: URL
         switch shop {
         case .eightSeconds: page = URL(string: "https://www.ssfshop.com/8-seconds/GM0025082219627/good")!
+        case .topTen: page = URL(string: "https://topten10.goodwearmall.com/product/MSG1JP1006BK/detail")!
+        case .andar: page = URL(string: "https://andar.co.kr/product/detail.html?product_no=9500&item_code=P0000OBK00PV")!
         case .musinsa: page = URL(string: "https://www.musinsa.com/products/854337")!
         case .zara: page = URL(string: "https://www.zara.com/kr/ko/p08618829.html")!
         case .uniqlo: page = URL(string: "https://www.uniqlo.com/kr/ko/products/E422992-000/00")!
@@ -39,6 +41,47 @@ struct FitMatchDiscoveryTests {
             #expect(product.stock == .unknown)
             #expect(product.sizeInventory == nil)
         }
+    }
+
+    @Test func andarRetainedURLKeepsOnlyTheOfficialProductAndSelectedSKU() throws {
+        let link = try #require(URL(string:
+            "https://m.andar.co.kr/product/legging/9500/?item_code=P0000OBK00PV&utm_source=share#detail"))
+        let shop = FitMatchDiscovery.Shop.andar
+        #expect(FitMatchDiscovery.Shop.retailer(for: link) == shop)
+        #expect(shop.familyID(of: link) == "andar:9500")
+        #expect(shop.retainedProductURL(link)?.absoluteString ==
+            "https://andar.co.kr/product/detail.html?product_no=9500&item_code=P0000OBK00PV")
+        let duplicate = try #require(URL(string: link.absoluteString.replacingOccurrences(
+            of: "utm_source=share", with: "item_code=P0000OBK00RC")))
+        #expect(shop.retainedProductURL(duplicate) == nil)
+    }
+
+    @Test func andarRecommendationQuoteUsesTheSelectedSKUEvenWhenAnotherSizeIsAvailable() throws {
+        let entry = try #require(FitMatchDiscoveryCatalog.initial.first { $0.shop == .andar && $0.id == "9500" })
+        let selectedCode = try #require(FitMatchProductURLRouting.andarItemCode(entry.url))
+        let otherCode = "P0000OBK00OD"
+        var metadata = ProductMetadata()
+        metadata.checkedSizeName = "M"
+        metadata.currencyCode = "KRW"
+        metadata.structuredFacts["andar_item_code"] = selectedCode
+        let measurements = GarmentMeasurements(shoulder: 0, chest: 0, totalLength: 95, sleeveLength: 0)
+        let product = ParsedProductInfo(
+            sourceURL: entry.url, sourceType: .officialStore, sourceName: entry.shop.title,
+            brandName: entry.brand, productName: entry.name, category: .bottom, detailCategory: .longPants,
+            sizes: [
+                .init(name: "S", measurements: measurements, availabilityStatus: "AVAILABLE",
+                      availabilityEvidence: ["item_code": otherCode]),
+                .init(name: "M", measurements: measurements, availabilityStatus: "SOLD_OUT",
+                      availabilityEvidence: ["item_code": selectedCode])
+            ],
+            productID: entry.id, price: 59_000, productMetadata: metadata
+        )
+        let quote = try #require(FitMatchDiscoveryCatalog.andarOffer(product: product, expectedID: entry.id,
+                                                                    itemCode: selectedCode))
+        #expect(quote.stock == .soldOut)
+        #expect(quote.price == 59_000)
+        #expect(quote.sizeInventory?.map(\.stock) == [.inStock, .soldOut])
+        #expect(FitMatchDiscoveryCatalog.andarOffer(product: product, expectedID: entry.id, itemCode: otherCode) == nil)
     }
 
     @Test func latestOpenedStyleReshapesTheRecentSectionAndExcludesSeenItems() throws {
@@ -239,6 +282,33 @@ extension FitMatchDiscoveryTests {
 
 #if FITMATCH_QA
 extension FitMatchDiscoveryTests {
+    @Test func denimSuggestionUsesUnseenMatchesWithinTheSelectedShop() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FitMatchDiscoveryRecentStore(defaults: defaults, namespace: suite)
+        let owner = UUID()
+        let model = FitMatchDiscoveryModel(store: store)
+        let denim = ShoppingTarget(category: .bottom, type: "denim")
+        let jeans = model.items.filter { denim.matches(.from($0)) }
+        try #require(jeans.count >= 4)
+        let viewed = jeans.prefix(2)
+        for item in viewed { store.record(item, owner: owner) }
+        let insight = model.sharedInput(owner: owner, closet: [], history: []).snapshot
+        #expect(insight.question == denim)
+        #expect(insight.feedback == nil)
+        #expect(!denim.hasMatch(in: model.feed(owner: owner, closet: [], history: [], shop: .andar)))
+        #expect(denim.hasMatch(in: model.feed(owner: owner, closet: [], history: [], shop: nil)))
+
+        store.choose(denim, owner: owner, action: .confirm, now: .now)
+        let result = model.feed(owner: owner, closet: [], history: [], shop: nil)
+        let firstRow = result.taste.prefix(2)
+        #expect(firstRow.count == 2)
+        #expect(firstRow.allSatisfy { denim.matches(.from($0.item)) })
+        #expect(Set(result.taste.map(\.item.familyID)).isDisjoint(with: viewed.map(\.familyID)))
+        #expect(result.recent.isEmpty)
+    }
+
     @Test func intentPersistenceExpiryAndIsolation() throws {
         let suite = UUID().uuidString, a = UUID(), b = UUID()
         let defaults = try #require(UserDefaults(suiteName:suite))

@@ -20,10 +20,12 @@ final class FitMatchAIDiagnostics: ObservableObject {
     }
 
     enum Feature: String, Codable, CaseIterable {
+        case sizing = "size_decision_v1"
         case intent = "shopping_intent_v1"
         case garment = "garment_context", compare, catalog = "catalog_style", probe = "diagnostic_probe", legacy = "recommend"
         var title: String {
             switch self {
+            case .sizing: "구매 사이즈 판단"
             case .intent: "쇼핑 관심사"
             case .garment: "자동 추천 · 옷장 브리핑"
             case .compare: "직접 비교"
@@ -263,6 +265,13 @@ final class FitMatchAIDiagnostics: ObservableObject {
         shoppingTrace = trace
     }
 
+    func recordSizeEvent(_ event: Event, for snapshot: PersonalSizeSnapshot) {
+        guard owner == snapshot.ownerId, size?.requestId == snapshot.requestId,
+              size?.variantId == snapshot.variantId, event.feature == .sizing else { return }
+        add(event, for: snapshot.ownerId)
+        sizeEvent = event.id
+    }
+
     func appliedLocal(_ message: String, to request: UUID, owner user: UUID) {
         guard owner == user, size?.requestId == request, sizeEvent == nil else { return }
         localSizeExplanation = message
@@ -304,7 +313,7 @@ final class FitMatchAIDiagnostics: ObservableObject {
         guard let reply else { return Result(event: event(data.isEmpty ? .empty : .json)) }
         guard reply.action == feature.rawValue, reply.error == nil else { return Result(event: event(.invalid)) }
         switch feature {
-        case .intent: return Result(event: event(.invalid)) // validated against the bounded profile in ShoppingShadow
+        case .intent, .sizing: return Result(event: event(.invalid)) // Each has its own bounded input and response validator.
         case .garment:
             guard rows.count == 2, rows.allSatisfy({ $0.value == 0 }), reply.indices == nil, reply.styles == nil,
                   let kind = reply.subtype, let focus = reply.focus,

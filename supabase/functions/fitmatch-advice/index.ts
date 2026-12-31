@@ -4,6 +4,7 @@ import {
 } from "./core.mjs"
 import { qaAdvicePolicy, requestDigest, validBlockedLimit } from "./qa-requests.mjs"
 import { syntheticIntent, validateIntentOutput, validateShoppingIntent } from "./shopping-intent.mjs"
+import { sizeDecisionAction } from "./size-decision.mjs"
 
 const env = (name: string) => Deno.env.get(name)
 const projectURL = env("SUPABASE_URL")!
@@ -11,6 +12,8 @@ const qa = isQAProject(projectURL)
 const authOptions = { auth: { persistSession: false, autoRefreshToken: false } }
 const allow = limiter()
 const allowDiagnostic = limiter(3)
+const ordinaryBodyLimit = 8192
+const sizeDecisionBodyLimit = 16384
 const reply = (body: object, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } })
 const diagnostic = (meta: ReturnType<typeof usageMeta>, body: object, status: number) =>
@@ -28,7 +31,8 @@ async function recordUsage(userID: string, action: string, meta: ReturnType<type
     const client = createClient(projectURL, serverKey, authOptions)
     const { error } = await client.rpc("fitmatch_qa_record_ai_usage", {
       p_user_id: userID,
-      p_action: action,
+      // The existing telemetry constraint covers comparisons, including this action.
+      p_action: action === sizeDecisionAction ? "compare" : action,
       p_meta: meta,
     }).abortSignal(AbortSignal.timeout(1500))
     meta.usage_recorded = error === null
@@ -136,7 +140,9 @@ Deno.serve(async (request: Request) => {
   if (request.method !== "POST") return error("method", 405)
   const authorization = request.headers.get("authorization")
   if (!authorization?.startsWith("Bearer ")) return error("authentication_required", 401)
-  if (!request.body || Number(request.headers.get("content-length")) > 8192) return error("size", 413)
+  const declaredLength = Number(request.headers.get("content-length"))
+  const bodyLimit = qa ? sizeDecisionBodyLimit : ordinaryBodyLimit
+  if (!request.body || declaredLength > bodyLimit) return error("size", 413)
   const client = createClient(projectURL, env("SUPABASE_ANON_KEY")!, authOptions)
   const { data, error: authError } = await client.auth.getUser(authorization.slice(7))
   if (authError || !data.user || data.user.is_anonymous) return error("invalid_session", 401)
@@ -145,7 +151,7 @@ Deno.serve(async (request: Request) => {
   let intentRequest
   try {
     const reader = request.body.getReader()
-    const buffer = new Uint8Array(8192)
+    const buffer = new Uint8Array(bodyLimit)
     let offset = 0
     while (true) {
       const { done, value } = await reader.read()
@@ -157,7 +163,14 @@ Deno.serve(async (request: Request) => {
       buffer.set(value, offset)
       offset += value.length
     }
-    const body = JSON.parse(new TextDecoder().decode(buffer.subarray(0, offset)))
+    const oversized = Math.max(offset, declaredLength || 0) > ordinaryBodyLimit
+    let body
+    try { body = JSON.parse(new TextDecoder().decode(buffer.subarray(0, offset))) }
+    catch (cause) {
+      if (oversized) return error("size", 413)
+      throw cause
+    }
+    if (oversized && body?.action !== sizeDecisionAction) return error("size", 413)
     if (body?.action === "shopping_intent_v1" && qa) {
       const liveSetting = env("FITMATCH_QA_SHOPPING_INTENT_LIVE")
       const parsed = validateShoppingIntent(body, {
@@ -203,6 +216,11 @@ Deno.serve(async (request: Request) => {
   }
 
   const profile = intentRequest?.profile
+  if (action === sizeDecisionAction && config.provider !== "openai") {
+    const meta = { ...usageMeta(config, now, traceId), error_code: "size_decision_unavailable" }
+    await recordUsage(data.user.id, action, meta)
+    return diagnostic(meta, { error: "size_decision_unavailable" }, 403)
+  }
   if (profile && config.provider !== "openai") {
     const meta = { ...usageMeta(config, now, traceId), error_code: "intent_unavailable" }
     await recordUsage(data.user.id, action, meta)

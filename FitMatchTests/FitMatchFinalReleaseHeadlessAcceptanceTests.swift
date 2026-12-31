@@ -779,9 +779,11 @@ struct FitMatchFinalReleaseHeadlessAcceptanceTests {
         #expect(global.item.resolvedDetailCategoryCode == "polo_shirt")
     }
 
-    @Test func releasedProviderBoundaryAcceptsFourAndRejectsCOS() async {
+    @Test func releasedProviderBoundaryAcceptsSixAndRejectsCOS() async {
         let supported = [
             "https://www.ssfshop.com/8-seconds/GM0025082219627/good",
+            "https://andar.co.kr/product/detail.html?product_no=9500",
+            "https://topten10.goodwearmall.com/product/MSG1JP1006BK/detail",
             "https://www.uniqlo.com/kr/ko/products/E450259-000/00",
             "https://www.musinsa.com/products/6781113",
             "https://www.zara.com/kr/ko/heart-stamping-t-shirt-p06224446.html?v1=498706001"
@@ -809,7 +811,7 @@ struct FitMatchFinalReleaseHeadlessAcceptanceTests {
             "올바른 상품 URL을 입력해 주세요."
         ))
         #expect(FitMatchProductLinkInput.entryOutcome(for: cos) == .blocked(
-            "현재는 무신사, 유니클로, ZARA, 에잇세컨즈 상품 링크를 지원합니다."
+            "현재는 무신사, 유니클로, ZARA, 에잇세컨즈, 안다르, 탑텐 상품 링크를 지원합니다."
         ))
         guard case .begin(let approvedURL) = FitMatchProductLinkInput.entryOutcome(
             for: supported[0]

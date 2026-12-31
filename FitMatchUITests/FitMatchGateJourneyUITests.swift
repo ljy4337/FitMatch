@@ -150,28 +150,31 @@ final class FitMatchGateJourneyUITests: XCTestCase {
         tap(link)
         link.typeText(base + "E492561-000/00?colorDisplayCode=19")
         tap(app.buttons["내 사이즈 찾기"])
-        tap(app.buttons["personal-size-direct"], timeout: 100)
-        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS '커버롤' AND label CONTAINS '보유 사이즈 XL,'"))
-        expect(first.firstMatch)
-        XCTAssertEqual(first.count, 1)
-        tap(first.element)
-        expect(app.navigationBars["개별 비교 결과"], timeout: 75)
+        func chooseOwned(_ size: String) {
+            let match = app.buttons.matching(NSPredicate(
+                format: "label CONTAINS '커버롤' AND label CONTAINS %@", "보유 사이즈 \(size),"))
+            if !match.firstMatch.waitForExistence(timeout: 2) {
+                let others = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '다른 옷 '")).firstMatch
+                if others.exists { tap(others) }
+            }
+            expect(match.firstMatch, timeout: 75)
+            XCTAssertEqual(match.count, 1)
+            tap(match.element)
+        }
+        expect(app.buttons["fitGuide.purchase"], timeout: 100)
+        XCTAssertFalse(app.buttons["personal-size-direct"].exists)
+        chooseOwned("XL")
+        expect(app.navigationBars["비교 결과"], timeout: 75)
         snapshot("B-live-result")
-        tap(app.buttons["다른 사이즈 비교"])
-        expect(app.navigationBars["다른 사이즈 비교"])
-        XCTAssertFalse(app.buttons["비교할 사이즈를 선택해 주세요"].isEnabled)
-        let alt = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'M 사이즈, '"))
+        let alt = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'fitGuide.size.' AND label == 'M 사이즈'"))
         expect(alt.firstMatch)
         XCTAssertEqual(alt.count, 1)
-        XCTAssertFalse(alt.element.label.contains("가까운 사이즈") || alt.element.label.contains("참고 사이즈"))
         tap(alt.element)
-        XCTAssertTrue(alt.element.isSelected)
-        XCTAssertTrue(alt.element.label.contains("선택됨"))
-        tap(app.buttons["M 사이즈로 분석하기"])
-        expect(app.staticTexts["비교 사이즈"])
+        XCTAssertTrue(alt.element.wait(for: \.isSelected, toEqual: true, timeout: 6))
         snapshot("C-M")
         let changeCloset = app.buttons["result.changeCloset"]
-        let registerCloset = app.buttons["보유한 옷으로 등록"]
+        let registerCloset = app.buttons["fitGuide.purchase"]
         expect(changeCloset)
         expect(registerCloset)
         // A control can be in the accessibility tree below the fixed register button.
@@ -180,15 +183,22 @@ final class FitMatchGateJourneyUITests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(changeCloset.frame.maxY, registerCloset.frame.minY)
         tap(changeCloset)
-        let other = app.buttons.matching(NSPredicate(format: "label CONTAINS '커버롤' AND label CONTAINS '보유 사이즈 3XL,'"))
-        expect(other.firstMatch)
-        XCTAssertEqual(other.count, 1)
-        tap(other.element)
-        expect(app.navigationBars["개별 비교 결과"], timeout: 75)
+        chooseOwned("3XL")
+        expect(app.navigationBars["비교 결과"], timeout: 75)
         snapshot("D-3XL")
-        tap(app.buttons["보유한 옷으로 등록"])
-        selectSize("더블 엑스라지")
-        expect(app.staticTexts["보유한 옷으로 등록했어요."], timeout: 30)
+        tap(app.buttons["fitGuide.purchase"])
+        let buy = app.buttons["closet.confirmAction"]
+        expect(buy, timeout: 60)
+        XCTAssertFalse(buy.isEnabled)
+        let xxl = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'closet.purchaseSize.' AND label IN %@", ["XXL","더블 엑스라지"]))
+        expect(xxl.firstMatch)
+        XCTAssertEqual(xxl.count, 1)
+        tap(xxl.element)
+        tap(buy)
+        expect(app.staticTexts["closet.purchaseSuccess"], timeout: 30)
+        tap(app.buttons["closet.purchaseOpenCloset"])
+        expect(button("심리스다운재킷"))
         reopenCloset()
         expect(button("심리스다운재킷"))
         snapshot("E-reopened")

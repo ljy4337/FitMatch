@@ -1,5 +1,10 @@
+import Combine
 import SwiftUI
 import SwiftData
+
+extension Notification.Name {
+    static let fitMatchPersonalSizeHistoryDidChange = Self("FitMatch.personalSizeHistoryDidChange")
+}
 
 struct RecommendationHistoryView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -9,16 +14,19 @@ struct RecommendationHistoryView: View {
     @Environment(\.fitMatchComparisonSyncCoordinator) private var comparisonSync
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var histories: [RecommendationHistory]
     @AppStorage("FitMatch.historyViewLayout") private var historyViewLayoutRaw = ContentListLayout.list.rawValue
-    @State private var showPersonalHistory = false
     @State private var sortOption: FitMatchHistorySortOption = .latest
     @State private var selectedScope: FitMatchHistoryScope = .all
     @State private var selectedCategory: ClothingCategory?
     @ObservedObject private var favoriteStore = FavoriteProductStore.shared
+    @ObservedObject private var recentSizeGuide = FitMatchRecentSizeGuide.shared
     @State private var closetRegistrationPreparation: FitMatchResultClosetRegistrationPreparation?
     @State private var preparingHistoryClosetIDs = Set<UUID>()
     @State private var preparationTask: Task<Void, Never>?
     @State private var preparationRequestGate = FitMatchHistoryClosetPreparationRequestGate()
     @State private var selectedHistoryIDForDetail: UUID?
+    @State private var selectedSizeResultID: UUID?
+    @State private var sizeHistory = SizeHistoryPage()
+    @State private var sizeHistoryRevision = UUID()
     @State private var saveErrorMessage: String?
     @State private var isTopChromeVisible = true
     @State private var isShowingClosetSavedToast = false
@@ -54,9 +62,21 @@ struct RecommendationHistoryView: View {
                 RecommendationResultView(result: selectedHistoryForDetail)
             }
         }
-        .sheet(isPresented: $showPersonalHistory) {
-            if let owner = authSession.authenticatedUserID {
-                PersonalSizeHistoryView(owner: owner)
+        .navigationDestination(isPresented: Binding(
+            get: { selectedSizeResultID != nil },
+            set: { if !$0 { selectedSizeResultID = nil } }
+        )) {
+            if let selectedSizeResultID, let record = sizeResultRecords.first(where: { $0.id == selectedSizeResultID }) {
+                PersonalSizeSavedResultView(record: record, verdict: historyVerdict(for: record))
+            }
+        }
+        .task(id: SizeHistoryLoadID(owner: authSession.authenticatedUserID, revision: sizeHistoryRevision)) {
+            await loadSizeRecords(reset: true)
+        }
+        .refreshable { await loadSizeRecords(reset: true) }
+        .onReceive(NotificationCenter.default.publisher(for: .fitMatchPersonalSizeHistoryDidChange)) { notice in
+            if let owner = notice.object as? UUID, owner == authSession.authenticatedUserID {
+                sizeHistoryRevision = UUID()
             }
         }
         .sheet(item: $closetRegistrationPreparation) { preparation in
@@ -68,10 +88,9 @@ struct RecommendationHistoryView: View {
                 serverRegistrationContext: preparation.serverRegistrationContext,
                 startsAtRegistrationConfirmation: true,
                 requiresExplicitSizeSelection: preparation.requiresExplicitSizeSelection,
-                initialSizeSelectionMessage: preparation.initialSizeSelectionMessage
-            ) { _ in
-                showClosetSavedToast()
-            }
+                initialSizeSelectionMessage: preparation.initialSizeSelectionMessage,
+                onSaved: { _ in showClosetSavedToast() }
+            )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
@@ -113,7 +132,10 @@ struct RecommendationHistoryView: View {
         .onChange(of: authSession.authenticatedUserID) {
             selection = .init()
             pendingDeleteIDs = []
-            showPersonalHistory = false
+            selectedSizeResultID = nil
+            hidingHistoryIDs = []
+            saveErrorMessage = nil
+            if sizeHistory.owner != authSession.authenticatedUserID { sizeHistory = SizeHistoryPage() }
             invalidateClosetPreparation()
             closetRegistrationPreparation = nil
         }
@@ -129,28 +151,7 @@ struct RecommendationHistoryView: View {
 
     private var historyControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { showPersonalHistory = true } label: {
-                HStack(spacing: 10) {
-                    Label("사이즈 추천 기록", systemImage: "ruler")
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                .font(.headline)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 52)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-                .contentShape(RoundedRectangle(cornerRadius: 16))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("사이즈 추천 기록")
-            .padding(.horizontal, 20)
-            .padding(.bottom, 10)
-
-            Text("직접 비교")
+            Text("비교 기록")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 20)
@@ -158,7 +159,7 @@ struct RecommendationHistoryView: View {
                 ContentSelectionBar(selection: $selection) { pendingDeleteIDs = Array(selection.ids) }
             } else {
                 ContentFilterBar(filters: historyFilterItems, layout: historyLayoutBinding,
-                                 onSelectItems: makeFilteredHistories().isEmpty ? nil : { selection.active = true })
+                                 onSelectItems: makeTimeline().isEmpty ? nil : { selection.active = true })
             }
         }
         .padding(.top, 8)
@@ -175,6 +176,15 @@ struct RecommendationHistoryView: View {
         }
     }
 
+    private var showsEmptyState: Bool {
+        selectedScope == .favorite || (!sizeHistory.isLoading && !sizeHistory.failed)
+    }
+
+    private var emptyHistoryView: some View {
+        let isFiltered = selectedScope != .all || selectedCategory != nil
+        return EmptyRecommendationHistoryView(isFiltered: isFiltered, onStartCompare: isFiltered ? nil : onStartCompare)
+    }
+
     @ViewBuilder
     private var historyContent: some View {
         switch historyLayout {
@@ -187,13 +197,13 @@ struct RecommendationHistoryView: View {
 
     private var historyList: some View {
         List {
-            let displayedHistories = makeFilteredHistories()
+            let displayedHistories = makeTimeline()
             historyControls
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
 
-            if displayedHistories.isEmpty {
-                EmptyRecommendationHistoryView(onStartCompare: histories.isEmpty ? onStartCompare : nil)
+            if displayedHistories.isEmpty && showsEmptyState {
+                emptyHistoryView
                     .frame(maxWidth: .infinity)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 36, leading: 20, bottom: 24, trailing: 20))
@@ -207,6 +217,10 @@ struct RecommendationHistoryView: View {
                     }
                 }
             }
+
+            sizeHistoryFooter
+                .frame(maxWidth: .infinity)
+                .listRowSeparator(.hidden)
         }
         .diagnosesScrollPerformance(screen: "history_list")
         .listStyle(.plain)
@@ -218,23 +232,25 @@ struct RecommendationHistoryView: View {
     private var historyGrid: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                let displayedHistories = makeFilteredHistories()
+                let displayedHistories = makeTimeline()
                 historyControls
 
-                if displayedHistories.isEmpty {
-                    EmptyRecommendationHistoryView(onStartCompare: histories.isEmpty ? onStartCompare : nil)
+                if displayedHistories.isEmpty && showsEmptyState {
+                    emptyHistoryView
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 20)
                         .padding(.top, 36)
                 } else {
-                LazyVGrid(columns: gridColumns, spacing: 14) {
-                    ForEach(displayedHistories) { history in
-                        historyEntry(history, grid: true)
+                    LazyVGrid(columns: gridColumns, spacing: 14) {
+                        ForEach(displayedHistories) { history in
+                            historyEntry(history, grid: true)
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                }
+
+                sizeHistoryFooter
             }
         }
         .contentMargins(.top, FitMatchTopChromeMetrics.height, for: .scrollContent)
@@ -337,8 +353,8 @@ struct RecommendationHistoryView: View {
     }
 
     private var availableCategories: [ClothingCategory] {
-        Array(Set(histories.map { $0.product.category }))
-            .sorted { $0.rawValue < $1.rawValue }
+        let categories = histories.map { $0.product.category } + sizeResultRecords.map { TimelineRecord.size($0).category }
+        return Set(categories).sorted { $0.rawValue < $1.rawValue }
     }
 
     private var gridColumns: [GridItem] {
@@ -373,20 +389,55 @@ struct RecommendationHistoryView: View {
     private func deleteHistories(_ ids: [UUID]) {
         guard hidingHistoryIDs.isEmpty, !ids.isEmpty else { return }
         let owner = authSession.authenticatedUserID
+        let savedIDs = Set(savedSizeRecords.map(\.id))
+        let sessionIDs = Set(sessionSizeRecords.map(\.id)).subtracting(savedIDs)
+        let personalIDs = savedIDs.union(sessionIDs)
+        let containsSavedSize = ids.contains(where: savedIDs.contains)
+        // The same selection control serves both kinds of row. If IDs ever
+        // collide, do not dispatch deletion to either storage path.
+        guard !histories.contains(where: { personalIDs.contains($0.id) && ids.contains($0.id) }) else {
+            saveErrorMessage = "기록을 구분하지 못했어요. 다시 불러온 뒤 시도해 주세요."
+            return
+        }
         selection = .init()
         hidingHistoryIDs = Set(ids)
+        if containsSavedSize { sizeHistory.request = nil }
+
         Task { @MainActor in
-            defer { hidingHistoryIDs = [] }
+            defer {
+                if authSession.authenticatedUserID == owner {
+                    hidingHistoryIDs = []
+                    if containsSavedSize { sizeHistoryRevision = UUID() }
+                }
+            }
             var removed = 0
             for id in ids {
                 guard authSession.authenticatedUserID == owner else { return }
-                guard let history = histories.first(where: { $0.id == id }) else { continue }
-                let outcome = await FitMatchHistoryVisibilityAction.delete(
-                    history, in: modelContext, comparisonSync: comparisonSync
-                )
+                let failure: String?
+                if sessionIDs.contains(id), let owner {
+                    recentSizeGuide.removeSessionResult(owner: owner, requestID: id)
+                    failure = nil
+                } else if savedIDs.contains(id), let owner {
+                    do {
+                        try await PersonalSizeService.hideHistory(owner: owner, requestID: id)
+                        recentSizeGuide.removeVerdict(owner: owner, requestID: id)
+                        guard authSession.authenticatedUserID == owner, sizeHistory.owner == owner else { return }
+                        sizeHistory.records.removeAll { $0.id == id }
+                        failure = nil
+                    } catch {
+                        failure = "사이즈 결과를 삭제하지 못했어요. 다시 시도해 주세요."
+                    }
+                } else if let history = histories.first(where: { $0.id == id }) {
+                    let outcome = await FitMatchHistoryVisibilityAction.delete(
+                        history, in: modelContext, comparisonSync: comparisonSync
+                    )
+                    failure = outcome.userVisibleMessage
+                } else {
+                    continue
+                }
                 guard authSession.authenticatedUserID == owner else { return }
-                if let message = outcome.userVisibleMessage {
-                    saveErrorMessage = removed == 0 ? message : "\(removed)건 삭제 후 중단했어요. " + message
+                if let failure {
+                    saveErrorMessage = removed == 0 ? failure : "\(removed)건 삭제 후 중단했어요. " + failure
                     break
                 }
                 removed += 1
@@ -394,27 +445,98 @@ struct RecommendationHistoryView: View {
         }
     }
 
-    private func historyEntry(_ history: RecommendationHistory, grid: Bool) -> some View {
+    private var savedSizeRecords: [PersonalSizeSnapshot] {
+        guard let owner = authSession.authenticatedUserID, sizeHistory.owner == owner else { return [] }
+        return sizeHistory.records
+    }
+
+    private var sessionSizeRecords: [PersonalSizeSnapshot] {
+        guard let owner = authSession.authenticatedUserID else { return [] }
+        return recentSizeGuide.sessionResults(owner: owner).filter { $0.ownerId == owner && !$0.status.offersSize }
+    }
+
+    private var sizeResultRecords: [PersonalSizeSnapshot] {
+        let saved = savedSizeRecords
+        let savedIDs = Set(saved.map(\.id))
+        return saved + sessionSizeRecords.filter { !savedIDs.contains($0.id) }
+    }
+
+    private func loadSizeRecords(reset: Bool) async {
+        guard let owner = authSession.authenticatedUserID, hidingHistoryIDs.isEmpty else { return }
+        if sizeHistory.owner != owner {
+            sizeHistory = SizeHistoryPage(owner: owner)
+        }
+        guard reset || !sizeHistory.isLoading else { return }
+        let request = UUID()
+        let offset = reset ? 0 : sizeHistory.offset
+        sizeHistory.request = request
+        @MainActor func isCurrent() -> Bool {
+            authSession.authenticatedUserID == owner && sizeHistory.owner == owner && sizeHistory.request == request
+        }
+        defer { if isCurrent() { sizeHistory.request = nil } }
+        do {
+            let batch = try await PersonalSizeHistoryView.loadPage(owner: owner, offset: offset)
+            guard !Task.isCancelled, isCurrent() else { return }
+            if reset { sizeHistory.records = [] }
+            var ids = Set(sizeHistory.records.map(\.id))
+            sizeHistory.records += batch.filter { $0.status.offersSize && ids.insert($0.id).inserted }
+            sizeHistory.offset = offset + batch.count
+            sizeHistory.hasMore = batch.count == 10
+            sizeHistory.failed = false
+        } catch {
+            if isCurrent(), !Task.isCancelled { sizeHistory.failed = true }
+        }
+    }
+
+    @ViewBuilder
+    private var sizeHistoryFooter: some View {
+        // An empty view does not occupy a row in either layout.
+        if selectedScope == .all, authSession.authenticatedUserID != nil {
+            if sizeHistory.isLoading {
+                ProgressView("사이즈 결과 불러오는 중")
+                    .padding(.vertical, 12)
+            } else if sizeHistory.failed {
+                Button("사이즈 결과 다시 불러오기") {
+                    Task { await loadSizeRecords(reset: true) }
+                }
+                .padding(.vertical, 12)
+            } else if sizeHistory.hasMore {
+                Button("이전 사이즈 결과 더 보기") {
+                    Task { await loadSizeRecords(reset: false) }
+                }
+                .padding(.vertical, 12)
+            }
+        }
+    }
+
+    private func openRecord(_ record: TimelineRecord) {
+        switch record {
+        case .direct(let history): showDetail(history)
+        case .size(let result): selectedSizeResultID = result.id
+        }
+    }
+
+    private func historyEntry(_ record: TimelineRecord, grid: Bool) -> some View {
         let large = historyLayout == .largeList
-        let decision = history.sizeComparisonDecision
+        let id = record.recordID
         return ZStack(alignment: grid ? .topTrailing : .trailing) {
             Group {
                 if grid {
                     VStack(alignment: .leading, spacing: 8) {
-                        AtelierProductImage(imageURLString: history.productImageURLStringForDisplay,
-                                            category: history.product.category)
+                        AtelierProductImage(imageURLString: record.imageURL,
+                                            category: record.category)
                             .aspectRatio(0.87, contentMode: .fit)
-                        historyEntryText(history, title: decision.sizeTitle)
+                        historyEntryText(record)
                             .padding(.horizontal, 8)
                             .padding(.bottom, 8)
                     }
                 } else {
                     HStack(spacing: 12) {
-                        ProductThumbnailView(imageURLString: history.productImageURLStringForDisplay,
-                                             category: history.product.category,
+                        ProductThumbnailView(imageURLString: record.imageURL,
+                                             category: record.category,
                                              width: large ? 88 : 56, height: large ? 98 : 62,
                                              cornerRadius: 12)
-                        historyEntryText(history, title: decision.sizeTitle)
+                        historyEntryText(record)
                         Spacer(minLength: 0)
                     }
                     .padding(8)
@@ -431,25 +553,26 @@ struct RecommendationHistoryView: View {
                     .onEnded { gesture in
                         switch gesture {
                         case .first:
-                            if !selection.active { selection.toggle(history.id) }
+                            if !selection.active { selection.toggle(id) }
                         case .second:
-                            if selection.active { selection.toggle(history.id) }
-                            else { showDetail(history) }
+                            if selection.active { selection.toggle(id) }
+                            else { openRecord(record) }
                         }
                     }
             )
             .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(selection.ids.contains(history.id) ? [.isSelected, .isButton] : .isButton)
+            .accessibilityAddTraits(selection.ids.contains(id) ? [.isSelected, .isButton] : .isButton)
             .accessibilityAction {
-                if selection.active { selection.toggle(history.id) }
-                else { showDetail(history) }
+                if selection.active { selection.toggle(id) }
+                else { openRecord(record) }
             }
-            .accessibilityAction(named: "선택") { selection.toggle(history.id) }
+            .accessibilityAction(named: "선택") { selection.toggle(id) }
+            .accessibilityIdentifier(record.id)
 
             if selection.active {
-                ContentSelectionMark(selected: selection.ids.contains(history.id))
+                ContentSelectionMark(selected: selection.ids.contains(id))
                     .padding(4)
-            } else {
+            } else if case .direct(let history) = record {
                 Button { toggleFavorite(history) } label: {
                     Image(systemName: isFavorite(history) ? "heart.fill" : "heart")
                         .foregroundStyle(isFavorite(history) ? .red : .primary)
@@ -467,33 +590,71 @@ struct RecommendationHistoryView: View {
                     Button("지금 옷장으로 비교", systemImage: "arrow.clockwise") { recompare(history) }
                         .disabled(history.product.sourceURLString == nil)
                 }
+            } else if !grid {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 16)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
         }
         .disabled(!hidingHistoryIDs.isEmpty)
     }
 
-    private func historyEntryText(_ history: RecommendationHistory, title: String) -> some View {
+    private func historyEntryText(_ record: TimelineRecord) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(history.productNameForDisplay)
+            Text(record.productName)
                 .font(.subheadline.bold())
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            Text(title + " " + history.recommendedSizeForDisplay)
+            Text(historySubtitle(for: record))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
     }
 
-    // A new completed comparison can replace a row without changing the count.
-    // Keep the query as the only owner of the current list and grid projections.
-    private func makeFilteredHistories() -> [RecommendationHistory] {
-        FitMatchHistoryPresentation.displayedHistories(
+    private func historyVerdict(for record: PersonalSizeSnapshot) -> FitMatchAIVerdictHistory.Lookup {
+        guard let owner = authSession.authenticatedUserID else { return .unavailable }
+        return recentSizeGuide.verdict(for: record, owner: owner)
+    }
+
+    private func historySubtitle(for record: TimelineRecord) -> String {
+        guard case .size(let snapshot) = record else { return record.subtitle }
+        switch historyVerdict(for: snapshot) {
+        case .absent:
+            return record.subtitle
+        case .unavailable:
+            return "당시 판단 확인 불가"
+        case .available(let facts):
+            return snapshot.status.offersSize ? facts.title : facts.title + " · 임시 기록"
+        }
+    }
+
+    private func makeTimeline() -> [TimelineRecord] {
+        let direct = FitMatchHistoryPresentation.displayedHistories(
             from: histories,
             searchText: "",
             scope: selectedScope,
             category: selectedCategory,
             favoriteURLs: favoriteStore.urls,
             sort: sortOption
-        )
+        ).map(TimelineRecord.direct)
+        // The saved snapshot has no verified product URL, brand, or
+        // directly comparable confidence value. Match only what it contains.
+        let personal = selectedScope == .all ? sizeResultRecords.map(TimelineRecord.size).filter { record in
+            selectedCategory == nil || record.category == selectedCategory
+        } : []
+        switch sortOption {
+        case .latest, .oldest:
+            return (direct + personal).sorted { lhs, rhs in
+                // Undated legacy rows stay visible after timestamped rows.
+                guard let left = lhs.date else { return false }
+                guard let right = rhs.date else { return true }
+                return sortOption == .latest ? left > right : left < right
+            }
+        case .brand, .fitConfidence:
+            return direct + personal
+        }
     }
 
     private func isFavorite(_ history: RecommendationHistory) -> Bool {
@@ -518,20 +679,150 @@ struct RecommendationHistoryView: View {
     }
 
     @ViewBuilder
-    private func deleteSwipeButton(for history: RecommendationHistory) -> some View {
+    private func deleteSwipeButton(for record: TimelineRecord) -> some View {
         // Keep the row visible while confirmation is pending.
         Button {
-            pendingDeleteIDs = [history.id]
+            pendingDeleteIDs = [record.recordID]
         } label: {
             Label("삭제", systemImage: "trash")
         }
-        .disabled(hidingHistoryIDs.contains(history.id))
+        .disabled(hidingHistoryIDs.contains(record.recordID))
         .tint(.red)
     }
 }
 
 
+private struct SizeHistoryLoadID: Equatable {
+    let owner: UUID?
+    let revision: UUID
+}
+
+private struct SizeHistoryPage {
+    var owner: UUID? = nil
+    var records: [PersonalSizeSnapshot] = []
+    var request: UUID? = nil
+    var offset = 0
+    var hasMore = false
+    var failed = false
+
+    var isLoading: Bool { request != nil }
+}
+
+private enum TimelineRecord: Identifiable {
+    case direct(RecommendationHistory)
+    case size(PersonalSizeSnapshot)
+
+    var recordID: UUID {
+        switch self {
+        case .direct(let record): record.id
+        case .size(let record): record.id
+        }
+    }
+
+    var id: String {
+        switch self {
+        case .direct: "history.direct." + recordID.uuidString
+        case .size: "history.size." + recordID.uuidString
+        }
+    }
+
+    var date: Date? {
+        switch self {
+        case .direct(let record): record.createdAt
+        case .size(let record): record.recommendationDate
+        }
+    }
+
+    var category: ClothingCategory {
+        switch self {
+        case .direct(let record):
+            return record.product.category
+        case .size(let record):
+            switch FitMatchComparisonGroup(rawValue: record.groupCode) {
+            case .tops: return .top
+            case .outerwear: return .outer
+            case .pants, .skirts: return .bottom
+            case .onePiece: return .dress
+            case .innerwear: return .underwear
+            case .homewear, nil: return .other
+            }
+        }
+    }
+
+    var imageURL: String? {
+        if case .direct(let record) = self { return record.productImageURLStringForDisplay }
+        return nil
+    }
+
+    var productName: String {
+        switch self {
+        case .direct(let record): record.productNameForDisplay
+        case .size(let record): record.productName
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .direct(let record):
+            record.sizeComparisonDecision.sizeTitle + " " + record.recommendedSizeForDisplay
+        case .size(let record):
+            record.status.offersSize ? PersonalSizePresentation(snapshot: record).title : "실측 비교 · 임시 기록"
+        }
+    }
+}
+
+private struct PersonalSizeSavedResultView: View {
+    let record: PersonalSizeSnapshot
+    let verdict: FitMatchAIVerdictHistory.Lookup
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(record.productName).font(.title3.bold())
+                if !record.status.offersSize {
+                    Text("앱을 종료하거나 로그아웃하면 이 임시 기록이 사라져요.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                switch verdict {
+                case .absent:
+                    PersonalSizeCard(snapshot: record, isHistory: true)
+                case .unavailable:
+                    Text("이 기록의 최종 사이즈 판단을 확인할 수 없어요.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                case .available(let facts):
+                    Text(facts.title)
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    if facts.tryOn {
+                        Text("구매 전에 입어 보고 핏을 확인하세요.").font(.subheadline)
+                    } else if facts.hold {
+                        Text("확인한 사이즈 \(facts.sizeLabel)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(facts.axes) { axis in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(axis.difference).font(.subheadline.weight(.semibold))
+                            Text("상품 \(axis.target.cm)cm · 내 옷 기준 \(axis.owned.cm)cm")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("비교 당시 결과")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+}
+
 private struct EmptyRecommendationHistoryView: View {
+    let isFiltered: Bool
     let onStartCompare: (() -> Void)?
 
     var body: some View {
@@ -545,13 +836,15 @@ private struct EmptyRecommendationHistoryView: View {
                     .frame(width: 132, height: 132)
 
                 VStack(spacing: 6) {
-                    Text("아직 직접 비교한 상품이 없어요.")
+                    Text(isFiltered ? "이 조건에 맞는 기록이 없어요." : "아직 비교한 상품이 없어요.")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
-                    Text("상품을 비교하면 결과가 여기에 저장돼요.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    if !isFiltered {
+                        Text("저장된 비교와 사이즈 결과를 여기에서 다시 볼 수 있어요.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
                 }
 
                 if let onStartCompare {

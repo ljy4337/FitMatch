@@ -1,5 +1,20 @@
 # FitMatch Swift Feature Map
 
+2026-12-30 · 1.3(38) 이후 로컬 수정본
+
+- QA 전용 사이즈 판단은 FitMatchShoppingDecision.candidates/request/evaluate/decoded가 맡는다. CompareFlowSheet.requestConsent로 이번 요청 동의를 확인한 뒤 개발 fitmatch-advice의 size_decision_v1에 요약만 전달한다. 미동의·실패 시 원래 계산과 질문을 유지한다. 기기 모델 관련 과거 기록은 이 결정으로 대체한다.
+- FitMatchSizeGuide.isAI/hold로 결론과 구매 표시를 분리한다. FitMatchRecentSizeGuide.recordVerdict → FitMatchAIVerdictHistory는 현재 기기에서 최종 판단을 원본과 대조해 복원한다. 서버가 기록하지 않은 비교의 판단은 메모리에서만 유지한다. FitMatchPurchaseOutcome.clear는 계정 정리 때 저장된 판단도 지운다.
+
+- FitMatchClosetGuide.isEnabled가 홈·옷장·진단 진입 및 ShoppingShadow 실서비스 분석을 막는다. StyleConsentSection에서 기존 동의 확인·철회를 지원한다.
+- CompareFlowSheet.sheetDetent가 상품 분석 중에만 안내 높이를 적용한다. FitMatchSizeGuide.heading은 검증된 동일 사이즈의 구매 판단을 유지하며 purchaseCheck와 tradeoff는 해당 상품표의 주의점과 재고가 배제되지 않은 인접 사이즈의 차이를 보여 준다.
+- RecommendationHistoryView.makeTimeline은 기존 직접 비교와 PersonalSizeHistoryView.loadPage의 서버 기록, FitMatchRecentSizeGuide의 계정별 임시 실측 기록을 묶는다. 계정 전환·로그아웃 시 메모리를 비운다. 저장된 기록 열람은 당시 스냅샷만 사용한다.
+
+2026-12-30 · 1.3 비교 결과와 옷장 분석
+
+- CompareFlowSheet.loadPersonalSize / applyDecision → FitMatchSizeGuide·FitMatchSizeGuideView·FitMatchSizeStrip. 표의 보유 의류 ID는 후보 목록의 서버 ID와 대조한 뒤 해당 계정의 로컬 항목에 연결한다. 실제 선택 후 기존 새 비교 허가 절차를 거친다. 같은 파일의 FitMatchSourceSizePreview는 비교할 옷이 없을 때 상품 실측만 표시한다.
+- RecommendationResultView.prepareInlineSizes → 기존 비교 배치 캐시. FitMatchPurchaseActions → AddComparedProductToClosetSheet.purchaseRegistration → 서버 저장 및 모델 반영 → MainTabView.openPurchasedCloset. 등록 폼에 추천 사이즈가 자동으로 선택되지 않는다.
+- FitMatchClosetGuide → StyleBriefingCard·StyleProfileView. FitMatchRecentSizeGuide → RecommendView·StyleProfileView. 아래 QA28의 BrandSizeSummary와 과거 추천 기록 공개 진입 설명을 대체한다. QA 테스트 전용 기록 주입은 인메모리 시뮬레이터에 한정한다.
+
 2026-12-28 · 쇼핑 비서 QA 작업본
 
 - FitMatchSizeAdvice.plan / tableFor → 검증된 실측의 의류별 지지, 질문 또는 한 사이즈. FitMatchPurchaseOutcome.preference → 실제 구매 후 명시적으로 남긴 평가만 반영.
@@ -136,6 +151,21 @@ Retailer implementations include:
 • FitMatchProductPage.js → FitMatchShareAttachmentExtractor → UniqloURLResolver.selectedURL. Safari 선택값과 직접 공유 주소의 동일 상품 검증은 SharedSelectionTests에서 확인한다.
 • FitMatchDiscoveryCatalog.refreshOpened / refreshZaraPage → ZARAParser의 동일 공식 색상 검증 → SKU·전체 사이즈 라벨 대조. 무신사의 옵션 번호·판매 변형·국내 배송 검증은 musinsaInventory에서 처리한다.
 • CompareFlowSheet.trackPersonalStock → PersonalSizeStock → PersonalSizeCard.purchaseHeading. 추천 응답과 vNext 런타임의 상품·변형·사이즈 UUID, 요청·소유자, 관측 기한을 대조한다. 품절과 미확인 안내는 현재 화면에서만 제공한다. 비교 점수나 이력에는 반영하지 않는다.
+
+### 안다르 (한국 공식몰)
+
+• Shared/FitMatchProductURLRouting.swift → AndarStorefront.swift (단품·동일 의류 묶음의 상품·옵션·실측표 검증) → AndarParser.swift (원본, 기장·타입·색상별 사이즈, 선택한 구매 코드) → 기존 서버 관측·등록·승인 경로
+• ParsedClosetClassification.isExplicitCompositeGarmentSet은 탑 명칭을 한 종류로 집계한다. FitMatchClosetClassificationEditPolicy.isExplicitSet은 원본 SET 구조를 계속 차단한다.
+• AndarCategories.swift는 scripts/refresh_andar_categories.py로 공식몰 목록에서 재생성한다. 착용 대상의 근거만 제공하며 비교 그룹을 지정하지 않는다.
+• FitMatchDiscoveryCatalog.andarOffer는 선택한 옵션의 가격·재고를 재조회한다. AndarParserTests, FitMatch13RetailerContractTests, FitMatch13RetailerJourneyTests, FitMatchReleaseCurrentUIAuditTests와 Docs/QA/FitMatch13/Andar.md를 참고한다.
+
+• AndarParser.braBandCode → MeasurementCode, MeasurementComparisonEngine, ParsedSizeValidator. 도해·측정 방식별 밑단을 구분한다.
+
+### 탑텐 (한국 굿웨어몰)
+
+• Shared/FitMatchProductURLRouting.swift → TopTenStorefront.swift → TopTenParser.swift → FitMatchSupabaseProductResolver.swift. 스타일, 색상 상품 번호와 사이즈별 SKU를 구분한다. ShoppingProductViewModel의 등록 가능 여부와 원본 행은 TopTenParser.observedSize에서 응답 SKU와 전체 옵션명을 대조한다.
+• FitMatchDiscoveryCatalog.topTenSelection, topTenOffer → 추천 목록과 상세 화면. 링크·등록·비교·이력은 기존 흐름을 따른다.
+• TopTenParserTests, FitMatch13RetailerContractTests, FitMatch13RetailerJourneyTests와 FitMatchReleaseCurrentUIAuditTests. 검증 범위는 Docs/QA/FitMatch13/TopTen.md를 참고한다.
 
 ### 에잇세컨즈 (SSF SHOP)
 
@@ -396,6 +426,8 @@ Do not recompute canonical comparison policy in the result View.
 
 ### FitMatch/Views/RecommendationHistoryView.swift
 
+2026-12-30 · 1.3 · 기록 탭에서 직접 비교 기록만 연다. 이전 PersonalSizeHistoryView 진입 경로는 제거했다. ContentView는 QA 디버그 시뮬레이터에서 메모리 전용 UI 테스트가 주입한 예시 데이터로만 해당 카드를 독립 실행한다. 실제 사용자 경로가 아니다.
+
 History list and grid use the current SwiftData rows, including replacements with an unchanged count.
 
 Related:
@@ -439,7 +471,9 @@ Do not fall back to the first available variant/size when identity is unresolved
 
 2026-12-26 · QA 추천 가격·재고 · FitMatchDiscoveryCatalog는 세 판매처 가격과 재고를 검증한다. ZARAProductDetailsLoader에서 받은 상품 상세 JSON의 선택 색상에서 원화 현재가·이전가 및 사이즈별 재고를 읽는다. FitMatchDiscoveryModel.applyOffer는 상품과 URL이 같은 최신 응답을 반영한다. RecommendView의 TasteDiscoveryPrice / TasteDiscoveryStock을 추천 카드와 상품 상세가 공유한다. [판매 조건](Docs/Completion/DISCOVERY.md)
 
-QA 26 · FitMatch/Views/MyPageView.swift가 공통 내 정보 → 설정 → AI 진단 시트를 연다. RecommendView의 기존 진단 버튼은 제거했다. FitMatchDiscoveryModel.selectedShop을 두 화면에서 공유한다. 구매 취향 질문은 FitMatchStyleProfileView.ShoppingIntentCard가 담당한다.
+QA 26 · FitMatch/Views/MyPageView.swift가 공통 내 정보 → 설정 → AI 진단 시트를 연다. RecommendView의 기존 진단 버튼은 제거했다. FitMatchDiscoveryModel.selectedShop을 두 화면에서 공유한다. 당시 목록에 있던 구매 취향 질문은 1.3에서 아래 경로로 대체했다.
+
+1.3 · `ContentView.MainTabView`가 계정별로 `RecommendView.InterestPrompt`를 유지한다. `FitMatchBottomNavigationBar`의 추천 버튼만 질문을 요청한다. `RecommendView.suggestedTarget`이 `ShoppingInsight.question`과 `ShoppingTarget.hasMatch(in:)`을 확인하고 예·아니요 응답을 처리한다. `FitMatchStyleProfileView.ShoppingIntentCard`는 수동 선택과 적용 중인 관심사의 변경·초기화를 맡는다.
 
 **QA23 · 동의 기반 취향 분석** FitMatchStyleProfileView.StyleConsentSection → FitMatchShoppingShadow.ShoppingShadow.update → QA 동의 RPC와 fitmatch-advice shopping_intent_v1 → FitMatchDiscoveryModel.interpretation → 홈·쇼핑·진단. FitMatchPersonalizedDiscovery.personalizedRanking은 사용자의 선택이 없을 때만 조건부로 가산한다. PersonalSizeCard.purchaseBriefing은 서버 승인 수치와 AI의 검증된 부위만 결합한다. QA22의 개인화 전송 상시 중단은 계정별 기본 꺼짐으로 대체했다. [검증](Docs/Completion/QA23.md)
 

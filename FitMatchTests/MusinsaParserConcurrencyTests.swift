@@ -104,6 +104,25 @@ struct MusinsaParserConcurrencyTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func cancelledActualSizeRequestDoesNotStartRecovery(urlSession: Bool) async throws {
+        let parser = MusinsaParser(
+            urlResolver: MusinsaURLResolver(),
+            metadataParser: MusinsaProductMetadataParser(productDetailLoader: { url in
+                MusinsaHTTPFixture.capture(url: url, body: MusinsaHTTPFixture.metadataJSON)
+            }),
+            actualSizeParser: MusinsaActualSizeAPIParser(responseLoader: { _ in
+                if urlSession { throw URLError(.cancelled) }
+                throw CancellationError()
+            }),
+            fallbackSizeParser: MusinsaFallbackSizeParser()
+        )
+        do {
+            _ = try await parser.parse(resolved: MusinsaHTTPFixture.resolvedProduct, onProgress: { _ in })
+            Issue.record("A cancelled actual-size request must terminate the load.")
+        } catch is CancellationError {}
+    }
+
     @Test func cancellationAfterDelayedResponsesDoesNotReturnAProduct() async throws {
         let loader = MusinsaControlledResponseLoader()
         let parser = MusinsaParser(

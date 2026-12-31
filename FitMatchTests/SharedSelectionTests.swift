@@ -51,4 +51,131 @@ struct SharedSelectionTests {
             #expect(throws: ProductURLParserError.self) { try resolve(bad) }
         }
     }
+
+    @Test func distinctProductSuffixSurvivesColorAndPriceGroupResolution() throws {
+        let resolver = UniqloURLResolver()
+        let url = try #require(URL(string: "https://www.uniqlo.com/kr/ko/products/E491320-001/00"))
+        let key = try resolver.productKey(original: url, final: url, core: "E491320")
+        #expect(key == "E491320-001")
+        let detailsURL = try UniqloURLResolver.productDetailsURL(productID: key, priceGroupCode: "00")
+        #expect(detailsURL.path.hasSuffix("/E491320-001/price-groups/00/details"))
+        let receipt = FitMatchRetailerAPIResponseCapture(requestURL: detailsURL, httpStatus: 200, body: Data(
+            #"{"status":"ok","result":{"productId":"E491320-001","priceGroup":"00","colors":[{"displayCode":"55"}]}}"#.utf8))
+        let selected = try resolver.selectedURL(original: url, final: url, productID: key, priceGroup: "00", details: receipt)
+        #expect(selected.absoluteString == url.absoluteString + "?colorDisplayCode=55")
+        let sibling = try #require(URL(string: "https://www.uniqlo.com/kr/ko/products/E491320-000/00"))
+        #expect(throws: ProductURLParserError.self) {
+            try resolver.productKey(original: url, final: sibling, core: "E491320")
+        }
+        #expect(throws: ProductURLParserError.self) {
+            try resolver.selectedURL(original: url, final: url, productID: key, priceGroup: "01", details: receipt)
+        }
+    }
+
+    @Test func chartMustMatchTheProductAndColorSeparately() async throws {
+        let expected = "E487595-000-39"
+        let matching = row(color: "39")
+        for item in [matching, row(color: "00"), matching.replacingOccurrences(of: "-000", with: "-001"),
+                     row(color: "").replacingOccurrences(of: "E487595-000", with: expected)] {
+            let parser = UniqloSizeAPIParser(responseLoader: { url in
+                let body = Data(#"{"status":"ok","result":[\#(item)]}"#.utf8)
+                return FitMatchRetailerAPIResponseCapture(requestURL: url, httpStatus: 200, body: body)
+            })
+            if item == matching {
+                let result = try await parser.parse(productIDWithColorCode: expected)
+                #expect(result.sizes.count == 1)
+            } else {
+                await #expect(throws: FitMatchRetailerAPIResponseError.self) {
+                    try await parser.parse(productIDWithColorCode: expected)
+                }
+            }
+        }
+    }
+
+    @Test func cancelledColorChartDoesNotBecomeGenericSuccess() async throws {
+        let response = Data(#"{"status":"ok","result":[\#(row(color: ""))]}"#.utf8)
+        let parser = UniqloSizeAPIParser(responseLoader: { url in
+            if url.absoluteString.contains("E487595-000-39") { throw URLError(.cancelled) }
+            return FitMatchRetailerAPIResponseCapture(requestURL: url, httpStatus: 200, body: response)
+        })
+        await #expect(throws: CancellationError.self) {
+            try await parser.parseWithGenericColorFallback(productID: "E487595",
+                preferredProductIDWithColorCode: "E487595-000-39")
+        }
+    }
+
+    private func sharedSelection(_ query: String = "", lengths: String = #"{"displayCode":"000"}"#)
+        throws -> (url: URL, shared: UniqloSharedChart?) {
+        let url = try #require(URL(string: base + query))
+        let details = FitMatchRetailerAPIResponseCapture(requestURL: url, httpStatus: 200, body: Data("""
+        {"status":"ok","result":{"productId":"E487595-000","priceGroup":"00",
+         "colors":[{"displayCode":"39"},{"displayCode":"00"}],"plds":[\(lengths)],
+         "sizes":[{"displayCode":"005","name":"L"}]}}
+        """.utf8))
+        return try UniqloURLResolver().selection(original: url, final: url,
+            productID: "E487595", priceGroup: "00", details: details)
+    }
+
+    private func row(color: String, code: String = "body-width", value: String = "53") -> String {
+        """
+        {"productId":"E487595-000","colorCode":"\(color)","sizeChart":[{"name":"L","displayCode":"005",
+         "sizeCode":"SMA005","sizeParts":[{"code":"\(code)","name":"너비","info":"CM",
+         "measurements":[{"unit":"cm","value":"\(value)"}]}]}]}
+        """
+    }
+
+    private func sharedParser(_ results: [String]) -> UniqloSizeAPIParser {
+        UniqloSizeAPIParser(responseLoader: { url in
+            let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            #expect(fields?.first(where: { $0.name == "productIdsWithColorCode" })?.value ==
+                    "E487595-000,E487595-000-39,E487595-000-00")
+            let data = Data(#"{"status":"ok","result":[\#(results.joined(separator: ","))]}"#.utf8)
+            return FitMatchRetailerAPIResponseCapture(requestURL: url, httpStatus: 200, body: data)
+        })
+    }
+
+    @Test func allColorsMustAgreeWithoutSelectingAColorOrInventingStock() async throws {
+        let selection = try sharedSelection("?pldDisplayCode=000&sizeDisplayCode=005")
+        let options = try #require(selection.shared)
+        #expect(selection.url.absoluteString == base + "?pldDisplayCode=000&sizeDisplayCode=005")
+        let parser = sharedParser([row(color: "00"), row(color: ""), row(color: "39")])
+        let result = try await parser.parseSharedChart(options)
+        #expect(result.sizes.count == 1)
+        #expect(result.sizes.first?.measurementRecords.map(\.value) == [53])
+        #expect(result.sizes.first?.availabilityStatus == nil)
+        let resolved = ResolvedUniqloURL(originalURL: selection.url, resolvedURL: selection.url,
+            productID: "E487595", goodsID: "487595", apiColorCode: nil, imageColorCode: nil,
+            productIDWithColorCode: options.productID, html: "", sharedChart: options)
+        let product = UniqloProductMetadataParser().parse(resolved: resolved).parsedProductInfo(sizes: result.sizes)
+        let payload = try #require(product.fitMatchProductObservationRequest()?.payload)
+        #expect(payload.variants.count == 1)
+        #expect(payload.variants.first?.externalVariantID == "E487595-000/00/000")
+        #expect(payload.variants.first?.colorCode == nil)
+        #expect(product.productMetadata.checkedSizeName == "005")
+        #expect(product.price == nil)
+        #expect(try sharedSelection("?colorDisplayCode=00").shared == nil)
+    }
+
+    @Test func sharedChartRejectsMissingDuplicateDifferentOrUnverifiedOptions() async throws {
+        let selection = try sharedSelection()
+        #expect(selection.url.absoluteString == base)
+        let options = try #require(selection.shared)
+        let common = row(color: ""), black = row(color: "39"), white = row(color: "00")
+        let wrongProduct = white.replacingOccurrences(of: "E487595-000", with: "E487595-001")
+        for results in [[common, black], [common, black, black], [common, black, wrongProduct],
+                        [common, black, row(color: "00", code: "shoulder-width")],
+                        [common, black, row(color: "00", value: "52")],
+                        [common, black, white.replacingOccurrences(of: "005", with: "006")],
+                        [common, black, white.replacingOccurrences(of: "sizeChart", with: "bodyMeasurements")]] {
+            await #expect(throws: ProductURLParserError.self) {
+                try await self.sharedParser(results).parseSharedChart(options)
+            }
+        }
+        for query in ["?colorDisplayCode=99", "?colorDisplayCode=", "?sizeDisplayCode=999", "?pldDisplayCode=123"] {
+            #expect(throws: ProductURLParserError.self) { try sharedSelection(query) }
+        }
+        #expect(throws: ProductURLParserError.self) {
+            try sharedSelection(lengths: #"{"displayCode":"000"},{"displayCode":"001"}"#)
+        }
+    }
 }

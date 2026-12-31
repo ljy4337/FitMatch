@@ -6,6 +6,12 @@ import Foundation
 /// begin/completion while the first action is still in flight.
 @MainActor
 final class FitMatchComparisonSubmissionAction {
+    #if targetEnvironment(simulator) && arch(x86_64)
+    // The Intel simulator's back-deployment thunk crashes while tearing
+    // down the sheet. This gate only holds an optional UUID.
+    nonisolated deinit {}
+    #endif
+
     enum Outcome {
         case alreadyInFlight
         case cancelled

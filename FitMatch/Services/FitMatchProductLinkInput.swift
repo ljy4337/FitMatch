@@ -23,7 +23,7 @@ enum FitMatchProductLinkInput {
             case .malformed:
                 return "올바른 상품 URL을 입력해 주세요."
             case .unsupported:
-                return "현재는 무신사, 유니클로, ZARA, 에잇세컨즈 상품 링크를 지원합니다."
+                return "현재는 무신사, 유니클로, ZARA, 에잇세컨즈, 안다르, 탑텐 상품 링크를 지원합니다."
             }
         }
     }

@@ -73,6 +73,33 @@ final class PersonalSizeTests: XCTestCase {
         return try JSONDecoder().decode(VNextProductRuntimeDTO.self, from: Data(json.utf8))
     }
 
+    func testGuideNotesStayWithTheSameOwnerClosetAndVariant() throws {
+        let saved = try snapshot()
+        let plan = try XCTUnwrap(FitMatchSizeAdvice.plan(saved, owner: user))
+        let guide = try XCTUnwrap(FitMatchSizeGuide(saved, decision: .init(plan: plan)))
+        let notes = FitMatchRecentSizeGuide()
+        let coat = UserFit(brandName: "예시", productName: "재킷", category: .outer, sizeName: "L",
+            measurements: .init(shoulder: 0, chest: 70, totalLength: 73.5, sleeveLength: 0), fitMemo: "", satisfaction: 3)
+        let url = try XCTUnwrap(URL(string: "https://www.uniqlo.com/kr/ko/products/E422992-000/00?colorDisplayCode=19"))
+        let item = FitMatchDiscovery.Item(id: "test", familyID: "test", shop: .uniqlo, name: saved.productName,
+            brand: "유니클로", url: url, imageURL: nil, category: .outer,
+            features: .init(kind: "coat", fit: "regular", style: "minimal"),
+            price: nil, stock: .unknown, checkedAt: nil)
+        func store(_ variant: String) {
+            notes.update(for: url, owner: user, closet: [coat], guide: guide, kind: "재킷",
+                         singleVariant: false, variantKey: variant, stock: .inStock)
+        }
+        store("00")
+        XCTAssertNil(notes.note(for: item, owner: user, closet: [coat]))
+        store("19")
+        XCTAssertEqual(notes.note(for: item, owner: user, closet: [coat])?.summary, "XL 사이즈 · 뒷기장 2cm 짧아요")
+        XCTAssertNil(notes.note(for: item, owner: UUID(), closet: [coat]))
+        coat.wearFeedback = .init(comfort: .small)
+        XCTAssertNil(notes.note(for: item, owner: user, closet: [coat]))
+        notes.clear()
+        XCTAssertNil(notes.note(for: item, owner: user, closet: [coat]))
+    }
+
     func testStockRequiresFreshExactOptionAndDoesNotRewriteFit() throws {
         let value = try snapshot()
         let at = try Date("2026-12-27T19:05:00Z", strategy: .iso8601)
@@ -540,6 +567,79 @@ final class PersonalSizeTests: XCTestCase {
         XCTAssertTrue(PersonalSizePresentation(snapshot: previous).explanation.contains("스트레이트 데님 30"))
     }
 
+    #if FITMATCH_QA
+    func testParkaGuideKeepsVerifiedDecisionAndShowsShoulderTradeoff() async throws {
+        let data = try JSONSerialization.data(withJSONObject: outerwearFixture(parka: true))
+        let snap = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: data)
+        try snap.validate(owner: user)
+        let plan = try XCTUnwrap(FitMatchSizeAdvice.plan(snap, owner: user))
+        let guide = try XCTUnwrap(FitMatchSizeGuide(snap, decision: .init(plan: plan)))
+        XCTAssertEqual(guide.heading(for: guide.choice, stock: .unknown), "3XL 사이즈를 추천해요")
+        XCTAssertTrue(guide.purchaseCheck(for: guide.choice, kind: "아우터", stock: .unknown)?
+            .contains("1~7cm") == true)
+        let tip = try XCTUnwrap(guide.tradeoff(for: guide.choice, excluding: []))
+        XCTAssertTrue(tip.contains("4XL"))
+        XCTAssertTrue(tip.contains("어깨너비가 2cm 넓어요"))
+        XCTAssertTrue(tip.contains("가슴단면 +4cm"))
+        XCTAssertTrue(tip.contains("뒷기장 +1cm"))
+        typealias Decision = FitMatchShoppingDecision
+        let candidates = try XCTUnwrap(Decision.candidates(plan) { _ in .unknown })
+        let index = try XCTUnwrap(candidates.options.firstIndex { $0.size.label == "4XL" })
+        let alternate = candidates.options[index]
+        XCTAssertEqual(candidates.options.count, snap.sizes.count)
+        XCTAssertEqual(plan.options.count, 1)
+        let inStock = try XCTUnwrap(Decision.candidates(plan) { $0 == alternate.id ? .soldOut : .unknown })
+        XCTAssertFalse(inStock.options.contains { $0.id == alternate.id })
+        XCTAssertNil(Decision.candidates(plan) { _ in .stopped })
+        func reply(hold: Bool, mock: Bool = false, status: Int = 200) -> Decision? {
+            let body = """
+            {"action":"size_decision_v1","option":\(index + 1),"observation":1,"hold":\(hold),
+            "meta":{"cache":"none","mock":\(mock),"provider":"openai","outcome":"success","upstream_http":200,
+            "provider_attempted":true,"provider_responded":true,"elapsed_ms":10,"usage_recorded":true}}
+            """
+            return Decision.decoded(Data(body.utf8), status: status, plan: candidates)
+        }
+        XCTAssertNil(reply(hold: false, mock: true))
+        XCTAssertNil(reply(hold: false, status: 502))
+        let approved = try XCTUnwrap(FitMatchSizeGuide(snap, decision: try XCTUnwrap(reply(hold: false))))
+        XCTAssertEqual(approved.heading(for: approved.choice, stock: .unknown), "4XL 사이즈를 추천해요")
+        XCTAssertEqual(approved.snapshot.selectedSizeId, guide.choice.id)
+        let held = try XCTUnwrap(FitMatchSizeGuide(snap, decision: try XCTUnwrap(reply(hold: true))))
+        XCTAssertFalse(held.recommends)
+        XCTAssertTrue(held.heading(for: held.choice, stock: .unknown).contains("보류"))
+        XCTAssertNil(held.tradeoff(for: held.choice, excluding: []))
+        XCTAssertNil(held.tryOnTradeoff(excluding: []))
+        let shoulder = try XCTUnwrap(alternate.axes.firstIndex { $0.code == "shoulder_width" })
+        let fitting = try XCTUnwrap(Decision.validated(candidates, option: index + 1,
+            observation: shoulder + 1, hold: true, tryOn: true))
+        let fittingGuide = try XCTUnwrap(FitMatchSizeGuide(snap, decision: fitting))
+        XCTAssertFalse(fittingGuide.recommends)
+        let fittingTip = try XCTUnwrap(fittingGuide.tryOnTradeoff(excluding: []))
+        XCTAssertTrue(fittingTip.contains("3XL보다 어깨너비가 2cm 넓어요"))
+        XCTAssertTrue(fittingTip.contains("가슴단면은 4cm 넓어요"))
+        XCTAssertTrue(fittingGuide.tryOnAction.contains("팔을 앞으로 뻗어"))
+        XCTAssertNil(fittingGuide.tryOnTradeoff(excluding: [alternate.id]))
+        XCTAssertNil(Decision.validated(candidates, option: index + 1, observation: 1, tryOn: true))
+        XCTAssertTrue(held.heading(for: held.choice, stock: .soldOut).contains("보류"))
+        XCTAssertNil(Decision.validated(candidates, option: 1, observation: 1))
+        XCTAssertFalse(guide.heading(for: guide.choice, stock: .soldOut).contains("추천"))
+        for (name, scenario) in [("parka", guide), ("try-on", fittingGuide), ("hold", held)] {
+            let view = FitMatchSizeGuideView(guide: scenario, kind: "아우터", shop: "유니클로", items: [:],
+                stock: { _ in .unknown }, alternate: nil, priorFit: nil, previewID: .constant(nil),
+                processingID: nil, select: { _ in }, rate: nil, originalSize: { _ in nil })
+                .padding(16).frame(width: 375).background(Color(.systemBackground))
+            for dark in [false,true] {
+                let image = try await renderPurchaseView(view.environment(\.colorScheme, dark ? .dark : .light),
+                    dark: dark, fullComparison: !scenario.hold)
+                let shot = XCTAttachment(image: image)
+                shot.name = name + (dark ? "-dark" : "-light")
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+    }
+    #endif
+
     func testParkaTieIsResolvedUsingAllFourGarments() async throws {
         var body = outerwearFixture(parka: true)
         func validate() throws -> PersonalSizeSnapshot {
@@ -686,7 +786,7 @@ final class PersonalSizeTests: XCTestCase {
         try snap.validate(owner: user)
         let example = try XCTUnwrap(FitMatchWardrobeInsight.evidence(for: snap)?.briefing(for: 1))
         for showAI in [false, true] {
-            let view = PersonalSizeCard(snapshot: snap, highlight: showAI ? example : nil, onDeviceInsight: showAI)
+            let view = PersonalSizeCard(snapshot: snap, highlight: showAI ? example : nil)
                 .padding(16).frame(width: 375).background(Color(.systemGroupedBackground)).environment(\.colorScheme, .light)
             let attachment = XCTAttachment(image: try await renderPurchaseView(view))
             attachment.name = showAI ? "qa25-parka-simulated" : "qa25-parka"

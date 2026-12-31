@@ -79,6 +79,8 @@ struct FitMatchReleaseLiveProductAuditTests {
                  "retailerAPIProductKey": payload.retailerAPIEvidence?.sourceProductKey as Any? ?? NSNull(),
                  "retailerAPISelectedVariantKey": payload.retailerAPIEvidence?.selectedVariantKey as Any? ?? NSNull(),
                  "detailsJSONAvailable": payload.retailerAPIEvidence?.details.jsonObject != nil,
+                 "detailsHTTPStatus": payload.retailerAPIEvidence?.details.httpStatus as Any? ?? NSNull(),
+                 "measurementsHTTPStatus": payload.retailerAPIEvidence?.measurements?.httpStatus as Any? ?? NSNull(),
                  "measurementsJSONAvailable": payload.retailerAPIEvidence?.measurements?.jsonObject != nil,
                  "variants": payload.variants.map { variant in
                      ["externalVariantID": variant.externalVariantID,

@@ -71,21 +71,23 @@ struct FitMatchAIDiagnosticsView: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         Section("추천 근거") {
-            NavigationLink {
-                List {
-                    Section("갱신 \(data.generatedAt.formatted())") { lines(data.profileLines) }
-                    Section {
-                        Button("내 옷장 다시 분석") { recalculate() }
-                        recalcDate
-                    }
-                }.navigationTitle("옷장 프로필")
-            } label: {
-                LabeledContent {
-                    Text("\(data.profile.registeredCount)벌")
+            if FitMatchClosetGuide.isEnabled {
+                NavigationLink {
+                    List {
+                        Section("갱신 \(data.generatedAt.formatted())") { lines(data.profileLines) }
+                        Section {
+                            Button("내 옷장 다시 분석") { recalculate() }
+                            recalcDate
+                        }
+                    }.navigationTitle("옷장 프로필")
                 } label: {
-                    Label("옷장 프로필", systemImage: "tshirt")
-                }
-            }.accessibilityIdentifier("qa.ai.profile")
+                    LabeledContent {
+                        Text("\(data.profile.registeredCount)벌")
+                    } label: {
+                        Label("옷장 프로필", systemImage: "tshirt")
+                    }
+                }.accessibilityIdentifier("qa.ai.profile")
+            }
             NavigationLink {
                 SizeTrace(log: log, owner: owner)
             } label: { Label("사이즈 계산", systemImage: "ruler") }
@@ -105,17 +107,23 @@ struct FitMatchAIDiagnosticsView: View {
                         if busy { ProgressView() }
                         if !note.isEmpty { Text(note).font(.footnote) }
                     }
-                    Section("AI 취향 분석") {
-                        let input = model.sharedInput(owner: owner, closet: closet, history: history).snapshot.aggregate
-                        Text(model.shadow.status(owner, input: input))
-                        NavigationLink("내 스타일 · 동의 관리") { StyleProfileView(group: nil) }
-                            .accessibilityIdentifier("qa.intent.manage")
-                        Text("모의 결과는 추천에 반영되지 않아요.").font(.footnote)
-                        Button("합성 옷장으로 모의 테스트") { simulatedIntent = ShoppingAggregate.simulate(sparse: false) }
-                            .accessibilityIdentifier("qa.intent.mock")
-                        if let simulatedIntent {
-                            Text("모의 · " + simulatedIntent.explanation).accessibilityIdentifier("qa.intent.preview")
+                    if FitMatchClosetGuide.isEnabled {
+                        Section("AI 취향 분석") {
+                            let input = model.sharedInput(owner: owner, closet: closet, history: history).snapshot.aggregate
+                            Text(model.shadow.status(owner, input: input))
+                            NavigationLink("내 스타일 · 동의 관리") { StyleProfileView(group: nil) }
+                                .accessibilityIdentifier("qa.intent.manage")
+                            Text("모의 결과는 추천에 반영되지 않아요.").font(.footnote)
+                            Button("합성 옷장으로 모의 테스트") { simulatedIntent = ShoppingAggregate.simulate(sparse: false) }
+                                .accessibilityIdentifier("qa.intent.mock")
+                            if let simulatedIntent {
+                                Text("모의 · " + simulatedIntent.explanation).accessibilityIdentifier("qa.intent.preview")
+                            }
                         }
+                    } else {
+                        let input = ShoppingAggregate(owned: [:], activity: [:])
+                        StyleConsentSection(owner: owner, input: input, analysis: model.shadow)
+                            .task(id: owner) { await model.shadow.update(.status, owner: owner, input: input) }
                     }
                     Section("상품별 근거") { lines(data.shoppingLines) }
                     order("기존 규칙만", data.rulesOrder)
@@ -328,7 +336,7 @@ private struct SizeTrace: View {
     var body: some View {
         List {
             Section("자동 추천 · 그룹 및 사이즈") {
-                Text("서버가 실측과 후보를 확인해요. 기기 AI는 허용된 후보에서 사이즈와 근거를 고를 수 있어요. 외부 AI에는 공개 상품 정보만 보내고 옷장 비교는 기기에서 해요.")
+                Text("서버가 확인한 실측을 바탕으로, 이번 비교에 동의하면 OpenAI가 사이즈를 고르거나 구매 보류를 제안해요. 동의하지 않거나 응답을 확인할 수 없으면 실측만 비교해요.")
                 if log.owner == owner, let route = log.groupTrace { Text(route).font(.subheadline.bold()) }
                 if log.owner == owner, let trace = log.shoppingTrace {
                     Text(trace).font(.subheadline).accessibilityIdentifier("shopping-decision-trace")
@@ -336,7 +344,7 @@ private struct SizeTrace: View {
                         EventRow(event: event)
                     }
                 } else if log.owner == owner, let local = log.localSizeExplanation {
-                    Text("Apple Intelligence · 기기에서 분석 · 외부 호출 없음").font(.subheadline.bold())
+                    Text("기기에서 실측 계산").font(.subheadline.bold())
                     Text(local)
                 } else if let id = log.sizeEvent, let event = log.events.first(where: { $0.id == id }) {
                     EventRow(event: event)

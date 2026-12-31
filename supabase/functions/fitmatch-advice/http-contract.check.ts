@@ -40,6 +40,8 @@ let consent = false
 let nextAttempt: string | undefined
 let fingerprint: string | undefined
 let cachedIntent: object | null = null
+const sizeUsageOwners: string[] = []
+let sizeHold = false
 globalThis.fetch = async (input, init) => {
   const req = new Request(input,init)
   const {origin,pathname} = new URL(req.url)
@@ -100,7 +102,13 @@ globalThis.fetch = async (input, init) => {
     check(req.headers.get("apikey") === fixture.serviceKey, "writer credential was not service-only")
     const body = await req.json()
     const expected = body.p_action === "garment_context" ? fixture.secondOwner : fixture.owner
-    check(body.p_user_id === expected && body.p_meta, "writer must use authenticated owner")
+    if (body.p_action === "compare" && body.p_user_id === fixture.secondOwner) {
+      sizeUsageOwners.push(body.p_user_id)
+    } else {
+      check(body.p_user_id === expected && body.p_meta, "writer must use authenticated owner")
+    }
+    check(["compare","diagnostic_probe","garment_context","shopping_intent_v1"].includes(body.p_action),
+      "writer attempted an action absent from the existing telemetry constraint")
     check(!JSON.stringify(body).includes("cotton") && !JSON.stringify(body).includes(fixture.providerKey),
       "writer included prompt or credential")
     writes++
@@ -130,6 +138,11 @@ globalThis.fetch = async (input, init) => {
     check(Object.keys(modelInput).sort().join() === "fit,long,recent" && body.max_completion_tokens === 256 &&
       modelInput.recent[0].type === "slacks" && modelInput.fit[0].fit === "regular", "intent sends aggregates only")
     content = {longTerm:"denim",recentIntent:"slacks",preferredFit:"regular",evidence:["L1","R1","F1"],abstain:false}
+  } else if ("options" in modelInput) {
+    check(Object.keys(modelInput).sort().join() === "group,options" && modelInput.group === "B" &&
+      modelInput.options[0].axes[0].code === "chest_width" && body.max_completion_tokens === 128,
+      "size decision sends only reduced evidence")
+    content = {option:1,observation:1,hold:sizeHold}
   } else {
     check(Object.keys(modelInput).length === 2 && modelInput.title === "심리스다운재킷" &&
       modelInput.category === "아우터 > 다운 > 심리스", "garment context provider input")
@@ -157,6 +170,9 @@ check((await post(undefined,garment)).status === 401,"unauthenticated garment co
 check((await post("anon",garment)).status === 401,"anonymous session garment context")
 check(calls === 0 && writes === 0,"anonymous request invoked provider or writer")
 const compare = {action:"compare",rows:[{label:"가슴단면",value:0.5},{label:"어깨너비",value:1.5}]}
+const size = {action:"size_decision_v1",consent:true,group:"B",options:[
+  {count:4,good:0,axes:[{code:"chest_width",delta:3,step:4,weight:1.5,near:2}]},
+]}
 if (qa) {
   const provider = await post("owner",probe)
   const fresh = await provider.json()
@@ -266,12 +282,55 @@ if (qa) {
   consent = false
   check((await post("owner",live)).status === 403 && Number(calls) === 9, "expired consent exposed cached data")
 
+  current += 60_000
+  check((await post(undefined,size)).status === 401 && (await post("anon",size)).status === 401,
+    "size decision accepted a missing/anonymous session")
+  check((await post("owner",{...size,consent:false})).status === 400 &&
+    (await post("owner",{...size,privateGarment:"name"})).status === 400 &&
+    Number(calls) === 9, "size decision sent input without consent or containing arbitrary text")
+  Deno.env.set("FITMATCH_AI_KEY", "sk-ant-api-" + "x".repeat(32))
+  check((await post("owner",size)).status === 403 && Number(calls) === 9,
+    "size decision sent derived measurements to a non-OpenAI provider")
+  Deno.env.set("FITMATCH_AI_KEY", fixture.providerKey)
+  const sizingResponse = await post("owner",size)
+  const sizingAnswer = await sizingResponse.json()
+  check(sizingResponse.status === 200 && Object.keys(sizingAnswer).sort().join() === "action,hold,meta,observation,option" &&
+    sizingAnswer.action === size.action && sizingAnswer.option === 1 && sizingAnswer.observation === 1 &&
+    sizingAnswer.hold === false && sizingAnswer.meta.cache === "none" && sizingAnswer.meta.usage_recorded &&
+    Number(calls) === 10, "size decision and compare telemetry receipt")
+  sizeHold = true
+  const secondSize = await (await post("second-owner",size)).json()
+  check(secondSize.hold === true && secondSize.meta.cache === "none" && Number(calls) === 11 &&
+    sizeUsageOwners.join() === fixture.secondOwner, "size decision result leaked between accounts")
+
+  current += 60_000
+  providerLag = true
+  const duplicates = await Promise.all([post("owner",size),post("owner",size)])
+  providerLag = false
+  const duplicateReplies = await Promise.all(duplicates.map(async response => ({status:response.status,value:await response.json()})))
+  check(duplicateReplies.filter(x=>x.status===200).length === 1 &&
+    duplicateReplies.filter(x=>x.value.meta.error_code==="duplicate_in_progress" && !x.value.meta.provider_attempted).length === 1 &&
+    Number(calls) === 12, "sizing duplicate received another request's result or attempted provider twice")
+
+  const fullSize = {...size, options:Array.from({length:12}, () => ({
+    count:1000,good:0,axes:[
+      "chest_width","sleeve_center_back_length","front_length_shoulder_to_hem",
+      "chest_circumference","waist_circumference","hip_circumference","hem_circumference","thigh_circumference",
+    ].map(code => ({code,delta:-299.99,step:99.987654321,weight:19.999999,near:1000})),
+  }))}
+  check(JSON.stringify(fullSize).length > 8192 &&
+    (await post("owner",fullSize)).status === 200 && Number(calls) === 13, "valid 12 by 8 size body did not fit")
+  check((await post("owner",{...compare,padding:"x".repeat(9000)})).status === 413 &&
+    Number(calls) === 13, "existing requests no longer respect the ordinary body limit")
+
 } else {
   Deno.env.set("FITMATCH_QA_SHOPPING_INTENT_MOCK","true")
   Deno.env.set("FITMATCH_QA_SHOPPING_INTENT_LIVE","true")
   check((await post("owner",{action:"shopping_intent_v1",mode:"mock",scenario:"denim_slacks"})).status === 400,
     "production accepted shopping intent")
   check((await post("owner",probe)).status === 400, "production accepted probe")
+  check((await post("owner",size)).status === 400 && Number(calls) === 0,
+    "production accepted size decision")
   const garmentResponse = await post("second-owner",garment)
   const garmentBody = await garmentResponse.json()
   check(garmentResponse.status === 200 && garmentBody.action === "garment_context" &&

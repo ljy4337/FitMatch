@@ -14,11 +14,13 @@ struct GarmentMeasurements: Codable, Equatable, Hashable {
     var hem: Double = 0
     var footLength: Double = 0
     var underBust: Double = 0
+    // Optional for pre-1.3 snapshots. Not a new manual entry field.
+    var upperArmWidth: Double?
 
     var isEmpty: Bool {
         shoulder == 0 && chest == 0 && totalLength == 0 && sleeveLength == 0
             && upperAbdomen == 0 && upperWaist == 0 && waist == 0 && hip == 0 && thigh == 0
-            && rise == 0 && hem == 0 && footLength == 0 && underBust == 0
+            && rise == 0 && hem == 0 && footLength == 0 && underBust == 0 && (upperArmWidth ?? 0) == 0
     }
 
     func distance(to other: GarmentMeasurements) -> Double {
@@ -52,6 +54,7 @@ struct GarmentMeasurements: Codable, Equatable, Hashable {
         case .hem: return hem
         case .footLength: return footLength
         case .underBust: return underBust
+        case .upperArmWidth: return upperArmWidth ?? 0
         }
     }
 }
@@ -70,6 +73,7 @@ enum MeasurementKind: String, CaseIterable, Identifiable, Codable, Hashable {
     case hem
     case footLength
     case underBust
+    case upperArmWidth
 
     var id: String { title }
 
@@ -88,6 +92,7 @@ enum MeasurementKind: String, CaseIterable, Identifiable, Codable, Hashable {
         case .hem: return "밑단단면"
         case .footLength: return "발길이"
         case .underBust: return "밑가슴단면"
+        case .upperArmWidth: return "팔 너비"
         }
     }
 
@@ -106,6 +111,7 @@ enum MeasurementKind: String, CaseIterable, Identifiable, Codable, Hashable {
         case .hem: return "22"
         case .footLength: return "27"
         case .underBust: return "38"
+        case .upperArmWidth: return ""
         }
     }
 }

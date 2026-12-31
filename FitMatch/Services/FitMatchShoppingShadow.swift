@@ -195,6 +195,10 @@ final class ShoppingShadow: ObservableObject {
         if pending(owner) { return "이 기기에서 분석을 껐어요. 서버 동의 철회를 다시 시도해 주세요." }
         guard current(owner) else { return "AI 분석은 선택 사항이에요." }
         if checking { return "동의 상태를 확인하고 있어요." }
+        if !FitMatchClosetGuide.isEnabled && !isolatedTransport {
+            if let failure { return failure }
+            return enabled(owner) ? "옷장 분석을 쉬고 있어요. 기존 동의는 철회할 수 있어요." : "옷장 분석을 쉬고 있어요."
+        }
         if enabled(owner), let block = journal.block(.intent, bypass: false), answer(owner: owner, input: input, now: .now) == nil {
             return block.advice ?? "현재 AI 요청이 제한돼 기본 추천을 사용해요."
         }
@@ -210,6 +214,7 @@ final class ShoppingShadow: ObservableObject {
     }
 
     func update(_ operation: Operation, owner: UUID, input: ShoppingAggregate, force: Bool = false) async {
+        guard operation != .grant || FitMatchClosetGuide.isEnabled || isolatedTransport else { return }
         guard isolatedTransport || Journal.available, journal.owner == owner, !Task.isCancelled else { return }
         if !current(owner) {
             clear()
@@ -262,6 +267,7 @@ final class ShoppingShadow: ObservableObject {
     }
 
     private func analyze(owner: UUID, input: ShoppingAggregate) async {
+        guard FitMatchClosetGuide.isEnabled || isolatedTransport else { return }
         let log = journal, start = Date.now
         guard enabled(owner), boundInput == input, input.sufficient, !Task.isCancelled,
               (record?.expires ?? .distantPast) <= start,

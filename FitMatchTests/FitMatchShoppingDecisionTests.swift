@@ -1,6 +1,7 @@
 #if FITMATCH_QA
 import XCTest
 import SwiftUI
+import SwiftData
 @testable import FitMatch
 
 @MainActor
@@ -11,11 +12,27 @@ final class FitMatchShoppingDecisionTests: XCTestCase {
     private let labels = ["S", "M", "L", "XL"]
     private let names = ["옥스퍼드 셔츠", "코튼 셔츠", "스트라이프 셔츠", "데님 셔츠", "린넨 셔츠"]
 
+    func testSizeAIConsentIsExplicitAccountScopedAndRevocable() throws {
+        let name = "FitMatchSizeAIConsentTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let another = UUID()
+        XCTAssertNil(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults))
+        FitMatchSizeAIConsent.save(true, for: owner, defaults: defaults)
+        XCTAssertEqual(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults), true)
+        XCTAssertNil(FitMatchSizeAIConsent.choice(for: another, defaults: defaults))
+        FitMatchSizeAIConsent.save(false, for: owner, defaults: defaults)
+        XCTAssertEqual(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults), false)
+        FitMatchSizeAIConsent.clear(for: owner, defaults: defaults)
+        XCTAssertNil(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults))
+    }
+
     private func wardrobe(_ widths: [Double], status: String = "dispersed", fits: [String] = [],
                           comfort: String? = nil, lengths: [Double] = [],
                           partial: Bool = false, badRow: Bool = false,
                           group: String = "A", product: String = "비공개 입력 금지", pantLengthOnly: Bool = false,
-                          sizes: [[Double]] = [[48,66],[52,68],[56,70],[60,72]]) throws -> PersonalSizeSnapshot {
+                          sizes: [[Double]] = [[48,66],[52,68],[56,70],[60,72]],
+                          sizeLabels: [String]? = nil, shoulders: [Double] = []) throws -> PersonalSizeSnapshot {
         let ids = sizes.map { _ in UUID().uuidString }
         let items = widths.map { _ in UUID().uuidString }
         var garments: [[String: Any]] = []
@@ -25,6 +42,11 @@ final class FitMatchShoppingDecisionTests: XCTestCase {
                 facts.append(["code":"chest_width", "basis": badRow && n == 1 ? "different" : "chest_pit_to_pit",
                               "mode":"CANONICAL","unit":"cm","weight":1.0, "owned":widths[i],
                               "target":sizes[n][0], "size_id":ids[n]])
+                if shoulders.indices.contains(i) {
+                    facts.append(["code":"shoulder_width", "basis":"shoulder_seam_to_seam",
+                                  "mode":"CANONICAL","unit":"cm","weight":1.0, "owned":shoulders[i],
+                                  "target":sizes[n][2], "size_id":ids[n]])
+                }
                 if !partial {
                     let length: Double = lengths.indices.contains(i) ? lengths[i] : 66.0 + (widths[i] - 48.0) / 2.0
                     facts.append(["code":"back_length","basis":"back_neck_to_hem","mode":"CANONICAL","unit":"cm",
@@ -50,7 +72,7 @@ final class FitMatchShoppingDecisionTests: XCTestCase {
             "created_at":"2026-12-28","policy":"personal-size-v1","status":status,"results":[],
             "garments":garments,"used_ids":excluded ? [] : items,
             "excluded": excluded ? items.map { ["id":$0, "reason":comfort ?? "missing_core"] } : [],
-            "sizes":ids.indices.map { ["id":ids[$0],"label":labels[$0]] }
+            "sizes":ids.indices.map { ["id":ids[$0],"label":(sizeLabels ?? labels)[$0]] }
         ]
         let s = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: JSONSerialization.data(withJSONObject: body))
         try s.validate(owner: owner)
@@ -59,6 +81,182 @@ final class FitMatchShoppingDecisionTests: XCTestCase {
 
     private func decision(_ s: PersonalSizeSnapshot) throws -> Decision {
         Decision(plan: try XCTUnwrap(Advice.plan(s, owner: owner)))
+    }
+
+    #if DEBUG
+    private final class PausedParser: ProductURLParsing {
+        let pause = AsyncStream<Void>.makeStream()
+        func canParse(_ url: URL) -> Bool { true }
+        func parse(from url: URL) async throws -> ParsedProductInfo {
+            for await _ in pause.stream { break }
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
+    // Mirror ContentView ownership. The app session and tab controller outlive
+    // the sheet. Neither should be created or torn down by a dismissal.
+    private static let sheetSession = FitMatchAuthSessionStore(client: nil)
+    private static let sheetTabs = TabBarVisibilityController()
+
+    private struct SheetHost<Content: View>: View {
+        @State var showing = true
+        let content: Content
+        var body: some View {
+            Color.gray.sheet(isPresented: $showing) { content }
+        }
+    }
+
+    func testSharedProductLoadsInCompactSheetThenExpands() async throws {
+        let source = HeadlessJourneyFixture(provider: .musinsa)
+        let parser = PausedParser()
+        let model = ShoppingProductViewModel(initialURL: source.url.absoluteString,
+            parserService: ProductURLParserService(musinsaParser: parser),
+            metricsRecorder: HeadlessNoopMetricsRecorder(),
+            serverAuthorityCoordinator: FitMatchServerAuthorityCoordinator(remote: JourneyRecordingRemote()))
+        let schema = Schema(FitMatchSchemaV1.models)
+        let db = try ModelContainer(for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let probe = FitMatchReleaseSelectionProbe()
+        let content = SheetHost(content:
+            NavigationStack {
+                CompareFlowSheet(testingViewModel: model, initialURL: source.url.absoluteString)
+            }
+            .presentationDragIndicator(.visible)
+            .modelContainer(db)
+            .environmentObject(Self.sheetSession)
+            .environmentObject(Self.sheetTabs)
+            .environment(\.fitMatchReleaseSelectionProbe, probe)
+        )
+        let host = UIHostingController(rootView: content)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let oldWindow = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            parser.pause.continuation.finish()
+            window.isHidden = true
+            window.rootViewController = nil
+            probe.flow = nil
+            probe.result = nil
+            oldWindow?.makeKeyAndVisible()
+        }
+        func wait(for state: String) async throws {
+            let end = ContinuousClock.now + .seconds(8)
+            while probe.flow?.releaseSelectionStep != state, ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(probe.flow?.releaseSelectionStep, state)
+            try await Task.sleep(for: .milliseconds(800))
+        }
+        try await wait(for: "loading")
+        let sheet = try XCTUnwrap(host.presentedViewController?.view)
+        let height = sheet.bounds.height
+        XCTAssertGreaterThan(height, 190)
+        XCTAssertLessThan(height, window.bounds.height * 0.6)
+        let capture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let shot = XCTAttachment(image: capture)
+        shot.name = "compact-loading"
+        shot.lifetime = .keepAlways
+        add(shot)
+        parser.pause.continuation.finish()
+        try await wait(for: "error")
+        XCTAssertGreaterThan(sheet.bounds.height, window.bounds.height * 0.75)
+        let expanded = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        })
+        expanded.name = "expanded-recovery"
+        expanded.lifetime = .keepAlways
+        add(expanded)
+        // Exercise dismissal while the presenter still has a scene, before
+        // dismantling the separate test window.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            host.dismiss(animated: false) { done.resume() }
+        }
+        XCTAssertNil(host.presentedViewController)
+    }
+    #endif
+
+    func testGuideUsesExactSizeAndBothOwnedMeasurements() throws {
+        let snapshot = try wardrobe([54, 56], comfort: "good", lengths: [73, 73],
+            sizes: [[52,70], [55,72], [58,74], [61,76]])
+        let d = try decision(snapshot)
+        let guide = try XCTUnwrap(FitMatchSizeGuide(snapshot, decision: d))
+        XCTAssertEqual(guide.choice.id, snapshot.sizes[1].id)
+        XCTAssertEqual(guide.measurements.count, 2)
+        XCTAssertEqual(guide.measurements[snapshot.garments[0].id]?["chest_width"], 54)
+        XCTAssertEqual(guide.measurements[snapshot.garments[1].id]?["chest_width"], 56)
+        XCTAssertTrue(guide.insight(for: guide.choice, kind: "셔츠").contains("1cm 짧아요"))
+        XCTAssertTrue(guide.tradeoff(for: guide.choice, excluding: [])?.contains("3cm 넓어요") == true)
+        XCTAssertNil(guide.tradeoff(for: guide.choice, excluding: Set(snapshot.sizes.map(\.id))))
+        XCTAssertFalse(guide.heading(for: guide.choice, stock: .soldOut).contains("추천"))
+        let large = try XCTUnwrap(guide.table.first { $0.size.label == "L" })
+        XCTAssertTrue(guide.insight(for: large, kind: "셔츠").contains("2~4cm 넓어요"))
+        XCTAssertEqual(d.pick?.id, snapshot.sizes[1].id)
+        XCTAssertNil(FitMatchSizeGuide(try wardrobe([54, 56]), decision: d))
+    }
+
+    func testGuideLeadsWithShoulderTradeoffForUnratedOuterwear() throws {
+        let snapshot = try wardrobe([74, 65, 70, 78], lengths: [77, 67, 76, 78], group: "B",
+            sizes: [[71, 75, 51], [75, 76, 53], [79, 77, 55]],
+            sizeLabels: ["XXL", "3XL", "4XL"], shoulders: [58, 54, 56, 60])
+        let rows = Advice.tableFor(snapshot, items: snapshot.used)
+        let pick = try XCTUnwrap(rows.first { $0.size.label == "3XL" })
+        let alternative = try XCTUnwrap(rows.first { $0.size.label == "4XL" })
+        let decision = Decision(plan: .init(snapshot: snapshot, fallback: .suggest(pick)))
+        let guide = try XCTUnwrap(FitMatchSizeGuide(snapshot, decision: decision))
+        XCTAssertEqual(guide.heading(for: guide.choice, stock: .unknown), "실측 기준, 3XL부터 입어 보세요")
+        let caution = try XCTUnwrap(guide.purchaseCheck(for: guide.choice, kind: "아우터", stock: .unknown))
+        XCTAssertTrue(caution.contains("어깨너비가 53cm"))
+        XCTAssertTrue(caution.contains("내 아우터 4벌 중 가장 좁은 옷보다도 1cm 좁아요"))
+        XCTAssertFalse(guide.purchaseCheck(for: guide.choice, kind: "아우터", stock: .soldOut)?
+            .contains("입어 보세요") ?? true)
+        XCTAssertTrue(guide.insight(for: guide.choice, kind: "아우터")
+            .contains("가슴단면·뒷기장은 내 아우터 4벌의 실측 범위에 들어요"))
+
+        let tradeoff = try XCTUnwrap(guide.tradeoff(for: guide.choice, excluding: []))
+        XCTAssertTrue(tradeoff.contains("어깨에 여유가 필요하면 4XL 사이즈를 입어 보세요"))
+        XCTAssertTrue(tradeoff.contains("어깨너비가 2cm 넓어요"))
+        XCTAssertTrue(tradeoff.contains("가슴단면 +4cm"))
+        XCTAssertTrue(tradeoff.contains("뒷기장 +1cm"))
+        XCTAssertNil(guide.tradeoff(for: guide.choice, excluding: [alternative.id]))
+        XCTAssertEqual(guide.heading(for: guide.choice, stock: .soldOut), "3XL 사이즈는 품절이에요")
+        XCTAssertEqual(guide.heading(for: alternative, stock: .inStock), "4XL 사이즈를 보고 있어요")
+        XCTAssertEqual(guide.choice.id, pick.id)
+        XCTAssertFalse(guide.recommends)
+    }
+
+    func testTemporaryMeasurementsAreScopedToAccountAndRemovedOnLogout() throws {
+        let store = FitMatchRecentSizeGuide()
+        let first = try wardrobe([54,56])
+        let second = try wardrobe([58,62])
+        let other = UUID()
+        store.recordSessionResult(first, owner: other)
+        XCTAssertTrue(store.sessionResults(owner: owner).isEmpty)
+        store.recordSessionResult(first, owner: owner)
+        store.recordSessionResult(first, owner: owner)
+        store.recordSessionResult(second, owner: owner)
+        XCTAssertTrue(store.sessionResults(owner: other).isEmpty)
+        store.removeSessionResult(owner: other, requestID: first.id)
+        XCTAssertEqual(store.sessionResults(owner: owner).map(\.id), [second.id, first.id])
+        store.removeSessionResult(owner: owner, requestID: first.id)
+        XCTAssertEqual(store.sessionResults(owner: owner).map(\.id), [second.id])
+        store.clear()
+        XCTAssertTrue(store.sessionResults(owner: owner).isEmpty)
+    }
+
+    func testGuideDoesNotRecommendFromUnratedOrConflictingEvidence() throws {
+        let s = try wardrobe([52,52])
+        let guide = try XCTUnwrap(FitMatchSizeGuide(s, decision: decision(s)))
+        XCTAssertFalse(guide.recommends)
+        XCTAssertNil(guide.summary)
+        XCTAssertFalse(guide.heading(for: guide.choice, stock: .unknown).contains("추천"))
+        let broken = try wardrobe([52], partial: true, badRow: true)
+        XCTAssertNil(try FitMatchSizeGuide(broken, decision: decision(broken)))
+        let waiting = try wardrobe([48,60], status: "mixed_fit", fits: ["regular","over"], comfort: "good")
+        XCTAssertNil(try FitMatchSizeGuide(waiting, decision: decision(waiting)))
     }
 
     func testLabelsNeverVoteAndOneOutlierCannotOverruleFourItems() throws {
@@ -157,14 +355,16 @@ final class FitMatchShoppingDecisionTests: XCTestCase {
         let first = try XCTUnwrap(Decision.validated(state.plan, option: 1, observation: 1))
         let second = try XCTUnwrap(Decision.validated(state.plan, option: 2, observation: 2))
         XCTAssertNotEqual(first.pick?.id, second.pick?.id)
-        XCTAssertEqual(second.origin, .device)
+        XCTAssertEqual(second.origin, .openAI)
         XCTAssertNil(Decision.validated(state.plan, option: 0, observation: 1))
         XCTAssertNil(Decision.validated(state.plan, option: 1, observation: 999))
         let context = try XCTUnwrap(FitMatchAIDiagnostics.GarmentContext(kind: "shirt", focus: ["back_length"]))
         let wrong = try XCTUnwrap(FitMatchAIDiagnostics.GarmentContext(kind: "jeans", focus: ["back_length"]))
         XCTAssertEqual(Decision.publicFocus(context, plan: state.plan, event: UUID())?.pick?.size.label, "M")
         XCTAssertNil(Decision.publicFocus(wrong, plan: state.plan, event: UUID()))
-        let text = Decision.prompt(state.plan)
+        XCTAssertNil(Decision.request(state.plan, consent: false))
+        let request = try XCTUnwrap(Decision.request(state.plan, consent: true))
+        let text = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
         for secret in [s.productName, names[0], owner.uuidString, s.requestId.uuidString, s.usedIds[0].uuidString, "XS"] {
             XCTAssertFalse(text.contains(secret))
         }

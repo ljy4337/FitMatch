@@ -88,7 +88,7 @@ enum FitMatchDiscoveryCatalog {
              url: EightSecondsStorefront.canonicalURL(productID: "GM0026090910772")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/09/GM0026090910772_0_THNAIL_ORGINL_20261001185821427.jpg",
              category: .outer, features: .init(kind: "cardigan", color: "beige"))
-    ] + supplemental
+    ] + supplemental + andarSelection + topTenSelection
 
     // Verified Korean storefront candidates collected on 2026-12-28.
     // scripts/refresh_discovery_catalog.py prepares reviewable replacement candidates.
@@ -173,6 +173,46 @@ enum FitMatchDiscoveryCatalog {
              url: URL(string: "https://www.ssfshop.com/8-seconds/GM0026091825042/good")!,
              image: "https://img.ssfshop.com/cmd/LB_750x1000/src/https://img.ssfshop.com/goods/8SBR/26/09/18/GM0026091825042_0_THNAIL_ORGINL_20261012170804212.jpg",
              category: .bottom, features: .init(kind: "pants")),
+    ]
+
+    private static let topTenSelection: [Item] = [
+        seed("MSG1JP1006BK", shop: .topTen, name: "후드 MA-1 점퍼 - 블랙", brand: TopTenParser.name,
+             url: URL(string: "https://topten10.goodwearmall.com/product/MSG1JP1006BK/detail")!,
+             image: "https://img.goodwearmall.com/goods/MSG1JP/MSG1JP1006BK_M.jpg",
+             category: .outer, features: .init(kind: "jacket", color: "black")),
+        seed("MSG2WC2502SNV", shop: .topTen, name: "오버핏 셔츠 - 네이비 스트라이프", brand: TopTenParser.name,
+             url: URL(string: "https://topten10.goodwearmall.com/product/MSG2WC2502SNV/detail")!,
+             image: "https://img.goodwearmall.com/goods/MSG2WC/MSG2WC2502SNV_M.jpg",
+             category: .top, features: .init(kind: "shirt", color: "navy")),
+        seed("MSG4EC2440BK", shop: .topTen, name: "셔닐 크루넥 가디건 - 블랙", brand: TopTenParser.name,
+             url: URL(string: "https://topten10.goodwearmall.com/product/MSG4EC2440BK/detail")!,
+             image: "https://img.goodwearmall.com/goods/MSG4EC/MSG4EC2440BK_M.jpg",
+             category: .outer, features: .init(kind: "cardigan", color: "black")),
+        seed("MSG5DP1541MBL", shop: .topTen, name: "스트레이트 데님 - 마린블루", brand: TopTenParser.name,
+             url: URL(string: "https://topten10.goodwearmall.com/product/MSG5DP1541MBL/detail")!,
+             image: "https://img.goodwearmall.com/goods/MSG5DP/MSG5DP1541MBL_M.jpg",
+             category: .bottom, features: .init(kind: "denim", color: "blue")),
+    ]
+
+    // Selected SKU, garment chart and colour image verified on Andar Korea.
+    // Price and inventory are fetched for the selected SKU at display time.
+    private static let andarSelection: [Item] = [
+        seed("9500", shop: .andar, name: "에어쿨링 세미 와이드 레깅스 - 숏 블랙", brand: AndarParser.name,
+             url: URL(string: "https://andar.co.kr/product/detail.html?product_no=9500&item_code=P0000OBK00PV")!,
+             image: "https://www.andar.co.kr/web/product/big/202607/ee0a7ac9f9ac34f6e54d871843f6d34f.jpg",
+             category: .bottom, features: .init(kind: "pants", fit: "wide", color: "black")),
+        seed("19343", shop: .andar, name: "소프트 플리스 포켓 카라 집업 - 블랙", brand: AndarParser.name,
+             url: URL(string: "https://andar.co.kr/product/detail.html?product_no=19343&item_code=P000BCPZ000A")!,
+             image: "https://andar.co.kr/web/product/big/202610/eb65016f5a0d3fc2249d68f10efb90d8.jpg",
+             category: .outer, features: .init(kind: "fleece", color: "black")),
+        seed("8492", shop: .andar, name: "에어쿨링 4.5부 레깅스 - 보르도퍼플", brand: AndarParser.name,
+             url: URL(string: "https://andar.co.kr/product/detail.html?product_no=8492&item_code=P0000MOQ00FS")!,
+             image: "https://andar.co.kr/web/product/big/202604/fee37c9c032c322ce9faadecf04e77c2.jpg",
+             category: .bottom, features: .init(kind: "pants", color: "purple")),
+        seed("8616", shop: .andar, name: "클리어 페더 미들 윈드자켓 - 얼루어블루", brand: AndarParser.name,
+             url: URL(string: "https://andar.co.kr/product/detail.html?product_no=8616&item_code=P0000MTK000T")!,
+             image: "https://andar.co.kr/web/product/big/202504/14728d109c33393f129e9300c6f6a5f5.jpg",
+             category: .outer, features: .init(kind: "jacket", color: "blue")),
     ]
 
     private static func zara(
@@ -307,8 +347,66 @@ enum FitMatchDiscoveryCatalog {
         case .musinsa: offer = await musinsaOffer(for: item)
         case .zara: offer = await zaraOffer(for: item)
         case .eightSeconds: offer = await eightSecondsOffer(for: item)
+        case .topTen: offer = await topTenOffer(for: item)
+        case .andar: offer = await andarOffer(for: item)
         }
         return applying(offer, to: item)
+    }
+
+    private static func topTenOffer(for item: Item) async -> Offer? {
+        guard let id = retailerProductID(for: item),
+              let data = try? await TopTenStorefront.fetchProduct(from: item.url),
+              !Task.isCancelled,
+              let product = try? TopTenStorefront.parseProduct(data, from: item.url),
+              product.id == id, item.shop.familyID(of: product.url) == item.familyID,
+              !product.sizes.isEmpty else { return nil }
+        func stock(_ value: TopTenStorefront.Availability) -> Stock {
+            switch value {
+            case .available: .inStock
+            case .soldOut: .soldOut
+            case .unknown: .unknown
+            }
+        }
+        return Offer(
+            price: product.price, stock: stock(product.availability),
+            discount: FitMatchDiscovery.Discount(regular: product.regularPrice, sale: product.price, conditional: false),
+            sizeInventory: verifiedInventory(product.sizes.map {
+                SizeAvailability(id: $0.option.id, label: $0.option.label, stock: stock($0.option.availability))
+            })
+        )
+    }
+
+    private static func andarOffer(for item: Item) async -> Offer? {
+        guard let id = retailerProductID(for: item),
+              let itemCode = FitMatchProductURLRouting.andarItemCode(item.url),
+              let product = try? await AndarParser.parse(from: item.url, onProgress: { _ in }),
+              !Task.isCancelled else { return nil }
+        return andarOffer(product: product, expectedID: id, itemCode: itemCode)
+    }
+
+    static func andarOffer(product: ParsedProductInfo, expectedID: String, itemCode: String) -> Offer? {
+        guard product.productID == expectedID,
+              FitMatchProductURLRouting.andarProductID(product.sourceURL) == expectedID,
+              FitMatchProductURLRouting.andarItemCode(product.sourceURL) == itemCode,
+              product.productMetadata.structuredFacts["andar_item_code"] == itemCode,
+              let size = product.sizes.first(where: { $0.availabilityEvidence["item_code"] == itemCode }),
+              size.name == product.productMetadata.checkedSizeName else { return nil }
+
+        func stock(_ status: String?) -> Stock {
+            switch status {
+            case AndarStorefront.Availability.available.rawValue: .inStock
+            case AndarStorefront.Availability.soldOut.rawValue: .soldOut
+            default: .unknown
+            }
+        }
+        return Offer(
+            price: product.productMetadata.currencyCode == "KRW" ? product.price : nil,
+            stock: stock(size.availabilityStatus),
+            sizeInventory: verifiedInventory(product.sizes.map {
+                sizeAvailability(id: $0.availabilityEvidence["item_code"], label: $0.name,
+                                 stock: stock($0.availabilityStatus))
+            })
+        )
     }
 
     private static func eightSecondsOffer(for item: Item) async -> Offer? {

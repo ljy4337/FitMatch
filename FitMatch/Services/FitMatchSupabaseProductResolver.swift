@@ -3455,7 +3455,8 @@ typealias FitMatchSupabaseProductResolver = FitMatchSupabaseDomainClient
 
 extension ParsedProductInfo {
     var usesStructuredCategoryAsCanonicalSource: Bool {
-        sourceName == EightSecondsParser.name || sourceName.localizedCaseInsensitiveContains("zara")
+        sourceName == TopTenParser.name || sourceName == AndarParser.name
+            || sourceName == EightSecondsParser.name || sourceName.localizedCaseInsensitiveContains("zara")
     }
 
     func fitMatchDatabaseResolutionRequest() -> FitMatchProductResolutionRequest? {
@@ -3471,6 +3472,14 @@ extension ParsedProductInfo {
             source = "musinsa"
         } else if sourceName.localizedCaseInsensitiveContains("zara") || sourceName.localizedCaseInsensitiveContains("자라") {
             source = "zara"
+        } else if sourceName == TopTenParser.name,
+                  FitMatchProductURLRouting.topTenProductID(sourceURL) == productID,
+                  productMetadata.externalVariantID == productID {
+            source = TopTenParser.source
+        } else if sourceName == AndarParser.name,
+                  FitMatchProductURLRouting.andarProductID(sourceURL) == productID,
+                  productMetadata.externalVariantID?.isEmpty == false {
+            source = AndarParser.source
         } else if sourceName == EightSecondsParser.name,
                   FitMatchProductURLRouting.eightSecondsProductID(sourceURL) == productID,
                   productMetadata.externalVariantID?.isEmpty == false {
@@ -3570,6 +3579,16 @@ extension ParsedProductInfo {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
+        if resolution.source == TopTenParser.source {
+            let keys = sizes.compactMap { $0.availabilityEvidence["sku"] }
+            guard keys.count == sizes.count, Set(keys).count == sizes.count,
+                  sizes.allSatisfy({ size in
+                      guard let sku = size.availabilityEvidence["sku"] else { return false }
+                      return sku.hasPrefix(variantID) && sku.count > variantID.count
+                          && sku == size.availabilityEvidence["size_identity"]
+                          && size.name == size.availabilityEvidence["topten_option_label"]
+                  }) else { return nil }
+        }
         let observationSizes = sizes.enumerated().compactMap { index, size -> FitMatchProductObservationSize? in
             let label = size.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !label.isEmpty else { return nil }
@@ -3664,8 +3683,15 @@ extension ParsedProductInfo {
             let availabilityObservedAt = size.availabilityObservedAt ?? (
                 normalizedStatus == "UNKNOWN" ? nil : observedAt
             )
+            let identity: String
+            if resolution.source == TopTenParser.source {
+                guard let sku = size.availabilityEvidence["sku"] else { return nil }
+                identity = sku
+            } else {
+                identity = ParsedProductSizeNormalizer.normalizedSizeKey(for: label)
+            }
             return FitMatchProductObservationSize(
-                sizeIdentity: ParsedProductSizeNormalizer.normalizedSizeKey(for: label),
+                sizeIdentity: identity,
                 sizeLabel: label,
                 normalizedSizeLabel: SizeTokenNormalizer.displayName(for: label),
                 displayOrder: index,
@@ -3729,7 +3755,7 @@ extension ParsedProductInfo {
                 FitMatchProductObservationVariant(
                     externalVariantID: variantID,
                     variantName: color,
-                    colorCode: color,
+                    colorCode: resolution.source == TopTenParser.source ? metadata.structuredFacts["topten_color_code"] : color,
                     colorName: color,
                     sizes: observationSizes
                 )

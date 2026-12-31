@@ -26,14 +26,28 @@ enum MeasurementCode: String, Codable, CaseIterable, Hashable {
     case thighWidthCrotchToOuter = "thigh_width_crotch_to_outer"
     case riseCrotchToWaistFront = "rise_crotch_to_waist_front"
     case riseCrotchToWaistBack = "rise_crotch_to_waist_back"
+    // The four official diagrams describe different bands. These identifiers
+    // must never collapse into a generic hem width or a body measurement.
+    case andarBraBandHookExcluded = "andar_bra_band_hook_excluded"
+    case andarBraBandClosed = "andar_bra_band_closed"
+    case andarBraBandCoverfit = "andar_bra_band_coverfit"
+    case andarBraBandOffshoulder = "andar_bra_band_offshoulder"
     case hemWidthEdgeToEdge = "hem_width_edge_to_edge"
     case pantsOutseamWaistToHem = "pants_outseam_waist_to_hem"
     case pantsInseamCrotchToHem = "pants_inseam_crotch_to_hem"
     case skirtLengthWaistToHem = "skirt_length_waist_to_hem"
     case footLengthHeelToToe = "foot_length_heel_to_toe"
     case underBustWidthEdgeToEdge = "under_bust_width_edge_to_edge"
+    case upperArmWidthEdgeToEdge = "upper_arm_width_edge_to_edge"
     case unknown
     case legacyUnknown = "legacy_unknown"
+
+    nonisolated var isAndarBraBand: Bool {
+        switch self {
+        case .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder: true
+        default: false
+        }
+    }
 }
 
 /// The public vNext Closet/runtime vocabulary is intentionally distinct from
@@ -56,6 +70,8 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
     /// codes can still be retained as raw facts after hydration, but they are
     /// deliberately not assigned a local comparison/display meaning here.
     static let activeCodes: Set<String> = [
+        "andar_bra_band_hook_excluded", "andar_bra_band_closed",
+        "andar_bra_band_coverfit", "andar_bra_band_offshoulder",
         "back_length",
         "back_rise",
         "chest_circumference",
@@ -78,6 +94,7 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
         "total_length",
         "under_bust_circumference",
         "under_bust_width",
+        "upper_arm_width",
         "waist_circumference",
         "waist_width"
     ]
@@ -89,6 +106,10 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
         basisCode: String? = nil
     ) -> FitMatchCanonicalMeasurementProjection? {
         let code = canonicalCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let band = MeasurementCode(rawValue: code), band.isAndarBraBand {
+            guard basisCode == nil || basisCode == code else { return nil }
+            return projection(code, band, .hem)
+        }
         switch code {
         case "front_length_shoulder_to_hem":
             return projection(code, .bodyLengthFrontShoulderSeamToHem, .totalLength)
@@ -153,6 +174,9 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
             return projection(code, .hemWidthEdgeToEdge, .hem)
         case "under_bust_width":
             return projection(code, .underBustWidthEdgeToEdge, .underBust)
+        case "upper_arm_width":
+            guard basisCode == "upper_arm_edge_to_edge" else { return nil }
+            return projection(code, .upperArmWidthEdgeToEdge, .upperArmWidth)
         // The app has no exact local semantic code for these circumference
         // facts.  Preserve their original code/value/unit but do not project
         // them onto the corresponding width axis.
@@ -169,6 +193,8 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
     /// transport boundary, never a reason to silently drop a positive value.
     static func canonicalCode(for localCode: MeasurementCode) -> String? {
         switch localCode {
+        case .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
+            return localCode.rawValue
         case .shoulderWidthSeamToSeam:
             return "shoulder_width"
         case .chestWidthPitToPit, .chestWidthUniqloBodyWidth:
@@ -210,6 +236,8 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
             return "back_rise"
         case .underBustWidthEdgeToEdge:
             return "under_bust_width"
+        case .upperArmWidthEdgeToEdge:
+            return "upper_arm_width"
         case .standardBodyChestCircumference,
              .upperAbdomenWidthEdgeToEdge,
              .upperWaistWidthEdgeToEdge,
@@ -291,12 +319,15 @@ extension MeasurementCode {
             return .thigh
         case .riseCrotchToWaistFront, .riseCrotchToWaistBack:
             return .rise
-        case .hemWidthEdgeToEdge:
+        case .hemWidthEdgeToEdge,
+             .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
             return .hem
         case .footLengthHeelToToe:
             return .footLength
         case .underBustWidthEdgeToEdge:
             return .underBust
+        case .upperArmWidthEdgeToEdge:
+            return .upperArmWidth
         case .unknown, .legacyUnknown:
             return nil
         }
@@ -327,12 +358,15 @@ extension MeasurementCode {
         case .thighWidthCrotchToOuter: return "밑위점부터 바깥선까지 허벅지 단면"
         case .riseCrotchToWaistFront: return "앞 밑위"
         case .riseCrotchToWaistBack: return "뒤 밑위"
+        case .andarBraBandHookExcluded: return "밑단둘레 (후크 제외)"
+        case .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder: return "밑단둘레"
         case .hemWidthEdgeToEdge: return "밑단 단면"
         case .pantsOutseamWaistToHem: return "허리부터 밑단까지 바깥쪽 총장"
         case .pantsInseamCrotchToHem: return "밑위부터 밑단까지 안쪽 길이"
         case .skirtLengthWaistToHem: return "허리부터 밑단까지 스커트 길이"
         case .footLengthHeelToToe: return "뒤꿈치부터 발끝까지"
         case .underBustWidthEdgeToEdge: return "밑가슴 단면"
+        case .upperArmWidthEdgeToEdge: return MeasurementKind.upperArmWidth.title
         case .unknown, .legacyUnknown: return nil
         }
     }
@@ -353,6 +387,7 @@ enum MeasurementDisplayKind: String, Codable, CaseIterable, Hashable {
     case hem
     case footLength = "foot_length"
     case underBust = "under_bust"
+    case upperArmWidth = "upper_arm_width"
 }
 
 enum MeasurementUnit: String, Codable, Hashable {
@@ -601,6 +636,7 @@ extension MeasurementKind {
         case .hem: return .hem
         case .footLength: return .footLength
         case .underBust: return .underBust
+        case .upperArmWidth: return .upperArmWidth
         }
     }
 }

@@ -335,7 +335,6 @@ struct PersonalSizeCard: View {
     let snapshot: PersonalSizeSnapshot
     var purchaseStock: PersonalSizeStock? = nil
     var highlight: String? = nil
-    var onDeviceInsight = false
     var isHistory = false
     var comparisonsOnly = false
     var priorFit: String? = nil
@@ -360,7 +359,7 @@ struct PersonalSizeCard: View {
                 Button { showEvidence = true } label: {
                     HStack {
                         if highlight != nil {
-                            Label(onDeviceInsight ? "FitMatch AI 옷장 분석" : "FitMatch AI 비교 포인트", systemImage: "sparkles")
+                            Label("FitMatch AI 비교 포인트", systemImage: "sparkles")
                                 .accessibilityIdentifier("personal-ai-focus")
                         } else {
                             Label("상세 비교 결과", systemImage: "ruler")
@@ -998,7 +997,7 @@ extension PersonalSizeSnapshot.Metric {
     }
 }
 
-private extension PersonalSizeSnapshot {
+extension PersonalSizeSnapshot {
     var recommendationDate: Date? {
         (try? Date(createdAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ??
             (try? Date(createdAt, strategy: .iso8601))
@@ -1018,34 +1017,48 @@ struct PersonalSizeHistoryView: View {
     @State private var hiding = false
     @State private var hideFailed = false
 
+    private func savedResult(_ record: PersonalSizeSnapshot) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(record.productName).font(.title3.bold())
+                #if DEBUG && FITMATCH_QA
+                #if targetEnvironment(simulator)
+                if isPreviewFixture, record.selection == nil,
+                   let plan = FitMatchSizeAdvice.plan(record, owner: owner) {
+                    ShoppingDecisionTestHost(plan)
+                } else {
+                    PersonalSizeCard(snapshot: record, isHistory: !isPreviewFixture)
+                }
+                #else
+                PersonalSizeCard(snapshot: record, isHistory: !isPreviewFixture)
+                #endif
+                #else
+                PersonalSizeCard(snapshot: record, isHistory: true)
+                #endif
+                FitMatchPurchaseFeedback(snapshot: record)
+                    .id(record.requestId)
+            }.padding()
+        }
+        .navigationTitle("추천 당시의 결과")
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 if auth.authenticatedUserID == owner {
                     ForEach(records) { record in
                         NavigationLink {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 16) {
-                                    Text(record.productName).font(.title3.bold())
-                                    #if DEBUG && FITMATCH_QA
-                                    #if targetEnvironment(simulator)
-                                    if isPreviewFixture, record.selection == nil,
-                                       let plan = FitMatchSizeAdvice.plan(record, owner: owner) {
-                                        ShoppingDecisionTestHost(plan)
-                                    } else {
-                                        PersonalSizeCard(snapshot: record, isHistory: !isPreviewFixture)
-                                    }
-                                    #else
-                                    PersonalSizeCard(snapshot: record, isHistory: !isPreviewFixture)
-                                    #endif
-                                    #else
-                                    PersonalSizeCard(snapshot: record, isHistory: true)
-                                    #endif
-                                    FitMatchPurchaseFeedback(snapshot: record)
-                                        .id(record.requestId)
-                                }.padding()
+                            #if DEBUG && FITMATCH_QA && targetEnvironment(simulator)
+                            if isPreviewFixture, ProcessInfo.processInfo.arguments.contains("-qaSizeGuide"),
+                               let plan = FitMatchSizeAdvice.plan(record, owner: owner),
+                               let guide = FitMatchSizeGuide(record, decision: .init(plan: plan)) {
+                                FitMatchSizeGuideFixture(guide: guide)
+                            } else {
+                                savedResult(record)
                             }
-                            .navigationTitle("추천 당시의 결과")
+                            #else
+                            savedResult(record)
+                            #endif
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 if let date = record.recommendationDate {

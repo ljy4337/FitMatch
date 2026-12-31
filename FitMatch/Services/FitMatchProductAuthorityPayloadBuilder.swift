@@ -1,6 +1,36 @@
 import Foundation
 
 extension Product {
+    /// A restored SSF, Andar or TopTen Closet item has server variant/size UUIDs but no retailer
+    /// variant key. Resolve the product by its verified URL and product key only.
+    /// The coordinator checks the exact server variant and size on read-back.
+    /// This request cannot supply a missing retailer observation.
+    func fitMatchClosetReferenceRequest() -> FitMatchProductResolutionRequest? {
+        guard let facts = fitMatchParsedRetailerFacts() else { return nil }
+        guard facts.productMetadata.externalVariantID == nil,
+              facts.sourceName == EightSecondsParser.name || facts.sourceName == AndarParser.name
+                || facts.sourceName == TopTenParser.name else {
+            return facts.fitMatchDatabaseResolutionRequest()
+        }
+        guard let key = facts.productID,
+              !facts.productName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let source: String
+        if facts.sourceName == TopTenParser.name {
+            guard FitMatchProductURLRouting.topTenProductID(facts.sourceURL) == key else { return nil }
+            source = TopTenParser.source
+        } else if facts.sourceName == AndarParser.name {
+            guard FitMatchProductURLRouting.andarProductID(facts.sourceURL) == key else { return nil }
+            source = AndarParser.source
+        } else {
+            guard FitMatchProductURLRouting.eightSecondsProductID(facts.sourceURL) == key else { return nil }
+            source = EightSecondsParser.source
+        }
+        return FitMatchProductResolutionRequest(source: source,
+            externalProductID: key, productName: facts.productName, sourceCategoryPath: facts.sourceCategoryPath,
+            audience: FitMatchCanonicalAudience.code(from: facts.productMetadata.genderCodes),
+            sourceCategoryCodes: nil)
+    }
+
     /// Recreates the retailer-fact envelope needed by the existing v4 runtime
     /// from a sourced SwiftData product. It deliberately carries stored facts
     /// only; no local canonical classification is promoted as retailer truth.
@@ -45,6 +75,10 @@ extension Product {
             resolutionSourceName = "유니클로 공식몰"
         case "musinsa":
             resolutionSourceName = "무신사"
+        case "topten":
+            resolutionSourceName = TopTenParser.name
+        case "andar":
+            resolutionSourceName = AndarParser.name
         case "eight_seconds":
             resolutionSourceName = "에잇세컨즈"
         case "zara":

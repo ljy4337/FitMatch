@@ -840,6 +840,8 @@ enum FitMatchComparedProductClosetRegistration {
         let name = product.sourceDisplayName.lowercased()
         if name.contains("무신사") { return "musinsa" }
         if name.contains("유니클로") { return "uniqlo" }
+        if product.sourceName == TopTenParser.name { return TopTenParser.source }
+        if product.sourceName == AndarParser.name { return AndarParser.source }
         if product.sourceName == "에잇세컨즈" { return "eight_seconds" }
         if name.contains("zara") || name.contains("자라") { return "zara" }
         if name.contains("cos") { return "cos" }

@@ -270,9 +270,11 @@ struct RetailerComparisonMeasurementContractFact: Equatable, Sendable {
              .sleeveShoulderSeamToCuff,
              .sleeveCenterBackToCuff,
              .sleeveRaglanNeckToCuff,
+             .upperArmWidthEdgeToEdge,
              .upperAbdomenWidthEdgeToEdge,
              .upperWaistWidthEdgeToEdge,
-             .underBustWidthEdgeToEdge:
+             .underBustWidthEdgeToEdge,
+             .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
             return .upper
         case .waistWidthEdgeToEdge,
              .waistCircumferenceGarment,
@@ -296,7 +298,7 @@ struct RetailerComparisonMeasurementContractFact: Equatable, Sendable {
         // conservative fallback for provider records not yet assigned a
         // canonical MeasurementCode.
         switch record.displayKind {
-        case .shoulder, .chest, .sleeveLength, .upperAbdomen, .upperWaist, .underBust:
+        case .shoulder, .chest, .sleeveLength, .upperArmWidth, .upperAbdomen, .upperWaist, .underBust:
             return .upper
         case .waist, .hip, .thigh, .rise:
             return .lower

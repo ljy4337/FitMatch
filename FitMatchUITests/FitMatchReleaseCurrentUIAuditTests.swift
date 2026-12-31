@@ -6,12 +6,15 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
     @MainActor
-    private func launch(onboarding: Bool = false) -> XCUIApplication {
+    private func launch(onboarding: Bool = false, largerText: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-fitmatchUITesting"]
         app.launchArguments += onboarding
             ? ["-fitmatchResetOnboarding"]
             : ["-FitMatch.hasCompletedOnboarding", "YES"]
+        if largerText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        }
         app.launch()
         return app
     }
@@ -79,6 +82,102 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
     }
 
     #if FITMATCH_QA
+    @MainActor
+    func testAndarComparisonShortcut() {
+        verifyShoppingShortcuts(largerText: false)
+    }
+
+    @MainActor
+    func testShoppingShortcutsWithLargerText() {
+        verifyShoppingShortcuts(largerText: true)
+    }
+
+    @MainActor
+    private func verifyShoppingShortcuts(largerText: Bool) {
+        let app = launch(largerText: largerText)
+        defer { app.terminate() }
+        let newTask = app.buttons["새 작업"]
+        XCTAssertTrue(newTask.waitForExistence(timeout: 25))
+        XCTAssertTrue(newTask.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        newTask.tap()
+        let compare = app.buttons["상품 비교"]
+        if !compare.waitForExistence(timeout: 5), newTask.isHittable { newTask.tap() }
+        XCTAssertTrue(compare.waitForExistence(timeout: 10))
+        compare.tap()
+        XCTAssertTrue(app.textFields["상품 URL을 붙여넣어 주세요"].waitForExistence(timeout: 6))
+        let row = app.scrollViews["compare.shop.shortcuts"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let first = app.buttons["compare.shop.musinsa"]
+        if !first.isHittable || row.frame.maxY > app.frame.maxY { app.swipeUp() }
+        XCTAssertTrue(first.isHittable)
+        let start = first.frame
+        capture(app, "Shopping shortcuts start")
+
+        let shops = [
+            ("musinsa", "무신사"), ("uniqlo", "유니클로"), ("zara", "ZARA"),
+            ("eightseconds", "에잇세컨즈"), ("andar", "안다르"), ("topten", "탑텐")
+        ]
+        for (id, title) in shops {
+            let button = app.buttons["compare.shop.\(id)"]
+            if !button.isHittable || button.frame.maxX > row.frame.maxX + 1 {
+                let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+                let to = row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            XCTAssertTrue(button.isHittable, title)
+            XCTAssertTrue(button.label.contains(title), title)
+            XCTAssertEqual(button.frame.midY, start.midY, accuracy: 2, title)
+            if id == "eightseconds" { capture(app, "Shopping shortcuts middle") }
+        }
+        let last = app.buttons["compare.shop.topten"]
+        if last.frame.maxX > row.frame.maxX + 1 { row.swipeLeft() }
+        XCTAssertLessThanOrEqual(last.frame.maxX, row.frame.maxX + 1)
+        capture(app, "Shopping shortcuts end")
+        for _ in 0..<3 {
+            row.swipeRight()
+            if first.isHittable && abs(first.frame.minX - start.minX) < 2 { break }
+        }
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(first.frame.minX, start.minX, accuracy: 2)
+    }
+
+    @MainActor
+    func testAndarLiveDiscovery() throws {
+        try verifyDiscovery(shop: "andar", productID: "9500")
+    }
+
+    @MainActor
+    func testTopTenLiveDiscovery() throws {
+        try verifyDiscovery(shop: "topten", productID: "MSG1JP1006BK")
+    }
+
+    @MainActor
+    private func verifyDiscovery(shop: String, productID: String) throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
+        let app = XCUIApplication()
+        app.launchArguments = ["-fitmatchUITesting", "-fitmatchLiveDiscovery",
+                               "-FitMatch.hasCompletedOnboarding", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 15))
+        app.buttons["추천"].tap()
+        let filter = app.buttons["discovery.shop." + shop]
+        XCTAssertTrue(app.buttons["discovery.shop.uniqlo"].waitForExistence(timeout: 8))
+        app.buttons["discovery.shop.uniqlo"].swipeLeft()
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        filter.tap()
+        let card = app.buttons["discovery.product." + productID]
+        let offer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label CONTAINS %@", "원"), object: card)
+        XCTAssertEqual(XCTWaiter.wait(for: [offer], timeout: 40), .completed)
+        capture(app, shop + " offer")
+        card.tap()
+        XCTAssertTrue(app.staticTexts["discovery.detail.title"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["discovery.detail.compare"].isHittable)
+        XCTAssertTrue(app.buttons["discovery.detail.shop"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["discovery.detail.inventory"].waitForExistence(timeout: 15))
+        capture(app, shop + " inventory")
+    }
+
     @MainActor
     func testEightSecondsLiveDiscovery() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
@@ -185,6 +284,84 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         XCTAssertTrue(heart.waitForExistence(timeout: 5))
         heart.tap()
         XCTAssertTrue(product.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testInterestPromptAcceptsOnTabEntry() {
+        verifyInterestPrompt(accept: true, largerText: false)
+    }
+
+    @MainActor
+    func testInterestPromptDeclinesWithoutChangingFeed() {
+        verifyInterestPrompt(accept: false, largerText: true)
+    }
+
+    @MainActor
+    private func verifyInterestPrompt(accept: Bool, largerText: Bool) {
+        let app = launch(largerText: largerText)
+        defer { app.terminate() }
+        let tab = app.buttons["추천"]
+        let prompt = app.alerts.firstMatch
+        let chosen = app.descendants(matching: .any)["qa.intent.chosen"].firstMatch
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "discovery.product."))
+        let shirt = "discovery.product.qa-fixture-shirt"
+        XCTAssertTrue(tab.waitForExistence(timeout: 20))
+        tab.tap()
+        let musinsa = app.buttons["discovery.shop.musinsa"]
+        XCTAssertTrue(musinsa.waitForExistence(timeout: 8))
+        XCTAssertFalse(prompt.exists)
+        musinsa.tap()
+        let heart = app.buttons["discovery.favorite.854337"]
+        XCTAssertTrue(heart.waitForExistence(timeout: 5))
+        let alreadySaved = heart.label.contains("관심 해제")
+        if !alreadySaved { heart.tap() }
+        app.buttons["discovery.product.854337"].tap()
+        let close = app.buttons["discovery.detail.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+
+        // This shop has no other shirt. Neither a tab tap here nor changing the filter may ask.
+        XCTAssertTrue(app.buttons["discovery.product.3210261"].waitForExistence(timeout: 5))
+        tab.tap()
+        XCTAssertFalse(prompt.exists)
+        app.buttons["discovery.shop.all"].tap()
+        XCTAssertTrue(app.buttons[shirt].waitForExistence(timeout: 5))
+        XCTAssertFalse(prompt.exists)
+        XCTAssertFalse(app.staticTexts["요즘 셔츠를 찾으세요?"].exists)
+        XCTAssertFalse(app.buttons["맞아요"].exists)
+        XCTAssertFalse(app.buttons["다른 옷 찾기"].exists)
+        let before = cards.allElementsBoundByIndex.map(\.identifier)
+        if accept { app.buttons["홈"].tap() }
+        tab.tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.staticTexts["요즘 셔츠에 관심이 있으신 것 같아요."].exists)
+        XCTAssertTrue(prompt.buttons["예"].isHittable)
+        XCTAssertTrue(prompt.buttons["아니요"].isHittable)
+        capture(app, accept ? "interest-question" : "interest-question-large")
+        prompt.buttons[accept ? "예" : "아니요"].tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+        if accept {
+            XCTAssertTrue(chosen.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["qa.intent.clear"].exists)
+            XCTAssertEqual(cards.firstMatch.identifier, shirt)
+            XCTAssertTrue(app.staticTexts["선택한 관심사 · 셔츠"].exists)
+            XCTAssertFalse(app.staticTexts["discovery.recent.anchor"].exists)
+        } else {
+            XCTAssertFalse(chosen.exists)
+            XCTAssertTrue(app.staticTexts["discovery.recent.anchor"].exists)
+            XCTAssertEqual(cards.allElementsBoundByIndex.map(\.identifier), before)
+        }
+        capture(app, accept ? "interest-accepted" : "interest-declined")
+        app.buttons["홈"].tap()
+        tab.tap()
+        XCTAssertTrue(app.buttons[shirt].waitForExistence(timeout: 5))
+        XCTAssertFalse(prompt.exists)
+        XCTAssertEqual(chosen.exists, accept)
+        if !alreadySaved {
+            app.buttons["discovery.favorites"].tap()
+            XCTAssertTrue(heart.waitForExistence(timeout: 5))
+            heart.tap()
+        }
     }
 
     @MainActor
@@ -308,7 +485,8 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         product.tap()
         let detail = app.navigationBars["비교 결과"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["부분 비교"].firstMatch.exists)
+        let partialComparison = app.buttons["치수 비교 기준, 치수 유사도 부분 비교"].firstMatch
+        XCTAssertTrue(partialComparison.waitForExistence(timeout: 5))
         app.buttons["관심 등록"].firstMatch.tap()
         XCTAssertTrue(app.buttons["관심 해제"].firstMatch.waitForExistence(timeout: 3))
         capture(app, "Favorite added in result")
@@ -332,7 +510,7 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         detail.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["관심상품"].waitForExistence(timeout: 5))
         XCTAssertTrue(gridCard.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["아직 직접 비교한 상품이 없어요."].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["이 조건에 맞는 기록이 없어요."].waitForExistence(timeout: 3))
         app.buttons["관심상품"].tap()
         app.buttons["전체 기록"].firstMatch.tap()
         XCTAssertTrue(gridCard.waitForExistence(timeout: 3))
@@ -383,7 +561,7 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         let app = launch()
         XCTAssertTrue(app.buttons["새 작업"].waitForExistence(timeout: 8))
         app.buttons["기록"].tap()
-        XCTAssertTrue(app.staticTexts["아직 직접 비교한 상품이 없어요."].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["아직 비교한 상품이 없어요."].waitForExistence(timeout: 3))
         app.buttons["추천"].tap()
         XCTAssertTrue(app.staticTexts["쇼핑몰별 둘러보기"].waitForExistence(timeout: 5))
         let item = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "discovery.product."))

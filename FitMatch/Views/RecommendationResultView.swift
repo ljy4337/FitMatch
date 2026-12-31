@@ -9,7 +9,9 @@ struct RecommendationResultView: View {
     #endif
     @EnvironmentObject private var tabBarVisibilityController: TabBarVisibilityController
     @Query private var closetItems: [UserFit]
+    @Environment(\.openPurchasedCloset) private var openPurchasedCloset
     let result: RecommendationHistory
+    private let initialComparisonSizeID: UUID?
     private let onShowComparisonList: (() -> Void)?
     private let onShowOtherClosetComparison: (() -> Void)?
     private let onReselectClassification: (() -> Void)?
@@ -40,7 +42,7 @@ struct RecommendationResultView: View {
     @State private var alternativePreparationGeneration = UUID()
     @State private var alternativeSizeErrorMessage: String?
     @ObservedObject private var favoriteStore = FavoriteProductStore.shared
-    @State private var isShowingClosetSavedToast = false
+    @State private var preparedInline: UUID?
     @State private var closetRegistrationPreparation:
         FitMatchResultClosetRegistrationPreparation?
     @State private var isPreparingClosetRegistration = false
@@ -51,12 +53,14 @@ struct RecommendationResultView: View {
         onShowComparisonList: (() -> Void)? = nil,
         onShowOtherClosetComparison: (() -> Void)? = nil,
         onReselectClassification: (() -> Void)? = nil,
-        onClearClassification: (() -> Void)? = nil
+        onClearClassification: (() -> Void)? = nil,
+        initialComparisonSizeID: UUID? = nil
     ) {
         let startedAt = ProcessInfo.processInfo.systemUptime
         let comparisonData = result.comparisonData
         self.diagnosticsStartedAt = DetailPerformanceDiagnostics.now()
         self.result = result
+        self.initialComparisonSizeID = initialComparisonSizeID
         self.onShowComparisonList = onShowComparisonList
         self.onShowOtherClosetComparison = onShowOtherClosetComparison
         self.onReselectClassification = onReselectClassification
@@ -78,7 +82,14 @@ struct RecommendationResultView: View {
     }
 
     #if DEBUG
-    var releaseSizeDecisionCard: some View { reportRecommendationCard }
+    var releaseSizeDecisionCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            reportProductCard
+            reportRecommendationCard
+            reportMeasurementCard
+            reportDecisionDetail
+        }
+    }
     var releaseSelectedSizeID: UUID? { selectedAlternativeSizeID }
     var releaseDisplayedServerSizeID: UUID? { displayedServerProductSizeID }
     var releaseAnalysisCount: Int { temporaryAnalysisCache.count }
@@ -99,6 +110,8 @@ struct RecommendationResultView: View {
                     reportProductCard
                         .id("resultTop")
                     reportRecommendationCard
+                    reportMeasurementCard
+                    reportDecisionDetail
                     if currentResult.comparisonMode == .actualMeasurements,
                        let rows = displayedCalculationSnapshot?.usedMeasurements,
                        let request = FitMatchAI.comparison(rows, decision: displayedSizeDecision) {
@@ -108,8 +121,6 @@ struct RecommendationResultView: View {
                     if currentResult.comparisonMode != .actualMeasurements {
                         standardSizeFallbackCard
                     }
-                    reportReferenceCard
-                    reportMeasurementCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -118,7 +129,9 @@ struct RecommendationResultView: View {
             .diagnosesScrollPerformance(screen: "recommendation_result")
             .scrollBounceBehavior(.basedOnSize, axes: .vertical)
             .background(Color(.systemBackground))
-            .navigationTitle(onShowComparisonList == nil ? "비교 결과" : "개별 비교 결과")
+            .navigationTitle("비교 결과")
+            .navigationBarTitleDisplayMode(.inline)
+            .task(id: currentResult.id) { await prepareInlineSizes() }
             .toolbar {
                 if let onShowComparisonList {
                     ToolbarItem(placement: .topBarLeading) {
@@ -136,27 +149,20 @@ struct RecommendationResultView: View {
                 resultBottomActionBar
             }
             .sheet(item: $closetRegistrationPreparation) { preparation in
+                let sourced = preparation.serverRegistrationContext != nil
                 AddComparedProductToClosetSheet(
                     product: preparation.product,
                     productDetailCategory: preparation.productDetailCategory,
-                    recommendedSize: preparation.preferredSize,
+                    recommendedSize: temporarySizeAnalysis == nil ? preparation.preferredSize : nil,
                     isParsedProductReadOnly: preparation.serverRegistrationContext != nil,
                     serverRegistrationContext: preparation.serverRegistrationContext,
                     startsAtRegistrationConfirmation: true,
-                    requiresExplicitSizeSelection: preparation.requiresExplicitSizeSelection,
-                    initialSizeSelectionMessage: preparation.initialSizeSelectionMessage
-                ) { _ in
-                    showClosetSavedToast()
-                }
-                .presentationDetents([.large])
+                    requiresExplicitSizeSelection: sourced || preparation.requiresExplicitSizeSelection,
+                    initialSizeSelectionMessage: preparation.initialSizeSelectionMessage,
+                    isPurchaseRegistration: sourced, onShowCloset: openPurchasedCloset
+                )
+                .presentationDetents(sourced ? [.fraction(0.66), .large] : [.large])
                 .presentationDragIndicator(.visible)
-            }
-            .overlay(alignment: .top) {
-                if isShowingClosetSavedToast {
-                    FitMatchSuccessToast(message: "보유한 옷으로 등록했어요.")
-                        .padding(.top, 18)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
             }
             .sheet(isPresented: $isShowingReliabilityInfo) {
                 reliabilityInfoSheet
@@ -183,7 +189,6 @@ struct RecommendationResultView: View {
                 NavigationStack {
                     CompareFlowSheet(initialHistoricalProduct: currentResult.product)
                 }
-                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
             .alert(
@@ -225,54 +230,28 @@ struct RecommendationResultView: View {
     }
 
     private var reportProductCard: some View {
-        CardView(radius: 20, padding: 12, shadowRadius: 10) {
-            HStack(alignment: .top, spacing: 14) {
-                reportProductImage
-                VStack(alignment: .leading, spacing: 8) {
-                    reportProductText
-                    Spacer(minLength: 0)
-                    Button(action: openShoppingMall) {
-                        Label("쇼핑몰에서 보기", systemImage: "arrow.up.right")
-                            .fitMatchActionText()
-                            .font(.subheadline.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 38)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.primary)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
-                    .disabled(currentResult.product.sourceURLString == nil)
-                    .opacity(currentResult.product.sourceURLString == nil ? 0.45 : 1)
+        VStack(spacing: 16) {
+            HStack(spacing: 12) {
+                ProductThumbnailView(
+                    imageURLString: currentResult.productImageURLStringForDisplay,
+                    category: currentResult.product.category,
+                    width: 68, height: 78, cornerRadius: 13,
+                    diagnosticContext: "recommendation_result_product"
+                )
+                reportProductText
+                Button {
+                    _ = favoriteStore.toggle(currentResult.product.sourceURLString)
+                } label: {
+                    Image(systemName: isFavorite ? "heart.fill" : "heart")
+                        .font(.headline)
+                        .foregroundStyle(isFavorite ? .red : .primary)
+                        .frame(width: 44, height: 44)
                 }
+                .buttonStyle(.plain)
+                .disabled(currentResult.product.sourceURLString == nil)
+                .accessibilityLabel(isFavorite ? "관심 해제" : "관심 등록")
             }
-        }
-    }
-
-    private var reportProductImage: some View {
-        ProductThumbnailView(
-            imageURLString: currentResult.productImageURLStringForDisplay,
-            category: currentResult.product.category,
-            width: 96,
-            height: 112,
-            cornerRadius: 16,
-            diagnosticContext: "recommendation_result_product"
-        )
-        .overlay(alignment: .topTrailing) {
-            Button {
-                _ = favoriteStore.toggle(currentResult.product.sourceURLString)
-            } label: {
-                Image(systemName: isFavorite ? "heart.fill" : "heart")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(isFavorite ? .red : .primary)
-                    .frame(width: 34, height: 34)
-                    .background(.regularMaterial, in: Circle())
-                    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
-            }
-            .buttonStyle(.plain)
-            .disabled(currentResult.product.sourceURLString == nil)
-            .accessibilityLabel(isFavorite ? "관심 해제" : "관심 등록")
-            .padding(7)
+            Divider()
         }
     }
 
@@ -283,9 +262,9 @@ struct RecommendationResultView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Text(currentResult.productNameForDisplay)
-                .font(.title3.weight(.black))
+                .font(.subheadline.bold())
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                .lineLimit(3)
                 .truncationMode(.tail)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,70 +272,96 @@ struct RecommendationResultView: View {
 
     private var reportRecommendationCard: some View {
         let decision = displayedSizeDecision
-        let size = temporarySizeAnalysis?.productSize.name.displaySizeName ?? recommendedSizeName
-        return CardView(radius: 20, padding: 16, shadowRadius: 4) {
-            VStack(alignment: .leading, spacing: 14) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 16) {
-                        resultMetric(temporarySizeAnalysis == nil ? decision.sizeTitle : "비교 사이즈", size)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
-                        resultMetric(decision.scoreTitle, decision.scoreText)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        resultMetric(temporarySizeAnalysis == nil ? decision.sizeTitle : "비교 사이즈", size)
-                        resultMetric(decision.scoreTitle, decision.scoreText)
-                    }
+        let size = displayedProductSize.name.displaySizeName
+        let rows = reportMeasurementPresentations.filter {
+            !$0.isSupplemental && $0.productValue > 0 && $0.referenceValue > 0 && $0.difference.isFinite
+        }
+        let main = rows.first { $0.kind == .chest || $0.kind == .waist } ?? rows.first
+        let length = rows.first { $0.kind == .totalLength && $0.kind != main?.kind }
+        let owned = currentResult.userFit
+        let sizes = availableProductSizes
+        return VStack(alignment: .leading, spacing: 10) {
+            if let main, decision.comparedCount > 0, currentResult.comparisonMode == .actualMeasurements {
+                Text(main.differenceSentence)
+                    .font(.title2.bold())
+                    .accessibilityIdentifier("fitGuide.difference")
+                Text("\(owned.brandName) \(owned.sizeName) 사이즈와 비교한 결과예요." +
+                    (length.map { " \($0.differenceSentence)." } ?? ""))
+                .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text("\(size) 사이즈 비교").font(.title2.bold())
+                Text(decision.explanation).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if !activeAlternativeAnalysisKeys.isEmpty, canOpenAlternativeSizeComparison {
+                FitMatchSizeStrip(
+                    sizes: sizes.map { .init(id: $0.id, label: $0.name.displaySizeName) },
+                    selected: displayedProductSize.id,
+                    unavailable: Set(sizes.filter { cachedAnalysis(for: $0) == nil }.map(\.id))
+                ) { id in
+                    guard !isAnalyzingAlternativeSize, !isPreparingAlternativeSizes else { return }
+                    selectAlternativeSize(id)
+                    analyzeSelectedAlternativeSize()
                 }
-                Divider()
-                HStack(spacing: 12) {
-                    Button { isShowingReliabilityInfo = true } label: {
-                        Label("비교 기준", systemImage: "info.circle")
-                    }
-                    .accessibilityLabel("치수 비교 기준")
-                    Spacer(minLength: 0)
-                    Button { isShowingMeasurementInfo = true } label: {
-                        Label("실측 \(reportMeasurementPresentations.count)개 보기", systemImage: "ruler")
-                    }
-                    .accessibilityLabel("비교 실측 항목")
-                }
-                .buttonStyle(.plain)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Text(decision.explanation)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("sizeDecisionExplanation")
+                .padding(.top, 5)
+            } else if canOpenAlternativeSizeComparison && !isPreparingAlternativeSizes {
                 Button { presentAlternativeSizeComparison() } label: {
                     Label("다른 사이즈 비교", systemImage: "arrow.left.arrow.right")
-                        .font(.subheadline.bold())
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
-                .disabled(!canOpenAlternativeSizeComparison)
-                .accessibilityHint("상품의 다른 사이즈를 임시로 비교합니다.")
-
-                if let temporarySizeAnalysis {
-                    Text("\(temporarySizeAnalysis.productSize.name.displaySizeName) 사이즈를 임시로 비교한 결과예요.")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 10)
     }
 
-    private func resultMetric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(value).font(.title2.bold()).monospacedDigit()
-                .fixedSize(horizontal: false, vertical: true)
+    // Only a retained, validated batch may populate the inline picker. A saved
+    // record without that batch keeps its explicit server recovery action.
+    private func prepareInlineSizes() async {
+        let id = currentResult.id
+        guard preparedInline != id, !isPreparingAlternativeSizes, !isShowingAlternativeSizeComparison,
+              VNextComparisonSessionStore.shared.analysis(for: id) != nil,
+              canOpenAlternativeSizeComparison else { return }
+        isPreparingAlternativeSizes = true
+        await prepareAlternativeSizeAnalyses()
+        guard currentResult.id == id, !Task.isCancelled else { return }
+        preparedInline = id
+        guard let initialComparisonSizeID, let size = availableProductSizes.first(where: {
+            exactProductSizeID(for: $0) == initialComparisonSizeID
+        }), size.id != displayedProductSize.id else { return }
+        selectAlternativeSize(size.id)
+        analyzeSelectedAlternativeSize()
+    }
+
+    private var reportDecisionDetail: some View {
+        let decision = displayedSizeDecision
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button { isShowingReliabilityInfo = true } label: {
+                    Label("\(decision.scoreTitle) \(decision.scoreText)", systemImage: "info.circle")
+                }
+                .accessibilityLabel("치수 비교 기준, \(decision.scoreTitle) \(decision.scoreText)")
+                Spacer(minLength: 4)
+                Button { isShowingMeasurementInfo = true } label: {
+                    Label("실측 전체 보기", systemImage: "ruler")
+                }
+                .accessibilityLabel("비교 실측 항목")
+            }
+            .frame(minHeight: 44)
+            .font(.subheadline.weight(.medium))
+            .buttonStyle(.plain)
+            if decision.comparedCount > 0 {
+                Text(decision.explanation).font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("sizeDecisionExplanation")
+            }
+            if temporarySizeAnalysis != nil {
+                Text("사이즈를 바꿔 봐도 저장한 비교 기록은 그대로예요.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
-        .accessibilityElement(children: .combine)
+        .padding(.bottom, 8)
     }
 
     private var reportMeasurementCard: some View {
@@ -368,95 +373,86 @@ struct RecommendationResultView: View {
             !supplementalKinds.contains($0.kind)
         }
 
-        return CardView(radius: 20, padding: 12, shadowRadius: 10) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline) {
-                    SectionHeader(
-                        title: currentResult.comparisonMode == .standardSizeFallback ? "기준표 비교 결과" : "실측 비교 결과",
-                        subtitle: nil
-                    )
-                    Spacer()
-                    if currentResult.comparisonMode != .standardSizeFallback {
-                        Text("(단위: cm)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary.opacity(0.7))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(currentResult.comparisonMode == .standardSizeFallback ? "기준표 비교 결과" : "내 옷과의 차이")
+                    .font(.headline)
+                Spacer()
+                if currentResult.comparisonMode != .standardSizeFallback {
+                    Text("단위 cm").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            reportReferenceCard
+            if currentResult.comparisonMode == .standardSizeFallback {
+                InfoRow(title: "가슴", value: displayedTrueToSizeRecommendation)
+            } else if measurements.isEmpty {
+                ContentUnavailableView(
+                    "비교 가능한 항목이 없어요",
+                    systemImage: "ruler",
+                    description: Text("측정값이나 측정 기준을 확인해 주세요.")
+                )
+            } else {
+                VStack(spacing: 4) {
+                    if displayedVerifiedConversionCount > 0 {
+                        Text("검증 환산 \(displayedVerifiedConversionCount)개")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 4) {
+                        Text("부위").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("내 옷").frame(maxWidth: .infinity)
+                        Text("\(currentResult.productBrandNameForDisplay) \(displayedProductSize.name.displaySizeName)")
+                            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                        Text("차이").frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    Divider()
+                    ForEach(measurements) { measurement in
+                        ReportMeasurementRow(
+                            kind: measurement.kind,
+                            title: measurement.title,
+                            productValue: measurement.productValue,
+                            referenceValue: measurement.referenceValue,
+                            difference: measurement.difference,
+                            inputMode: measurement.inputMode,
+                            isSupplemental: measurement.isSupplemental
+                        )
+                    }
+                    if measurements.contains(where: \.isSupplemental) {
+                        Text("추가로 확인한 치수는 참고값이며, 사이즈 순위와 점수에는 포함하지 않아요.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+            }
 
-                if currentResult.comparisonMode == .standardSizeFallback {
-                    InfoRow(title: "가슴", value: displayedTrueToSizeRecommendation)
-                } else if measurements.isEmpty {
-                    ContentUnavailableView(
-                        "비교 가능한 항목이 없어요",
-                        systemImage: "ruler",
-                        description: Text("측정값이나 측정 기준을 확인해 주세요.")
-                    )
-                } else {
-                    VStack(spacing: 4) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "ruler")
-                            Text("내 옷과의 차이")
-                            if displayedVerifiedConversionCount > 0 {
-                                Text("환산 \(displayedVerifiedConversionCount)개")
+            if !measurementExclusions.isEmpty {
+                Divider().padding(.vertical, 3)
+                DisclosureGroup("비교 기준 자세히") {
+                    VStack(alignment: .leading, spacing: 8) {
+                    ForEach(measurementExclusions, id: \.kind) { exclusion in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(exclusion.kind.title)
+                                    .font(.subheadline.weight(.semibold))
+                                Text(exclusion.reason.badgeTitle)
                                     .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.secondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
                                     .background(Color.secondary.opacity(0.12), in: Capsule())
                             }
-                            Spacer(minLength: 0)
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        ForEach(measurements) { measurement in
-                            ReportMeasurementRow(
-                                kind: measurement.kind,
-                                title: measurement.title,
-                                productValue: measurement.productValue,
-                                referenceValue: measurement.referenceValue,
-                                difference: measurement.difference,
-                                inputMode: measurement.inputMode,
-                                isSupplemental: measurement.isSupplemental
-                            )
-                        }
-                        if measurements.contains(where: \.isSupplemental) {
-                            Text("추가로 확인한 치수는 참고값이며, 사이즈 순위와 점수에는 포함하지 않아요.")
-                                .font(.caption2)
+                            Text(exclusion.reason.userMessage)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-
-                if !measurementExclusions.isEmpty {
-                    Divider().padding(.vertical, 3)
-                    DisclosureGroup("비교 기준 자세히") {
-                        VStack(alignment: .leading, spacing: 8) {
-                        ForEach(measurementExclusions, id: \.kind) { exclusion in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(exclusion.kind.title)
-                                        .font(.subheadline.weight(.semibold))
-                                    Text(exclusion.reason.badgeTitle)
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(Color.secondary.opacity(0.12), in: Capsule())
-                                }
-                                Text(exclusion.reason.userMessage)
-                                    .font(.caption)
+                            if let detail = exclusion.definitionDetail {
+                                Text(detail)
+                                    .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                if let detail = exclusion.definitionDetail {
-                                    Text(detail)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        }
+                    }
                     }
                 }
             }
@@ -1265,44 +1261,13 @@ struct RecommendationResultView: View {
                 }
             }
 
-            Button {
-                guard !isPreparingClosetRegistration else { return }
-                Task { @MainActor in
-                    await prepareClosetRegistration()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    if isPreparingClosetRegistration {
-                        ProgressView()
-                            .tint(Color(.systemBackground))
-                    }
-                    Label(
-                        isPreparingClosetRegistration ? "등록 정보 확인 중" : "보유한 옷으로 등록",
-                        systemImage: "plus"
-                    )
-                    .fitMatchActionText()
-                }
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(Color(.systemBackground))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .background(Color.primary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(isPreparingClosetRegistration)
+            FitMatchPurchaseActions(
+                shop: FitMatchProductURLOpeningAction.destination(for: currentResult.product) == nil ? nil : { openShoppingMall() },
+                preparing: isPreparingClosetRegistration,
+                purchase: { Task { @MainActor in await prepareClosetRegistration() } }
+            )
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 12)
-        .background(.regularMaterial)
-    }
-
-    private func showClosetSavedToast() {
-        withAnimation { isShowingClosetSavedToast = true }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.8))
-            withAnimation { isShowingClosetSavedToast = false }
-        }
+        .background(Color(.systemBackground))
     }
 
     @MainActor
@@ -1388,6 +1353,7 @@ struct RecommendationResultView: View {
         case .hem: return "밑단"
         case .footLength: return "발길이"
         case .underBust: return "밑가슴"
+        case .upperArmWidth: return kind.title
         }
     }
 
@@ -2379,71 +2345,25 @@ private struct ReportMeasurementRow: View {
     let isSupplemental: Bool
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                Text(inputModeBadgeTitle)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+        let valid = productValue > 0 && referenceValue > 0 && difference.isFinite
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.medium))
+                if isSupplemental || inputMode == .verifiedConversion || inputMode == nil {
+                    Text(inputModeBadgeTitle).font(.caption2).foregroundStyle(.secondary)
+                }
             }
-            .frame(width: 66, alignment: .leading)
-
-            valueColumn(title: "상품", value: productValue, color: .blue)
-            valueColumn(title: "내 옷", value: referenceValue, color: .primary)
-            Spacer(minLength: 0)
-            differenceColumn
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(referenceValue > 0 ? referenceValue.cm : "–").frame(maxWidth: .infinity)
+            Text(productValue > 0 ? productValue.cm : "–").frame(maxWidth: .infinity)
+            Text(valid ? (difference > 0 ? "+" : "") + difference.cm + "cm" : "비교 제외")
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private func valueColumn(title: String, value: Double, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(value > 0 ? String(format: "%.1f", value) : "정보 없음")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(color)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(minWidth: 54, alignment: .leading)
-    }
-
-    private var differenceColumn: some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            Text("차이")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(
-                productValue > 0 && referenceValue > 0
-                    ? MeasurementDifferenceReferenceText.text(
-                        kind: kind,
-                        difference: difference
-                    )
-                    : "비교 제외"
-            )
-                .font(.caption.weight(.black))
-                .foregroundStyle(productValue > 0 && referenceValue > 0 ? differenceSeverityColor : .secondary)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(minWidth: 112, alignment: .trailing)
-    }
-
-    private var differenceSeverityColor: Color {
-        switch abs(difference) {
-        case 5...: return .red
-        case 2..<5: return .orange
-        default: return .green
-        }
+        .font(.subheadline.bold()).monospacedDigit()
+        .frame(minHeight: 38)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(inputModeBadgeTitle)
+        Divider()
     }
 
     private var inputModeBadgeTitle: String {
@@ -2468,6 +2388,11 @@ private struct ReportMeasurementPresentation: Identifiable {
     let isSupplemental: Bool
 
     var id: MeasurementKind { kind }
+
+    var differenceSentence: String {
+        let detail = MeasurementDifferenceReferenceText.text(kind: kind, difference: difference)
+        return title + (title.guideHasFinalConsonant ? "이 " : "가 ") + detail.replacingOccurrences(of: "내 옷보다 ", with: "")
+    }
 }
 
 enum MeasurementDifferenceReferenceText {
@@ -2479,7 +2404,7 @@ enum MeasurementDifferenceReferenceText {
         let value = formattedCentimeters(abs(difference))
         let direction: String
         switch kind {
-        case .shoulder, .chest, .upperAbdomen, .upperWaist,
+        case .shoulder, .chest, .upperAbdomen, .upperWaist, .upperArmWidth,
              .waist, .hip, .thigh, .hem, .underBust:
             direction = difference > 0 ? "넓어요" : "좁아요"
         case .totalLength, .sleeveLength, .rise, .footLength:
@@ -2489,10 +2414,7 @@ enum MeasurementDifferenceReferenceText {
     }
 
     private static func formattedCentimeters(_ value: Double) -> String {
-        if value.rounded() == value {
-            return "\(Int(value))cm"
-        }
-        return "\(String(format: "%.1f", value))cm"
+        value.cm + "cm"
     }
 }
 
@@ -2699,7 +2621,7 @@ enum ResultReferenceComparisonAction {
                 targetObservation: targetObservation,
                 referenceRequest: usesExplicitUserAuthority
                     ? nil
-                    : reference.sourceProduct?.fitMatchDatabaseResolutionRequest(),
+                    : reference.sourceProduct?.fitMatchClosetReferenceRequest(),
                 referenceObservation: usesExplicitUserAuthority
                     ? nil
                     : reference.sourceProduct?.fitMatchProductObservationRequest()
@@ -2966,58 +2888,25 @@ struct ResultClosetReferenceCard: View {
     let onChangeCloset: () -> Void
 
     var body: some View {
-        CardView(radius: 20, padding: 12, shadowRadius: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    SectionHeader(title: "선택한 내 옷")
-                    Spacer(minLength: 8)
-                    Button(action: onChangeCloset) {
-                        Text("비교할 내 옷 변경")
-                            .fitMatchActionText()
-                    }
-                    .font(.subheadline.weight(.bold))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 38)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
-                    .fitMatchInlineAction()
-                    .accessibilityLabel("비교할 내 옷 변경")
-                    .accessibilityIdentifier("result.changeCloset")
-                    #if DEBUG
-                    .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .global)
-                    } action: { frame in
-                        buttonLayoutObserver?(frame)
-                    }
-                    #endif
-                }
-                HStack(spacing: 14) {
-                    ProductThumbnailView(
-                        imageURLString: imageURLString,
-                        category: category,
-                        width: 48,
-                        height: 54,
-                        cornerRadius: 12,
-                        diagnosticContext: "recommendation_result_reference"
-                    )
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(brandName)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(productName)
-                            .font(.headline.weight(.bold))
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("옵션 \(sizeName)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        HStack(spacing: 10) {
+            ProductThumbnailView(imageURLString: imageURLString, category: category,
+                width: 42, height: 48, cornerRadius: 10, diagnosticContext: "recommendation_result_reference")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(productName).font(.subheadline.bold())
+                Text("\(brandName) · \(sizeName)").font(.caption).foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onChangeCloset) {
+                Text("옷 변경").font(.subheadline.bold()).frame(minWidth: 60, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("비교할 내 옷 변경")
+            .accessibilityIdentifier("result.changeCloset")
+            #if DEBUG
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                buttonLayoutObserver?(frame)
+            }
+            #endif
         }
     }
 

@@ -3,6 +3,12 @@ import Foundation
 /// Reuses arithmetic only. Every final comparison still validates its fresh
 /// begin snapshot before consulting this cache. No permit or ownership is cached.
 final class VNextAuthorizedScoreCache {
+    #if targetEnvironment(simulator) && arch(x86_64)
+    // Teardown has no main-actor work. Avoid the crashing Intel simulator
+    // back-deployment thunk when the comparison sheet releases its model.
+    nonisolated deinit {}
+    #endif
+
     private struct Entry {
         let measurements: [VNextAuthorizedMeasurementDTO]
         let minimum: Int

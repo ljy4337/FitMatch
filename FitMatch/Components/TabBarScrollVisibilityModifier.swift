@@ -598,6 +598,12 @@ private struct IOS17ScrollViewObserver: UIViewRepresentable {
 
 @MainActor
 private final class RootChromeScrollCoordinator: ObservableObject {
+    #if targetEnvironment(simulator) && arch(x86_64)
+    // No UI work at teardown. Avoid the Intel simulator back-deployment
+    // crash when a dismissed sheet releases this coordinator.
+    nonisolated deinit {}
+    #endif
+
     #if DEBUG
     private let diagnosticTab: String
     private let diagnosticSource: String

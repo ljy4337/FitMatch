@@ -391,14 +391,14 @@ final class ReleaseAuthenticatedRun {
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
-    private func saveLedger() throws { try Self.write(ledger, to: ledgerURL) }
+    func saveLedger() throws { try Self.write(ledger, to: ledgerURL) }
     private func check(_ condition: Bool, _ code: String) throws {
         guard condition else { throw ReleaseAuthFailure.failed(code) }
     }
     private func passed(_ id: String, _ detail: String) {
         report.cases.append(.init(id: id, status: "PASS", detail: detail))
     }
-    private func live(_ label: String) async throws -> FitMatchSupabaseDomainClient {
+    func live(_ label: String) async throws -> FitMatchSupabaseDomainClient {
         guard let user = config.users[label], user.expiry > Date().timeIntervalSince1970 + 120 else {
             throw ReleaseAuthFailure.blocked("fresh_session_required_before_operation")
         }
@@ -471,7 +471,7 @@ final class ReleaseAuthenticatedRun {
         return .init(clientItemID: id, item: FitMatchClosetSyncCoordinator().payload(for: item),
             productID: nil, productSizeID: nil, override: nil)
     }
-    private func create(_ request: FitMatchUpsertClosetItemRequest) async throws -> FitMatchClosetItemRecord {
+    func create(_ request: FitMatchUpsertClosetItemRequest) async throws -> FitMatchClosetItemRecord {
         ledger.items.append(Item(clientID: request.clientItemID, serverID: nil,
             marker: request.item.fitMemo, productID: request.productID, variantID: request.productVariantID))
         let index = ledger.items.count - 1
@@ -816,7 +816,7 @@ final class ReleaseAuthenticatedRun {
         passed(currentCase, "Real deletion transaction, exact fresh read and unrelated Closet preservation")
     }
 
-    private func cleanup() async throws {
+    func cleanup() async throws {
         ledger.cleanup = "in_progress"; try saveLedger()
         let a = try await live("A")
         var unresolvedComparison = false

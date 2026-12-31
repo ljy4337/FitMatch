@@ -2,61 +2,36 @@ import SwiftUI
 import SwiftData
 
 struct StyleBriefingCard: View {
+    @Query private var closet: [UserFit]
+
     var body: some View {
+        let sections = FitMatchClosetGuide.sections(in: closet)
+        let useful = sections.lazy.map { FitMatchClosetGuide.finding(in: $0) }
+            .first { !$0.readings.isEmpty }
         NavigationLink {
             StyleProfileView(group: nil)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "chart.bar.xaxis")
-                    .frame(width: 38, height: 38)
-                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 11))
+                Image(systemName: "sparkles")
+                    .font(.title3.weight(.semibold))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("옷장 분석").font(.headline)
-                    Text("사이즈 비교에 활용할 옷을 확인해요.")
+                    Text(useful?.title ?? "잘 맞는 옷의 치수를 모아 보세요.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.caption.bold()).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
             .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .frame(minHeight: 44)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("qa.style.home")
-    }
-}
-
-private struct BrandSizeSummary: View {
-    let items: [UserFit]
-
-    var body: some View {
-        let groups = Self.counts(items)
-        if !groups.isEmpty {
-            Section("브랜드별 잘 맞는 사이즈") {
-                ForEach(groups.keys.sorted(), id: \.self) { key in
-                    if let sizes = groups[key] {
-                        let description = sizes.keys.sorted().map { "\($0) \(sizes[$0] ?? 0)벌" }.joined(separator: " · ")
-                        LabeledContent(key, value: description)
-                    }
-                }
-            }
-        }
-    }
-
-    static func counts(_ items: [UserFit]) -> [String: [String: Int]] {
-        var groups: [String: [String: Int]] = [:]
-        for item in items {
-            let brand = item.brandName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let size = item.sizeName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let group = item.comparisonGroup, !brand.isEmpty, !size.isEmpty else { continue }
-            groups[brand + " · " + group.displayName, default: [:]][size, default: 0] += 1
-        }
-        return groups
     }
 }
 
@@ -64,139 +39,342 @@ struct StyleProfileView: View {
     let group: FitMatchComparisonGroup?
     @EnvironmentObject private var session: FitMatchAuthSessionStore
     @EnvironmentObject private var model: FitMatchDiscoveryModel
+    @EnvironmentObject private var tabBarVisibilityController: TabBarVisibilityController
+    @Environment(\.startFitMatchComparison) private var startComparison
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Query private var closet: [UserFit]
+    #if FITMATCH_QA
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var records: [RecommendationHistory]
+    #endif
+    @ObservedObject private var sizeGuide = FitMatchRecentSizeGuide.shared
+    @State private var selectedKind: FitMatchClosetGuide.Kind?
     @State private var edit = false
+    @State private var comparison: ComparisonRoute?
 
-    var body: some View {
-        let active = closet.filter { $0.isActiveClosetItem && (group == nil || $0.comparisonGroup == group) }
-        let insight = model.sharedInput(owner: session.authenticatedUserID, closet: closet, history: records).snapshot
-        let good = active.filter { $0.wearFeedback.comfort == .good }
-        let fits = Dictionary(grouping: good.compactMap { $0.wearFeedback.fit }, by: { $0 })
-        let rated = active.filter { $0.wearFeedback.comfort != nil }.count
-        List {
-            if !active.isEmpty {
-                Section {
-                    ForEach(FitMatchComparisonGroup.allCases, id: \.self) { group in
-                        let inGroup = active.filter { $0.comparisonGroup == group }
-                        let ratedGood = inGroup.filter { $0.wearFeedback.comfort == .good }
-                        if !inGroup.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                LabeledContent(group.displayName, value: "\(inGroup.count)벌")
-                                    .font(.subheadline.weight(.semibold))
-                                if ratedGood.isEmpty {
-                                    Text("잘 맞는다고 기록한 옷이 아직 없어요.")
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                }
-                                ForEach(ratedGood) { item in
-                                    NavigationLink { ClosetItemDetailView(item: item) } label: {
-                                        evidenceRow(item)
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                    if active.allSatisfy({ $0.comparisonGroup == nil }) {
-                        Text("비교 그룹이 등록된 옷이 없어요.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("잘 맞는 옷과 등록 실측")
-                } footer: {
-                    Text("실측은 옷장에 저장된 값이에요. 새 옷과 비교할 때는 측정 기준이 맞는 항목을 사용해요.")
-                }
-            }
-            Section {
-                if !active.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        LabeledContent("착용감 평가", value: "\(rated)/\(active.count)벌")
-                            .font(.headline)
-                            .monospacedDigit()
-                        ProgressView(value: Double(rated), total: Double(active.count))
-                            .tint(.primary)
-                        Label("잘 맞아요 \(good.count)벌", systemImage: "checkmark.circle")
-                            .font(.subheadline)
-                    }
-                    .padding(.vertical, 6)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("착용감 평가 \(rated)/\(active.count)벌 · 잘 맞아요 \(good.count)벌")
-                    .accessibilityIdentifier("qa.style.count")
-                    Button { edit = true } label: {
-                        HStack {
-                            Label(rated < active.count ? "착용감 기록하기" : "착용감·핏 수정", systemImage: "pencil")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("qa.style.edit")
-                } else {
-                    Text("아직 등록한 옷이 없어요.").accessibilityIdentifier("qa.style.count")
-                }
-            } header: {
-                Text((group?.displayName ?? "전체 옷장") + " · \(active.count)벌")
-            }
-            #if FITMATCH_QA
-            if let owner = session.authenticatedUserID {
-                StyleConsentSection(owner: owner, input: insight.aggregate, analysis: model.shadow)
-                    .modifier(StyleAnalysisTask(owner: owner, input: insight.aggregate, analysis: model.shadow))
-            }
-            #endif
-            if group == nil, !insight.categories.isEmpty {
-                Section("보유 의류") {
-                    ForEach(insight.categories.keys.sorted { $0.rawValue < $1.rawValue }) { key in
-                        LabeledContent(key.rawValue, value: "\(insight.categories[key] ?? 0)벌")
-                    }
-                    if let type = insight.longTypes.sorted(by: {
-                        $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
-                    }).first, let label = FitMatchDiscovery.ShoppingTraits.typeLabels[type.key] {
-                        LabeledContent("보유한 \(label)", value: "\(type.value)벌")
-                    }
-                }
-            }
-            BrandSizeSummary(items: good)
-            if !fits.isEmpty {
-                Section("잘 맞는 옷의 실제 착용 핏") {
-                    ForEach(FitMatchWearFit.allCases, id: \.rawValue) { fit in
-                        if let values = fits[fit] { LabeledContent(fit.title, value: "\(values.count)벌") }
-                    }
-                }
-            }
-            Section("최근 관심사 · 전체") {
-                Text(insight.fact ?? "최근 살펴본 옷이 없어요.")
-                if insight.views > 0 { Text("살펴본 상품 \(insight.views)개 · 방문 \(insight.visits)회") }
-            }
-        }
-        .listSectionSpacing(16)
-        .contentMargins(.bottom, 112, for: .scrollContent)
-        .navigationTitle("옷장 분석").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .sheet(isPresented: $edit) { FitMatchClosetWearFeedbackSheet(items: rated < active.count ? active.filter { $0.wearFeedback.comfort == nil } : active) }
+    private struct ComparisonRoute: Identifiable {
+        let id = UUID()
+        let url: String?
     }
 
-    private func evidenceRow(_ item: UserFit) -> some View {
-        let source = MeasurementResolver.sourceDisplayRows(records: item.measurementRecords)
-        let snapshot = MeasurementResolver.snapshot(measurements: item.measurements, records: item.measurementRecords)
-        let registered = source.isEmpty
-            ? MeasurementKind.allCases.compactMap { kind in
-                snapshot.value(for: kind).map { snapshot.title(for: kind) + " " + $0.cmText }
+    var body: some View {
+        let active = closet.filter(\.isActiveClosetItem)
+        let sections = FitMatchClosetGuide.sections(in: active, group: group)
+        let selection = sections.first { $0.kind == selectedKind } ?? sections.first
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if let selection {
+                    if sections.count > 1 {
+                        kindPicker(sections, selected: selection.kind)
+                    }
+                    findingSection(selection, closet: active)
+                } else {
+                    empty
+                }
+                #if FITMATCH_QA
+                if let owner = session.authenticatedUserID {
+                    let input = model.sharedInput(owner: owner, closet: closet, history: records).snapshot.aggregate
+                    Divider().padding(.top, 4)
+                    StyleConsentSection(owner: owner, input: input, analysis: model.shadow)
+                        .modifier(StyleAnalysisTask(owner: owner, input: input, analysis: model.shadow))
+                }
+                #endif
             }
-            : source.map { $0.title + " " + $0.valueText }
-        return HStack(spacing: 10) {
-            ProductThumbnailView(imageURLString: item.imageURLStringForDisplay,
-                                 category: item.category, width: 38, height: 47, cornerRadius: 8)
+            .frame(maxWidth: 540, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .background(Color(.systemBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selection != nil { comparisonFooter }
+        }
+        .navigationTitle("옷장 분석")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .onAppear {
+            tabBarVisibilityController.hide(reason: .navigationDetail, source: "closet guide")
+        }
+        .onDisappear {
+            tabBarVisibilityController.release(reason: .navigationDetail, source: "closet guide")
+        }
+        .sheet(isPresented: $edit) {
+            if let selection {
+                let pending = selection.items.filter { $0.wearFeedback.comfort == nil }
+                FitMatchClosetWearFeedbackSheet(items: pending.isEmpty ? selection.items : pending)
+            }
+        }
+        .sheet(item: $comparison) { route in
+            NavigationStack {
+                CompareFlowSheet(initialURL: route.url)
+            }
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func kindPicker(_ sections: [FitMatchClosetGuide.Section],
+                            selected: FitMatchClosetGuide.Kind) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(sections) { section in
+                    let isSelected = section.kind == selected
+                    Button {
+                        selectedKind = section.kind
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(section.kind.title).font(.subheadline.weight(.semibold))
+                            Text("\(section.items.count)").font(.footnote).monospacedDigit()
+                        }
+                        .foregroundStyle(isSelected ? Color(.systemBackground) : .primary)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .background {
+                            Capsule().fill(isSelected ? Color.primary : Color(.secondarySystemBackground))
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(section.kind.title) \(section.items.count)벌")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("qa.closetGuide.kind.\(section.kind.type ?? section.kind.group?.rawValue ?? "unclassified")")
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func findingSection(_ selection: FitMatchClosetGuide.Section, closet: [UserFit]) -> some View {
+        let finding = FitMatchClosetGuide.finding(in: selection)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .leading),
+                            count: typeSize.isAccessibilitySize ? 1 : 2)
+        return Group {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(finding.title)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("qa.style.count")
+                Text(finding.explanation)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 4)
+
+            if !finding.readings.isEmpty {
+                measurementRange(finding.readings)
+            }
+
+            if !finding.evidence.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("잘 맞는다고 한 옷 \(finding.evidence.count)벌")
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                        ForEach(finding.evidence) { item in
+                            NavigationLink {
+                                ClosetItemDetailView(item: item)
+                            } label: {
+                                garment(item, compact: true)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("qa.closetGuide.evidence")
+                        }
+                    }
+                }
+            }
+
+            if let item = recentItem(for: selection.kind, closet: closet) {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("최근 본 \(selection.kind.title)")
+                    recentProduct(item, closet: closet)
+                }
+            }
+
+            if !finding.otherItems.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    if !finding.evidence.isEmpty { sectionTitle("다른 \(selection.kind.title)") }
+                    ForEach(finding.otherItems) { item in
+                        NavigationLink {
+                            ClosetItemDetailView(item: item)
+                        } label: {
+                            garment(item, compact: false)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Button {
+                edit = true
+            } label: {
+                Label(selection.items.contains(where: { $0.wearFeedback.comfort == nil })
+                      ? "착용감 기록하기" : "착용감·핏 수정", systemImage: "pencil")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("qa.style.edit")
+        }
+    }
+
+    private func measurementRange(_ readings: [FitMatchClosetGuide.Reading]) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 9))
+            : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
+            ForEach(readings) { reading in
+                let row = typeSize.isAccessibilitySize
+                    ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                    : AnyLayout(VStackLayout(spacing: 4))
+                row {
+                    Text(reading.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .leading : .center)
+                    Text(reading.centimeters)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .trailing : .center)
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(reading.code.comparisonDefinition ?? "")
+                if !typeSize.isAccessibilitySize, reading.id != readings.last?.id {
+                    Rectangle()
+                        .fill(Color(.separator))
+                        .frame(width: 1, height: 34)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityIdentifier("qa.closetGuide.measurements")
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func garment(_ item: UserFit, compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            ProductThumbnailView(imageURLString: item.imageURLStringForDisplay, category: item.category,
+                                 width: 46, height: 56, cornerRadius: 10)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.productName).font(.subheadline.weight(.semibold))
-                Text(item.sizeName.fitMatchKoreanSizeDisplayName)
-                    .font(.footnote).foregroundStyle(.secondary)
-                Text(registered.isEmpty ? "등록한 실측이 없어요." : registered.prefix(2).joined(separator: " · "))
-                    .font(.footnote).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                if compact {
+                    Text(item.brandName.isEmpty ? item.productName : item.brandName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(item.sizeName).font(.subheadline.weight(.semibold))
+                } else {
+                    Text(item.productName).font(.subheadline.weight(.semibold))
+                    Text([FitMatchClosetGuide.label(item), item.wearFeedback.comfort?.title ?? "착용감 미기록"]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(item.productName), \(FitMatchClosetGuide.label(item)), \(item.wearFeedback.comfort?.title ?? "착용감 미기록")")
+    }
+
+    private func recentItem(for kind: FitMatchClosetGuide.Kind, closet: [UserFit]) -> FitMatchDiscovery.Item? {
+        let owned = Set(closet.compactMap { item -> String? in
+            guard let source = item.sourceProduct?.sourceURLString,
+                  let url = URL(string: source), let shop = FitMatchDiscovery.Shop.retailer(for: url)
+            else { return nil }
+            return shop.familyID(of: url)
+        })
+        return model.recent(owner: session.authenticatedUserID).first { kind.matches($0) && !owned.contains($0.familyID) }
+    }
+
+    private func recentProduct(_ item: FitMatchDiscovery.Item, closet: [UserFit]) -> some View {
+        let note = sizeGuide.note(for: item, owner: session.authenticatedUserID, closet: closet)
+        return Button {
+            openComparison(item.url.absoluteString)
+        } label: {
+            HStack(spacing: 12) {
+                ProductThumbnailView(imageURLString: item.imageURL, category: item.category,
+                                     width: 60, height: 70, cornerRadius: 11)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.shop.title).font(.caption).foregroundStyle(.secondary)
+                    Text(item.name).font(.subheadline.weight(.semibold))
+                    Text(note?.summary ?? "내 옷과 사이즈 비교")
+                        .font(.footnote)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(12)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("qa.closetGuide.recent")
+    }
+
+    private var empty: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("등록된 옷이 없어요")
+                .font(.title2.bold())
+                .accessibilityIdentifier("qa.style.count")
+            Text("잘 맞는 옷을 등록하면 새 옷을 고를 때 치수를 참고할 수 있어요.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            NavigationLink { AddClosetItemView() } label: {
+                Label("내 옷장에 추가", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var comparisonFooter: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button {
+                openComparison(nil)
+            } label: {
+                Label("새 상품 사이즈 찾기", systemImage: "ruler")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 508, minHeight: 50)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 3)
+                    .foregroundStyle(Color(.systemBackground))
+                    .background(Color.primary, in: RoundedRectangle(cornerRadius: 16))
+                    .contentShape(RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("qa.closetGuide.findSize")
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground))
+    }
+
+    private func openComparison(_ url: String?) {
+        if let startComparison {
+            startComparison(url)
+        } else {
+            comparison = .init(url: url)
         }
     }
 }
@@ -215,17 +393,17 @@ struct StyleAnalysisTask: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: Key(owner: owner, input: input)) {
-                if phase == .active { await analysis.update(.status, owner: owner, input: input) }
+                if FitMatchClosetGuide.isEnabled && phase == .active { await analysis.update(.status, owner: owner, input: input) }
             }
             .onChange(of: phase) { _, phase in
-                if phase == .active {
+                if FitMatchClosetGuide.isEnabled && phase == .active {
                     Task { await analysis.update(.status, owner: owner, input: input, force: true) }
                 }
             }
     }
 }
 
-private struct StyleConsentSection: View {
+struct StyleConsentSection: View {
     let owner: UUID
     let input: ShoppingAggregate
     @ObservedObject var analysis: ShoppingShadow
@@ -246,7 +424,7 @@ private struct StyleConsentSection: View {
                         Task { await analysis.update(.status, owner: owner, input: input, force: true) }
                     }
                 }
-            } else {
+            } else if FitMatchClosetGuide.isEnabled {
                 Button { confirming = true } label: {
                     Label("AI 취향 분석 켜기", systemImage: "sparkles")
                         .font(.body.weight(.semibold))
@@ -275,42 +453,36 @@ struct ShoppingIntentCard: View {
     let insight: ShoppingInsight
     let analysis: ShoppingAggregate.Answer?
     let feed: FitMatchDiscovery.Feed
-    let choose: (ShoppingTarget?, ShoppingFeedback.Action) -> Void
+    let clear: () -> Void
     let open: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let feedback = insight.feedback {
                 Label(feedback.target.title, systemImage: "checkmark.circle.fill")
                     .font(.headline).accessibilityIdentifier("qa.intent.chosen")
-                if !(feed.recent + feed.taste).contains(where: { feedback.target.matches(.from($0.item)) }) {
+                if !feedback.target.hasMatch(in: feed) {
                     Text("현재 목록에 일치하는 상품이 없어 기존 순서로 보여드려요.")
                 }
                 Text("이 기기에서 \(feedback.expiresAt.formatted(.dateTime.month().day().hour().minute().locale(Locale(identifier: "ko_KR"))))까지 반영해요.")
                     .font(.footnote).foregroundStyle(.secondary)
                 IntentActions {
                     Button("찾는 옷 변경", action: open)
-                    Button("관심사 초기화") { choose(nil, .choose) }.accessibilityIdentifier("qa.intent.clear")
+                    Button("관심사 초기화", action: clear).accessibilityIdentifier("qa.intent.clear")
                 }
             } else if let analysis {
                 Label("FitMatch AI", systemImage: "sparkles").font(.headline)
                 Text(analysis.explanation).lineSpacing(3)
                 picker
-            } else if let topic = insight.question {
-                Text("요즘 \(topic.objectName) 찾으세요?").font(.headline)
-                IntentActions {
-                    Button("맞아요") { choose(topic, .confirm) }
-                    Button("다른 옷 찾기", action: open)
-                }
             } else {
-                if let fact = insight.fact { Text(fact) }
+                if insight.question == nil, let fact = insight.fact { Text(fact) }
                 picker
             }
         }
         .font(.subheadline)
         .padding(.horizontal, 14)
-        .padding(.vertical, insight.feedback == nil && analysis == nil && insight.question == nil && insight.fact == nil ? 3 : 12)
+        .padding(.vertical, insight.feedback == nil && analysis == nil && (insight.question != nil || insight.fact == nil) ? 3 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var picker: some View {
