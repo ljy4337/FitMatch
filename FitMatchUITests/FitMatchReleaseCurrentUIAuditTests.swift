@@ -485,7 +485,8 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         product.tap()
         let detail = app.navigationBars["비교 결과"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["부분 비교"].firstMatch.exists)
+        let partialComparison = app.buttons["치수 비교 기준, 치수 유사도 부분 비교"].firstMatch
+        XCTAssertTrue(partialComparison.waitForExistence(timeout: 5))
         app.buttons["관심 등록"].firstMatch.tap()
         XCTAssertTrue(app.buttons["관심 해제"].firstMatch.waitForExistence(timeout: 3))
         capture(app, "Favorite added in result")
