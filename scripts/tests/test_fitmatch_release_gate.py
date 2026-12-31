@@ -44,6 +44,14 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertFalse(module.protected_diff('', ' .hidesBottomTabBarOnScroll(tab: .recommend)\n+ unrelated()'))
         self.assertTrue(module.protected_diff('', ' .unchanged()\n- .tracksTabBarVisibilityOnScroll()'))
 
+    def test_allows_only_the_approved_intel_simulator_teardown(self):
+        base = module.COORDINATOR_DECLARATION + '    var hidden = false\n}\n'
+        approved = module.COORDINATOR_DECLARATION + module.APPROVED_SIMULATOR_TEARDOWN + '    var hidden = false\n}\n'
+        self.assertFalse(module.protected_diff(module.SCROLL_FILE, '', base, approved))
+        self.assertTrue(module.protected_diff(module.SCROLL_FILE, '', base, approved.replace('false', 'true')))
+        self.assertTrue(module.protected_diff(module.SCROLL_FILE, '', base, approved.replace(' && arch(x86_64)', '')))
+        self.assertTrue(module.protected_diff(module.SCROLL_FILE, '+ .hidesTopChromeOnScroll()', base, approved))
+
 
 if __name__ == '__main__':
     unittest.main()

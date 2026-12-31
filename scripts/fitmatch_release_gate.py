@@ -39,10 +39,28 @@ def overall(records):
     return 'PASS'
 
 
-def protected_diff(names, diff):
-    return ('FitMatch/Components/TabBarScrollVisibilityModifier.swift' in names
-            or any(line.startswith(('+', '-')) and any(name in line for name in SCROLL)
-                   for line in diff.splitlines()))
+SCROLL_FILE = 'FitMatch/Components/TabBarScrollVisibilityModifier.swift'
+APPROVED_SIMULATOR_TEARDOWN = (
+    '    #if targetEnvironment(simulator) && arch(x86_64)\n'
+    '    // No UI work at teardown. Avoid the Intel simulator back-deployment\n'
+    '    // crash when a dismissed sheet releases this coordinator.\n'
+    '    nonisolated deinit {}\n'
+    '    #endif\n\n'
+)
+COORDINATOR_DECLARATION = 'private final class RootChromeScrollCoordinator: ObservableObject {\n'
+
+
+def protected_diff(names, diff, baseline_file=None, candidate_file=None):
+    if any(line.startswith(('+', '-')) and any(name in line for name in SCROLL)
+           for line in diff.splitlines()):
+        return True
+    if SCROLL_FILE not in names:
+        return False
+    if baseline_file is None or candidate_file is None or baseline_file.count(COORDINATOR_DECLARATION) != 1:
+        return True
+    approved = baseline_file.replace(COORDINATOR_DECLARATION,
+                                     COORDINATOR_DECLARATION + APPROVED_SIMULATOR_TEARDOWN, 1)
+    return candidate_file != approved
 
 
 def write_summary(report, out):
@@ -88,9 +106,15 @@ def main():
         qa.item(report, 'gate.diff', 'PASS' if code == 0 else 'FAIL', error or 'main..HEAD diff check')
         nc, names, ne = qa.capture(['git', 'diff', '--name-only', 'main', 'HEAD'])
         dc, diff, de = qa.capture(['git', 'diff', 'main', 'HEAD', '--', 'FitMatch', 'FitMatchShareExtension'])
+        baseline_scroll = candidate_scroll = None
+        if not nc and SCROLL_FILE in names:
+            bc, baseline, _ = qa.capture(['git', 'show', 'main:' + SCROLL_FILE])
+            cc, candidate, _ = qa.capture(['git', 'show', 'HEAD:' + SCROLL_FILE])
+            if not bc and not cc:
+                baseline_scroll, candidate_scroll = baseline, candidate
         qa.item(report, 'gate.protected_scroll',
-                'FAIL' if nc or dc or protected_diff(names, diff) else 'PASS',
-                ne or de or 'Protected file and modifier call sites compared with main')
+                'FAIL' if nc or dc or protected_diff(names, diff, baseline_scroll, candidate_scroll) else 'PASS',
+                ne or de or 'Protected file and call sites compared with main; Intel simulator teardown approved')
         if any(r['status'] != 'PASS' for r in report['results']):
             return write_summary(report, out)
         for identity, cmd, log in (
