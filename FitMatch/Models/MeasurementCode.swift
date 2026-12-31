@@ -26,6 +26,12 @@ enum MeasurementCode: String, Codable, CaseIterable, Hashable {
     case thighWidthCrotchToOuter = "thigh_width_crotch_to_outer"
     case riseCrotchToWaistFront = "rise_crotch_to_waist_front"
     case riseCrotchToWaistBack = "rise_crotch_to_waist_back"
+    // The four official diagrams describe different bands. These identifiers
+    // must never collapse into a generic hem width or a body measurement.
+    case andarBraBandHookExcluded = "andar_bra_band_hook_excluded"
+    case andarBraBandClosed = "andar_bra_band_closed"
+    case andarBraBandCoverfit = "andar_bra_band_coverfit"
+    case andarBraBandOffshoulder = "andar_bra_band_offshoulder"
     case hemWidthEdgeToEdge = "hem_width_edge_to_edge"
     case pantsOutseamWaistToHem = "pants_outseam_waist_to_hem"
     case pantsInseamCrotchToHem = "pants_inseam_crotch_to_hem"
@@ -35,6 +41,13 @@ enum MeasurementCode: String, Codable, CaseIterable, Hashable {
     case upperArmWidthEdgeToEdge = "upper_arm_width_edge_to_edge"
     case unknown
     case legacyUnknown = "legacy_unknown"
+
+    nonisolated var isAndarBraBand: Bool {
+        switch self {
+        case .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder: true
+        default: false
+        }
+    }
 }
 
 /// The public vNext Closet/runtime vocabulary is intentionally distinct from
@@ -57,6 +70,8 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
     /// codes can still be retained as raw facts after hydration, but they are
     /// deliberately not assigned a local comparison/display meaning here.
     static let activeCodes: Set<String> = [
+        "andar_bra_band_hook_excluded", "andar_bra_band_closed",
+        "andar_bra_band_coverfit", "andar_bra_band_offshoulder",
         "back_length",
         "back_rise",
         "chest_circumference",
@@ -91,6 +106,10 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
         basisCode: String? = nil
     ) -> FitMatchCanonicalMeasurementProjection? {
         let code = canonicalCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let band = MeasurementCode(rawValue: code), band.isAndarBraBand {
+            guard basisCode == nil || basisCode == code else { return nil }
+            return projection(code, band, .hem)
+        }
         switch code {
         case "front_length_shoulder_to_hem":
             return projection(code, .bodyLengthFrontShoulderSeamToHem, .totalLength)
@@ -174,6 +193,8 @@ nonisolated enum FitMatchCanonicalMeasurementCode {
     /// transport boundary, never a reason to silently drop a positive value.
     static func canonicalCode(for localCode: MeasurementCode) -> String? {
         switch localCode {
+        case .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
+            return localCode.rawValue
         case .shoulderWidthSeamToSeam:
             return "shoulder_width"
         case .chestWidthPitToPit, .chestWidthUniqloBodyWidth:
@@ -298,7 +319,8 @@ extension MeasurementCode {
             return .thigh
         case .riseCrotchToWaistFront, .riseCrotchToWaistBack:
             return .rise
-        case .hemWidthEdgeToEdge:
+        case .hemWidthEdgeToEdge,
+             .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
             return .hem
         case .footLengthHeelToToe:
             return .footLength
@@ -336,6 +358,8 @@ extension MeasurementCode {
         case .thighWidthCrotchToOuter: return "밑위점부터 바깥선까지 허벅지 단면"
         case .riseCrotchToWaistFront: return "앞 밑위"
         case .riseCrotchToWaistBack: return "뒤 밑위"
+        case .andarBraBandHookExcluded: return "밑단둘레 (후크 제외)"
+        case .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder: return "밑단둘레"
         case .hemWidthEdgeToEdge: return "밑단 단면"
         case .pantsOutseamWaistToHem: return "허리부터 밑단까지 바깥쪽 총장"
         case .pantsInseamCrotchToHem: return "밑위부터 밑단까지 안쪽 길이"

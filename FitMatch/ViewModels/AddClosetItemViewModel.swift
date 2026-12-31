@@ -6,6 +6,8 @@ enum ClosetProductSourceOption: String, CaseIterable, Hashable, Identifiable {
     case musinsa
     case zara
     case eightSeconds = "eight_seconds"
+    case andar
+    case topTen = "topten"
     case manual
 
     var id: String { rawValue }
@@ -16,6 +18,8 @@ enum ClosetProductSourceOption: String, CaseIterable, Hashable, Identifiable {
         case .musinsa: return "무신사"
         case .zara: return "ZARA 공식몰"
         case .eightSeconds: return "에잇세컨즈"
+        case .andar: return "안다르"
+        case .topTen: return "탑텐"
         case .manual: return "직접 등록"
         }
     }
@@ -167,6 +171,10 @@ final class AddClosetItemViewModel: ObservableObject {
             return .zara
         case .officialStore where resolvedSourceName == "에잇세컨즈":
             return .eightSeconds
+        case .officialStore where resolvedSourceName == "탑텐":
+            return .topTen
+        case .officialStore where resolvedSourceName == "안다르":
+            return .andar
         case .manual:
             return .manual
         default:
@@ -184,7 +192,7 @@ final class AddClosetItemViewModel: ObservableObject {
             return [.uniqloSizeChart, .fitmatchMeasured]
         case .musinsa:
             return [.musinsaSizeChart, .fitmatchMeasured]
-        case .zara, .eightSeconds:
+        case .zara, .eightSeconds, .andar, .topTen:
             return [.fitmatchMeasured]
         case .manual, nil:
             return [.fitmatchMeasured]
@@ -206,7 +214,7 @@ final class AddClosetItemViewModel: ObservableObject {
         case .musinsa:
             sourceType = .marketplace
             sourceName = "무신사"
-            if brand == "유니클로" || brand == "에잇세컨즈" {
+            if brand == "유니클로" || brand == "에잇세컨즈" || brand == "안다르" || brand == "탑텐" {
                 brand = ""
             }
             usesCustomBrand = true
@@ -217,16 +225,16 @@ final class AddClosetItemViewModel: ObservableObject {
             brand = "ZARA"
             usesCustomBrand = false
             measurementEntrySource = .fitmatchMeasured
-        case .eightSeconds:
+        case .eightSeconds, .andar, .topTen:
             sourceType = .officialStore
-            sourceName = "에잇세컨즈"
-            brand = "에잇세컨즈"
+            sourceName = option.displayName
+            brand = option.displayName
             usesCustomBrand = false
             measurementEntrySource = .fitmatchMeasured
         case .manual:
             sourceType = .manual
             sourceName = "직접 입력"
-            if brand == "유니클로" || brand == "에잇세컨즈" {
+            if brand == "유니클로" || brand == "에잇세컨즈" || brand == "안다르" || brand == "탑텐" {
                 brand = ""
             }
             usesCustomBrand = true

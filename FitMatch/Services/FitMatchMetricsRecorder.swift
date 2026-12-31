@@ -5,11 +5,19 @@ enum FitMatchMetricProvider: String, Equatable {
     case uniqlo
     case zara
     case eightSeconds = "eight_seconds"
+    case andar
+    case topTen = "topten"
     case unsupported
 
     static func resolve(urlString: String) -> Self {
         guard let host = URL(string: urlString)?.host?.lowercased() else {
             return .unsupported
+        }
+        if let url = URL(string: urlString), FitMatchProductURLRouting.topTenProductID(url) != nil {
+            return .topTen
+        }
+        if let url = URL(string: urlString), FitMatchProductURLRouting.andarProductID(url) != nil {
+            return .andar
         }
         if let url = URL(string: urlString), FitMatchProductURLRouting.eightSecondsProductID(url) != nil {
             return .eightSeconds

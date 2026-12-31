@@ -277,6 +277,8 @@ struct MeasurementComparisonEngine {
                   let identity = Self.authorizedMeasurementIdentity(
                     for: metric.measurementCode
                   ),
+                  !identity.localCode.isAndarBraBand
+                    || (metric.basisCode == identity.localCode.rawValue && metric.unitCode.lowercased() == "cm"),
                   identity.kind != .upperArmWidth
                     || (metric.basisCode == "upper_arm_edge_to_edge" && metric.unitCode.lowercased() == "cm"),
                   metric.referenceValue.isFinite,
@@ -295,7 +297,7 @@ struct MeasurementComparisonEngine {
             comparedItems.append(MeasurementComparisonItem(
                 kind: identity.kind,
                 measurementCode: identity.localCode,
-                displayTitle: nil,
+                displayTitle: identity.localCode.isAndarBraBand ? identity.localCode.comparisonDefinition : nil,
                 productValue: metric.targetValue,
                 referenceValue: metric.referenceValue,
                 signedDifference: metric.difference,
@@ -554,7 +556,8 @@ struct MeasurementComparisonEngine {
         case .hipWidthAtWidest: return .hip
         case .thighWidthCrotchToOuter: return .thigh
         case .riseCrotchToWaistFront, .riseCrotchToWaistBack: return .rise
-        case .hemWidthEdgeToEdge: return .hem
+        case .hemWidthEdgeToEdge,
+             .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder: return .hem
         case .footLengthHeelToToe: return .footLength
         case .underBustWidthEdgeToEdge: return .underBust
         case .upperArmWidthEdgeToEdge: return .upperArmWidth
@@ -613,7 +616,8 @@ struct MeasurementComparisonEngine {
             return .thigh
         case .riseCrotchToWaistFront, .riseCrotchToWaistBack:
             return .rise
-        case .hemWidthEdgeToEdge:
+        case .hemWidthEdgeToEdge,
+             .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
             return .hem
         case .footLengthHeelToToe:
             return .footLength
@@ -844,7 +848,8 @@ struct MeasurementComparisonEngine {
         switch record.measurementCode {
         case .standardBodyChestCircumference,
              .chestCircumferenceGarment,
-             .waistCircumferenceGarment:
+             .waistCircumferenceGarment,
+             .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
             return .circumference
         case .chestWidthPitToPit,
              .chestWidthUniqloBodyWidth,

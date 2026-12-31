@@ -33,7 +33,10 @@ enum ParsedSizeValidator {
         size.measurementRecords.contains { measurement in
             let methodSource = measurement.methodSource.lowercased()
             return measurement.inputSource == .importedSizeChart
-                && (methodSource == "musinsa" || methodSource == "eight_seconds" || methodSource.hasPrefix("uniqlo"))
+                && (methodSource == "musinsa" || methodSource == "eight_seconds" || methodSource == "andar"
+                    || (measurement.measurementCode.isAndarBraBand && methodSource == measurement.measurementCode.rawValue)
+                    || methodSource == "topten" || methodSource == "topten_verified_diagram"
+                    || methodSource.hasPrefix("uniqlo"))
                 && measurement.semanticStatus == .mapped
                 && measurement.measurementCode != .unknown
                 && measurement.measurementCode != .legacyUnknown

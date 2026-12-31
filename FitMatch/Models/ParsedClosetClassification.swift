@@ -781,10 +781,12 @@ struct ParsedClosetClassification: Equatable {
         if containsAny(productName, ["레이어드", "layered"]) { return true }
 
         let garmentFamilies: [[String]] = [
-            ["티셔츠", "t-shirt", "tshirt", "탑 ", " 탑", "top "],
+            // A single "탑" followed by a space (e.g. a pad description)
+            // is still one garment family, even next to a pack count.
+            ["티셔츠", "t-shirt", "tshirt"],
             ["셔츠", "shirt"],
             ["블라우스", "blouse"],
-            ["탑", " top"],
+            ["탑", " top", "top "],
             ["나시", "민소매", "슬리브리스", "camisole", "cami", "bustier"],
             ["니트", "knit", "sweater"],
             ["가디건", "카디건", "cardigan"],

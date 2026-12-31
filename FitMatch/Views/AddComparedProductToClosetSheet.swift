@@ -13,6 +13,8 @@ struct RegistrationMeasurementRow: Identifiable, Equatable {
 struct AddComparedProductToClosetSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.fitMatchClosetSyncCoordinator) private var closetSync
     @EnvironmentObject private var authSession: FitMatchAuthSessionStore
     @Query(sort: \UserFit.createdAt, order: .reverse) private var cachedUserFits: [UserFit]
@@ -40,6 +42,8 @@ struct AddComparedProductToClosetSheet: View {
     /// exists in the fresh runtime.  This is presentation only: identity
     /// stays nil until the user makes a fresh exact choice.
     let initialSizeSelectionMessage: String?
+    let isPurchaseRegistration: Bool
+    let onShowCloset: (() -> Void)?
     var onSaved: ((UserFit) -> Void)?
 
     @State private var step: AddComparedProductStep
@@ -60,6 +64,7 @@ struct AddComparedProductToClosetSheet: View {
     @State private var selectedComparisonGroup: FitMatchComparisonGroup?
     @State private var didExplicitlyChangeComparisonGroup = false
     @State private var isSaving = false
+    @State private var isPurchaseInformationExpanded = false
     @State private var wearFeedback = FitMatchClosetWearFeedback()
     @State private var submissionAction = FitMatchComparedProductClosetSubmissionAction()
     @State private var pendingServerSubmission:
@@ -87,6 +92,8 @@ struct AddComparedProductToClosetSheet: View {
         prefersRepresentativeByDefault _: Bool = false,
         requiresExplicitSizeSelection: Bool = false,
         initialSizeSelectionMessage: String? = nil,
+        isPurchaseRegistration: Bool = false,
+        onShowCloset: (() -> Void)? = nil,
         onSaved: ((UserFit) -> Void)? = nil
     ) {
         self.product = product
@@ -94,10 +101,12 @@ struct AddComparedProductToClosetSheet: View {
         self.recommendedSize = recommendedSize
         self.preselectedCategory = preselectedCategory
         self.preselectedClassification = preselectedClassification
-        self.isParsedProductReadOnly = isParsedProductReadOnly
+        self.isParsedProductReadOnly = isParsedProductReadOnly || isPurchaseRegistration
         self.serverRegistrationContext = serverRegistrationContext
-        self.requiresExplicitSizeSelection = requiresExplicitSizeSelection
+        self.requiresExplicitSizeSelection = requiresExplicitSizeSelection || isPurchaseRegistration
         self.initialSizeSelectionMessage = initialSizeSelectionMessage
+        self.isPurchaseRegistration = isPurchaseRegistration
+        self.onShowCloset = onShowCloset
         self.onSaved = onSaved
         _step = State(initialValue: startsAtRegistrationConfirmation ? .confirm : (isParsedProductReadOnly ? .productInfo : .size))
         _brandName = State(initialValue: product.brand?.name ?? "")
@@ -205,7 +214,7 @@ struct AddComparedProductToClosetSheet: View {
             serverRegistrationContext: serverRegistrationContext
         )
         _selectedSizeID = State(initialValue: Self.initialSelectedSizeID(
-            recommendedSize: recommendedSize,
+            recommendedSize: isPurchaseRegistration ? nil : recommendedSize,
             productSizes: selectableProductSizes,
             allowsLabelFallback: serverRegistrationContext == nil
         ))
@@ -332,6 +341,19 @@ struct AddComparedProductToClosetSheet: View {
     }
 
     var body: some View {
+        Group {
+            if isPurchaseRegistration {
+                purchaseRegistration
+            } else {
+                standardRegistration
+            }
+        }
+        // Only an RPC currently in flight blocks dismissal. A completed,
+        // failed, or result-recheck state must always allow swipe-to-dismiss.
+        .interactiveDismissDisabled(isSaving)
+    }
+
+    private var standardRegistration: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -389,9 +411,6 @@ struct AddComparedProductToClosetSheet: View {
                 Text(alertMessage ?? "")
             }
         }
-        // Only an RPC currently in flight blocks dismissal. A completed,
-        // failed, or result-recheck state must always allow swipe-to-dismiss.
-        .interactiveDismissDisabled(isSaving)
     }
 
     private var sizeStep: some View {
@@ -846,6 +865,10 @@ struct AddComparedProductToClosetSheet: View {
     }
 
     private func validateBeforeSave() -> Bool {
+        if isPurchaseRegistration, serverRegistrationContext == nil {
+            alertMessage = purchaseContextUnavailableMessage
+            return false
+        }
         if isPreparingServerRegistration {
             alertMessage = serverRegistrationContext?.registrationBlockMessage
             return false
@@ -910,6 +933,11 @@ struct AddComparedProductToClosetSheet: View {
             // allocates a client_item_id or issues any RPC. The action checks
             // the same value after every await, so a late A response cannot
             // ever project into B's local cache.
+            guard closetSync != nil else {
+                alertMessage = "내 옷장에 연결할 수 없어요. 다시 시도해 주세요."
+                isSaving = false
+                return
+            }
             guard let submissionUserID = authSession.authenticatedUserID else {
                 alertMessage = "로그인 상태를 확인한 뒤 다시 시도해 주세요."
                 isSaving = false
@@ -1034,6 +1062,12 @@ struct AddComparedProductToClosetSheet: View {
         print("[AddComparedProductToClosetSheet] sourceCategoryDepth4: \(item.sourceCategoryDepth4 ?? "nil")")
         print("[AddComparedProductToClosetSheet] sourceCategoryPath: \(item.sourceCategoryPath ?? "nil")")
         #endif
+        if isPurchaseRegistration {
+            isSaving = false
+            alertMessage = nil
+            savedItemAwaitingAcknowledgement = item
+            return
+        }
         onSaved?(item)
         dismiss()
     }
@@ -1315,6 +1349,387 @@ struct AddComparedProductToClosetSheet: View {
     }
 }
 
+private extension AddComparedProductToClosetSheet {
+    var purchaseRegistration: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                purchaseHeading
+                if let savedItemAwaitingAcknowledgement {
+                    purchaseReceipt(savedItemAwaitingAcknowledgement)
+                } else {
+                    purchaseProductHeader
+                    purchaseSizeSelection
+                    purchaseMeasurements
+                    if selectedSize != nil, !isSelectedPurchaseSizeOwned {
+                        Divider()
+                        purchaseInformation
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+        }
+        .background(Color(.systemBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            purchaseFooter
+        }
+        .onAppear(perform: normalizeSelectedSize)
+        .onChange(of: serverRegistrationContext, initial: true) { _, context in
+            applyResolvedServerRegistrationContext(context)
+        }
+    }
+
+    var purchaseHeading: some View {
+        HStack(alignment: .center, spacing: 8) {
+            if savedItemAwaitingAcknowledgement == nil {
+                Text("구매한 사이즈를 골라 주세요")
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 0)
+            Button {
+                closePurchase(showCloset: false)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .frame(width: 32, height: 32)
+                    .background(Color(.secondarySystemBackground), in: Circle())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSaving)
+            .accessibilityLabel("닫기")
+        }
+    }
+
+    var purchaseProductHeader: some View {
+        HStack(spacing: 12) {
+            ProductThumbnailView(
+                imageURLString: product.imageURLStringForDisplay,
+                category: product.category,
+                width: 62,
+                height: 70,
+                cornerRadius: 14
+            )
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(product.brand?.name ?? product.sourceDisplayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(product.name)
+                    .font(.subheadline.weight(.semibold))
+                if let colorName = product.checkedColorName, !colorName.isEmpty {
+                    Text(colorName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    var ownedPurchaseSizeIDs: Set<UUID> {
+        let currentServerSizeIDs = Set(userFits.compactMap { $0.sourceProductSize?.id })
+        let mappings = serverRegistrationContext?.identitiesByDisplaySizeID ?? [:]
+        return Set(mappings.compactMap { displaySizeID, identity in
+            currentServerSizeIDs.contains(identity.productSizeID) ? displaySizeID : nil
+        })
+    }
+
+    var isSelectedPurchaseSizeOwned: Bool {
+        guard savedItemAwaitingAcknowledgement == nil,
+              submissionAction.recovery.mayEditInput,
+              let selectedSizeID else { return false }
+        return ownedPurchaseSizeIDs.contains(selectedSizeID)
+    }
+
+    var purchaseSizeSelection: some View {
+        let owned = ownedPurchaseSizeIDs
+        let wideLabels = availableSizes.contains { $0.name.fitMatchDisplaySizeName.count > 5 }
+        let columns = dynamicTypeSize.isAccessibilitySize || wideLabels ? 2 : 4
+
+        return Group {
+            if availableSizes.isEmpty {
+                Text(unavailableSizeMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                    ForEach(availableSizes) { size in
+                        purchaseSizeButton(size, alreadyOwned: owned.contains(size.id))
+                    }
+                }
+                .disabled(isSubmissionInputLocked)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("구매한 사이즈")
+            }
+        }
+    }
+
+    private var purchaseAccent: Color { colorScheme == .dark ? .white : .black }
+    private var purchaseOnAccent: Color { colorScheme == .dark ? .black : .white }
+
+    func purchaseSizeButton(_ size: ProductSize, alreadyOwned: Bool) -> some View {
+        let isSelected = selectedSizeID == size.id
+        let label = size.name.fitMatchDisplaySizeName
+        let note = alreadyOwned ? "등록됨" : (size.id == recommendedSize?.id ? "추천" : nil)
+
+        return Button {
+            selectedSizeID = size.id
+            isPurchaseInformationExpanded = !alreadyOwned && selectedComparisonGroup == nil
+            alertMessage = nil
+        } label: {
+            VStack(spacing: 3) {
+                HStack(spacing: 4) {
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    Text(label)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                }
+                if let note {
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(isSelected ? purchaseOnAccent : .secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .foregroundStyle(isSelected ? purchaseOnAccent : Color.primary)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: 65)
+            .background {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(isSelected ? purchaseAccent : Color(.systemBackground))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(isSelected ? Color.clear : Color(.separator).opacity(0.55))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("closet.purchaseSize.\(size.id.uuidString)")
+        .accessibilityLabel(label)
+        .accessibilityValue(note ?? "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    var purchaseMeasurements: some View {
+        if let selectedSize {
+            let rows = Self.registrationMeasurementRows(
+                for: selectedSize,
+                category: selectedCategory,
+                detailCategory: selectedDetailCategory,
+                gender: selectedGender
+            )
+            Text("\(selectedSize.name.fitMatchDisplaySizeName) 사이즈 실측")
+                .font(.subheadline.weight(.semibold))
+
+            if rows.isEmpty {
+                Text("이 사이즈의 실측 정보가 없어요.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                purchaseMeasurementGrid(rows)
+            }
+        } else {
+            Text("사이즈를 고르면 실측이 표시돼요.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    func purchaseMeasurementGrid(_ rows: [RegistrationMeasurementRow]) -> some View {
+        let columns = dynamicTypeSize.isAccessibilitySize ? 2 : min(rows.count, 4)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 12) {
+            ForEach(rows) { row in
+                VStack(spacing: 4) {
+                    Text(row.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(row.valueText)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(12)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityIdentifier("closet.purchaseMeasurements")
+    }
+
+    var purchaseInformation: some View {
+        DisclosureGroup(isExpanded: $isPurchaseInformationExpanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                closetCategorySelectionRows
+                FitMatchWearFeedbackFields(feedback: $wearFeedback)
+            }
+            .padding(.top, 10)
+            .disabled(isSubmissionInputLocked)
+        } label: {
+            HStack(spacing: 8) {
+                Text("등록 정보")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text([
+                    selectedComparisonGroup?.displayName ?? "비교 그룹 선택",
+                    wearFeedback.comfort?.title ?? "착용감 선택"
+                ].joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+            }
+            .frame(minHeight: 44)
+        }
+        .tint(.primary)
+    }
+
+    func purchaseReceipt(_ item: UserFit) -> some View {
+        VStack(spacing: 12) {
+            ProductThumbnailView(
+                imageURLString: item.imageURLStringForDisplay,
+                category: item.category,
+                width: 92,
+                height: 98,
+                cornerRadius: 18
+            )
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title2.weight(.semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .green)
+            }
+            .accessibilityHidden(true)
+            Text("\(item.sizeName.fitMatchDisplaySizeName) 사이즈를 내 옷장에 등록했어요")
+                .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("closet.purchaseSuccess")
+            Text(item.productName)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 20)
+    }
+
+    var purchaseContextUnavailableMessage: String {
+        "상품 저장 정보를 확인하지 못했어요. 결과 화면에서 상품을 다시 불러와 주세요."
+    }
+
+    var purchaseSubmissionMessage: String? {
+        if let alertMessage { return alertMessage }
+        if let initialSizeSelectionMessage, selectedSize == nil { return initialSizeSelectionMessage }
+        if savedItemAwaitingAcknowledgement != nil { return nil }
+        if serverRegistrationContext == nil || serverRegistrationContext?.classificationState == .unavailable {
+            return purchaseContextUnavailableMessage
+        }
+        if isSelectedPurchaseSizeOwned, let selectedSize {
+            return "\(selectedSize.name.fitMatchDisplaySizeName) 사이즈는 이미 내 옷장에 있어요."
+        }
+        if !submissionAction.recovery.mayEditInput { return nil }
+        return serverRegistrationContext?.registrationBlockMessage ?? selectedSizeRegistrationMessage
+    }
+
+    var purchaseCanSubmit: Bool {
+        guard selectedSize != nil, !isSaving, serverRegistrationContext != nil else { return false }
+        if !submissionAction.recovery.mayEditInput { return pendingServerSubmission != nil }
+        return serverRegistrationContext?.registrationBlockMessage == nil
+            && selectedSizeRegistrationMessage == nil
+    }
+
+    var purchaseSaveTitle: String {
+        if isSaving { return "등록 중…" }
+        if !submissionAction.recovery.mayEditInput { return "등록 결과 다시 확인" }
+        guard let selectedSize else { return "내 옷장에 등록" }
+        return "\(selectedSize.name.fitMatchDisplaySizeName) 사이즈를 내 옷장에 등록"
+    }
+
+    var purchaseFooter: some View {
+        VStack(spacing: 8) {
+            if let purchaseSubmissionMessage {
+                Text(purchaseSubmissionMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if savedItemAwaitingAcknowledgement != nil || isSelectedPurchaseSizeOwned {
+                purchaseAction(
+                    onShowCloset == nil ? "확인" : "내 옷장 보기",
+                    identifier: "closet.purchaseOpenCloset"
+                ) {
+                    closePurchase(showCloset: true)
+                }
+                if savedItemAwaitingAcknowledgement != nil, onShowCloset != nil {
+                    Button("결과로 돌아가기") { closePurchase(showCloset: false) }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 44)
+                }
+            } else {
+                purchaseAction(purchaseSaveTitle, identifier: "closet.confirmAction", enabled: purchaseCanSubmit) {
+                    guard purchaseCanSubmit else { return }
+                    alertMessage = nil
+                    if selectedComparisonGroup == nil {
+                        isPurchaseInformationExpanded = true
+                    }
+                    guard validateBeforeSave() else { return }
+                    isSaving = true
+                    Task { @MainActor in await saveSelectedSize() }
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(Color(.systemBackground))
+    }
+
+    func purchaseAction(
+        _ title: String,
+        identifier: String,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+                .foregroundStyle(enabled ? purchaseOnAccent : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(enabled ? purchaseAccent : Color(.secondarySystemBackground))
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier(identifier)
+    }
+
+    func closePurchase(showCloset: Bool) {
+        guard !isSaving else { return }
+        let item = savedItemAwaitingAcknowledgement
+        savedItemAwaitingAcknowledgement = nil
+        dismiss()
+        if let item { onSaved?(item) }
+        if showCloset { onShowCloset?() }
+    }
+}
+
 private extension String {
     var normalizedForClosetRegistration: String {
         trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1368,7 +1783,7 @@ private struct RegistrationTextField: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 14)
                 .frame(height: 50)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(Color.primary.opacity(0.055), lineWidth: 1)
@@ -1411,7 +1826,7 @@ private struct RegistrationMenuRow<Content: View>: View {
             .frame(maxWidth: .infinity)
             .frame(height: 56)
             .padding(.horizontal, 16)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 17, style: .continuous)
                     .stroke(Color.primary.opacity(0.055), lineWidth: 1)
@@ -1442,7 +1857,7 @@ private struct ReadOnlyRegistrationInfoRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Color.primary.opacity(0.055), lineWidth: 1)

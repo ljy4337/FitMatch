@@ -162,6 +162,12 @@ final class FitMatchTaxonomyProvider {
     }
 
     func sourcePlatformCode(sourceName: String, sourceURLString: String? = nil) -> String? {
+        if sourceName == TopTenParser.name || sourceURLString.flatMap(URL.init(string:)).flatMap(FitMatchProductURLRouting.topTenProductID) != nil {
+            return TopTenParser.source
+        }
+        if sourceName == AndarParser.name || sourceURLString.flatMap(URL.init(string:)).flatMap(FitMatchProductURLRouting.andarProductID) != nil {
+            return AndarParser.source
+        }
         let value = "\(sourceName) \(sourceURLString ?? "")".lowercased()
         if value.contains("musinsa") || value.contains("무신사") { return "musinsa" }
         if value.contains("uniqlo") || value.contains("유니클로") { return "uniqlo" }

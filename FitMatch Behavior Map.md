@@ -80,6 +80,14 @@ Compare start URL card / AddClosetMethodSheet → shared camera sheet (QR/EAN-13
 
 ### FLOW-PRODUCT-LOAD — 상품 링크 불러오기
 
+안다르 · 앱과 공유 확장은 `Shared/FitMatchProductURLRouting.swift`에서 한국 공식 상품 번호와 선택한 `item_code`를 보존한다. `AndarStorefront`가 같은 상품의 구매 옵션과 cm 실측표를 대조하고 `AndarParser`가 원본 행을 전달한다. 선택 링크는 해당 색상·기장에 한정한다. 일반 링크는 기장, 후크 타입, 별도 실측표가 있는 화이트를 구분하며 가격이나 재고를 추정하지 않는다. 동일 의류 묶음은 구성별 옵션이 일치할 때만 묶음 번호로 처리한다. 혼합 세트와 묶음 내 단일 옵션 지정을 거부한다.
+
+착용 대상은 공식 상품의 국가별사이즈표·분류와 `AndarCategories`의 공식 카테고리 목록을 대조한다. 충돌 시 미확인으로 둔다. 미확정 비교 그룹은 사용자가 고르고 기존 서버가 승인한다. 개발용 사전은 `supabase/sql/qa/20261229182000_andar_retailer_reference.sql`, 소매 구분은 `20261229184000_andar_sleeve_basis.sql`, 이너웨어의 명시적 가슴둘레는 `20261229194000_andar_innerwear_chest.sql`을 따른다. `FitMatchDiscoveryCatalog.andarOffer`는 명시한 구매 옵션만 조회한다.
+
+공식 분류가 사라진 안다르 상품은 `AndarStorefront`에서 분류 기록과 현재 구성·스타일 코드가 일치할 때만 착용 대상을 확인한다. 8794는 공식 구성품 9060의 단위·표 전체를 대조한다. 브라 밑단은 `AndarParser.braBandCode`가 도해·행·타입을 확인한 네 구조만 개발용 `20261229203200_andar_bra_bands.sql`의 같은 구조와 비교한다. 가슴둘레로 변환하지 않는다.
+
+탑텐 · 앱·공유 확장 `FitMatchProductURLRouting.topTenProductID` → `TopTenStorefront`의 굿웨어몰 한국 성인 상품·색상·공식 옵션과 cm 표 검증 → `TopTenParser` 원본 실측과 출처 → `FitMatchSupabaseProductResolver`의 색상별 상품 번호·옵션 SKU 관측. 추천은 `FitMatchDiscoveryCatalog.topTenOffer`가 재조회한다. 개발용 사전은 `20261229203100_topten_retailer_reference.sql`이다. [탑텐 검증](Docs/QA/FitMatch13/TopTen.md)을 참고한다.
+
 유니클로 · `UniqloURLResolver.selection`에서 공식 품번과 옵션을 대조한다. 색상이 없는 다색 상품은 단일 기본 기장과 전체 색상별 의류 실측이 확인될 때만 `UniqloSizeAPIParser.parseSharedChart`로 공통 표를 사용한다. 품번의 -000은 색상 선택 근거가 아니다. 에잇세컨즈 실측표는 해당 단일 표의 cm 헤더 아래 직접 표와 figure.table 안 표만 허용한다.
 
 에잇세컨즈 · 앱과 공유 확장은 `Shared/FitMatchProductURLRouting.swift`에서 SSF샵의 한국 에잇세컨즈 상품 상세 링크만 받는다. `EightSecondsStorefront` → `EightSecondsParser` → 기존 상품 관측·서버 판정으로 이어진다. GM 상품 번호, 색상별 SKU, 옵션 IT 번호와 실측표 열을 분리한다. 바지·카디건 분류와 실측 승인 기준은 `supabase/sql/qa/20261227100000_eight_seconds_retailer_reference.sql` 참고. 다른 SSF 브랜드와 태그 스캔은 추가하지 않았다.
@@ -136,9 +144,15 @@ Closet list deletion uses native trailing swipeActions like History. Both full s
 
 Deletion owner detail: `FitMatchClosetDeletionAction` → `FitMatchClosetSyncCoordinator.deleteServerFirst` → `FitMatchClosetDeletionTransaction`. Serializes with uploads: deletion waits for an active sync (100ms asynchronous checks, bounded at 300 waits), then acquires the same coordinator lock before any deletion work. Account-generation changes/cancellation stop waiting; a stalled sync returns explicit retry guidance. Validates account/exact receipt, journals ambiguous intent, then commits local deletion. Pending retry reconciles already-absent server rows and removes remaining local data before uploads. Missing deletion service never means success. Duplicate Closet client/server identities fail closed through `FitMatchVNextContractValidator.uniqueIdentityIndex`. Tests: `FitMatchClosetDeletionTransactionTests` and the no-Simulator contract script.
 
+QA 1.3 · 39번 실기 피드백. 서버와 로컬 삭제가 끝나면 해당 옷에 남아 있던 저장 실패와 재시도 차단 상태를 제거한다. 실패 대상이 다른 옷이면 배너를 유지한다. 목록 조회와 저장 확인 중 발생한 일반 오류를 삭제 성공으로 일괄 제거하지 않는다.
+
 ### FLOW-COMPARE — 상품 비교 전체
 
-2026-12-28 · QA 쇼핑 비서. CompareFlowSheet.loadPersonalSize → PersonalSizeService.recommend(v2, 에잇세컨즈 v4) → 검증된 개인화 스냅샷과 후보 실측 → FitMatchSizeAdvice.plan → FitMatchShoppingDecision.evaluate. 장단점이 다른 근소한 후보는 먼저 AI로 판단한다. 한 후보로 좁혀졌으면 바로 표시하고 설명만 보강한다. 실제 핏이나 옷에 따라 결과가 갈릴 때 FitMatchShoppingCard에서 한 번만 묻는다. 답변은 같은 계정·요청·상품·색상에서만 적용한다. 기존 직접 비교는 별도 버튼과 최신 서버 승인을 유지한다.
+1.3 · CompareFlowSheet.applyDecision → FitMatchSizeGuide → FitMatchSizeGuideView. 검증된 상품·보유 의류의 공통 실측은 첫 결과에 표시한다. FitMatchSizeStrip은 미리보기만 바꾼다. 사용자가 직접 표의 옷 또는 그 밖의 후보 한 벌을 선택해야 openComparisonDetail → FLOW-COMPARE-BEGIN이 실행된다. 종전의 별도 직접 비교 펼치기 버튼은 제거했다. 비교 가능한 옷이 없을 때는 서버의 기존 분기에서 FitMatchSourceSizePreview로 상품 원본 실측만 보여 준다. 사이즈를 눌러도 추천·기록·구매 선택을 만들지 않는다.
+
+2026-12-30 · QA 1.3(38) 이후. CompareFlowSheet.loadPersonalSize → PersonalSizeService.recommend → FitMatchSizeAdvice.plan → FitMatchShoppingDecision.candidates → 이번 비교 동의 → fitmatch-advice / size_decision_v1 → decoded → FitMatchSizeGuide. QA 개발 Edge v11은 OpenAI만 허용하며 현재 대상 안에서 사이즈 또는 구매 보류를 판단한다. 미동의·응답 실패 시 실측 계산을 사용한다. FitMatchRecentSizeGuide.recordVerdict와 FitMatchAIVerdictHistory가 현재 기기의 판단을 복원한다. 기존 서버 원본과 상세 비교 권한은 바꾸지 않는다. 이 경로의 Apple Intelligence 사용과 표시 후 재분석은 종료했다.
+
+이전 2026-12-28 · QA 쇼핑 비서. CompareFlowSheet.loadPersonalSize → PersonalSizeService.recommend(v2, 에잇세컨즈 v4) → 검증된 개인화 스냅샷과 후보 실측 → FitMatchSizeAdvice.plan → FitMatchShoppingDecision.evaluate. 장단점이 다른 근소한 후보는 먼저 AI로 판단한다. 한 후보로 좁혀졌으면 바로 표시하고 설명만 보강한다. 실제 핏이나 옷에 따라 결과가 갈릴 때 FitMatchShoppingCard에서 한 번만 묻는다. 답변은 같은 계정·요청·상품·색상에서만 적용한다. 기존 직접 비교는 별도 버튼과 최신 서버 승인을 유지한다.
 
 설정 → AI 진단 → 자동 추천에서 기기 모델, 공개 상품 분석, 실측 대체, 질문 전후와 구매 후 평가 반영을 구분한다. 보류 응답에서 추가한 제안과 사용자의 한 번 답변은 해당 화면에만 적용한다. 서버 기록은 기존 계약을 유지한다. 아래의 이전 QA 기록에서 보류 화면 정책만 이 항목으로 대체한다.
 
@@ -189,6 +203,8 @@ public.fitmatch_vnext_eligible_candidate_sizes → server eligible_candidate_siz
 
 ### FLOW-RESULT — 결과 표시·옷장 추가
 
+1.3 · RecommendationResultView는 동일 비교에서 허가된 사이즈들만 바로 전환한다. 배치가 없는 과거 기록은 명시적인 재조회 경로를 유지한다. 상품 실측과 내 옷의 차이는 상품에서 내 옷을 뺀 값이다. 구매 완료 → AddComparedProductToClosetSheet의 구매한 사이즈 직접 선택 → 기존 서버 등록과 수신 결과 반영 → 내 옷장 보기. 추천·미리보기 값은 저장 대상이 아니다.
+
 After validated actual-measurement scoring, user-initiated fitmatch-advice selects two approved differences for emphasis only. See Docs/Completion/AI.md.
 
 `SizeComparisonDecision` replays confirmed, scored rows through `MeasurementComparisonEngine.itemScore`. It distinguishes whole-garment scores, scoped item-count scores, single differences and unavailable evidence. Additional rows remain visible without rank weight. See `Docs/FitMatchMeasurementPolicy.md` (2026-12-23).
@@ -209,7 +225,11 @@ Sleeve exclusion diagnostics: `FitMatchVNextDTOs.VNextAuthorizedCandidateDTO` re
 
 ### FLOW-HISTORY — 비교 기록
 
-QA · RecommendationHistoryView → PersonalSizeHistoryView → fitmatch_personal_size_history_v2 → saved PersonalSizeCard. This owner-scoped snapshot list is independent of direct history below. The visibility migration applied in development exposes fitmatch_personal_size_hide_history_v1. The server identifies the owner, returns the exact hidden request ID and excludes that row from both history versions. After validating the receipt, Swift removes the row and refreshes the same owner’s Home preview. The stored snapshot remains available for request replay.
+2026-12-30 · 1.3(38) 이후 수정본. 기록 탭은 직접 비교와 내 사이즈 찾기 결과를 한 목록·격자에서 보여 준다. 상단 별도 버튼은 없다. 계정별 서버 이력은 fitmatch_personal_size_history_v2로 읽고 기존 fitmatch_personal_size_hide_history_v1로만 숨긴다. 서버가 추천으로 저장하지 않는 실측 가이드는 현재 로그인 동안만 최근 40건까지 임시 표시한다. 상세 비교 권한과 자동 옷 선택 규칙은 바꾸지 않는다.
+
+이전 1.3(38) 동작 · 기록 탭의 목록·격자에는 직접 비교 기록만 표시한다. RecommendationHistoryView의 ‘사이즈 추천 기록’ 버튼과 해당 화면으로의 진입을 제거했다. ‘내 사이즈 찾기’의 결과 생성, 기존 계정별 저장 데이터, fitmatch_personal_size_history_v2 및 fitmatch_personal_size_hide_history_v1 계약은 유지한다. QA 진단의 마지막 저장 결과 조회는 별도다.
+
+1.2 및 이전 QA 경로 · RecommendationHistoryView → PersonalSizeHistoryView → fitmatch_personal_size_history_v2 → saved PersonalSizeCard. This owner-scoped snapshot list is independent of direct history below. The visibility migration applied in development exposes fitmatch_personal_size_hide_history_v1. The server identifies the owner, returns the exact hidden request ID and excludes that row from both history versions. After validating the receipt, Swift removes the row and refreshes the same owner’s Home preview. The stored snapshot remains available for request replay.
 
 The History list and grid derive rows and categories directly from the current SwiftData query, including equal-count replacements. Detail lookup uses the selected comparison ID.
 
@@ -231,15 +251,19 @@ Home, History, Global Search and Result observe `FavoriteProductStore.shared`. U
 
 ### FLOW-DISCOVERY — 상품 추천
 
+1.3 · StyleBriefingCard / StyleProfileView → FitMatchClosetGuide. 같은 그룹·품목의 잘 맞았던 옷과 공통 측정 기준으로 다음에 볼 수치를 제시한다. 추천 목록·상세와 최근 상품의 요약은 FitMatchRecentSizeGuide의 현재 계정·옷장·상품 링크와 일치할 때만 쓴다. 새 상품 사이즈 찾기와 최근 상품은 MainTabView의 기존 비교 진입을 사용한다.
+
+1.3 · 하단 추천 탭 직접 선택 → `RecommendView`가 최근 활동의 `ShoppingInsight.question`과 현재 추천 후보를 확인한다. 적용 중인 관심사가 없고 같은 유형의 상품이 남아 있을 때만 팝업으로 묻는다. 예 → 기존 `FitMatchDiscoveryModel.choose`의 `.confirm`으로 7일간 추천에 반영한다. 아니요 → 추천 순서와 저장값을 유지하고 같은 계정의 현재 앱 세션에서 그 품목을 다시 묻지 않는다. 홈에서 이동하거나 필터를 바꿀 때는 묻지 않는다. 수동 선택·변경·초기화는 유지한다.
+
 QA28 · 추천 → 관심 등록 → FitMatchDiscoveryModel.bindSavedOffers / applyOffer → FitMatchOfferWatch. 추천 목록과 달리 관심 필터에서 품절·보유·열람 상품도 유지한다. 같은 계정·카탈로그 URL의 새 관측만 가격 기록과 앱 내 알림에 사용한다. 해제 또는 계정 삭제로 정리한다.
 
-QA28 · CompareFlowSheet의 현재 제안 → FitMatchPurchaseOutcome.record → 쇼핑몰 버튼 선택 → 기록에서 자발적 착용감 저장 → 다음 동일 상품과 옵션의 PersonalSizeCard.priorFit 및 설정의 QA 진단. 클릭은 구매로 집계하지 않는다. 과거 결과와 서버의 선정 사이즈는 수정하지 않는다.
+QA28 당시 경로 · CompareFlowSheet의 현재 제안 → FitMatchPurchaseOutcome.record → 쇼핑몰 버튼 선택 → 기록에서 자발적 착용감 저장 → 다음 동일 상품과 옵션의 PersonalSizeCard.priorFit 및 설정의 QA 진단. 클릭은 구매로 집계하지 않는다. 과거 결과와 서버의 선정 사이즈는 수정하지 않는다.
 
 에잇세컨즈 · `FitMatchDiscoveryCatalog.initial`의 팬츠와 카디건 16개는 `eightSecondsOffer`가 가격과 판매 옵션을 갱신한다. 최근 본 옷에는 추적용 쿼리를 제거한 공식 상품 주소만 남긴다.
 
 2026-12-27 · QA 통합 후보. 홈 추천 상품과 추천 탭은 같은 DiscoveryModel을 사용한다. 상품 상세 진입 시에만 열람 신호를 남긴다. 정가·할인과 재고는 판매처 조회 결과다. 관심·쇼핑몰 필터와 가격 정렬을 적용할 수 있다. QA 진단은 설정에서만 접근한다.
 
-기록 → 사이즈 추천 기록 → 당시 결과 → 구매 후 착용감. 구매 사이즈와 착용감을 직접 선택한 뒤에만 이 기기의 계정별 후기에 반영한다. 서버의 추천·직접 비교·내 옷장 실측은 변경하지 않는다. 추천과 기록 RPC는 두 빌드 모두 v2이며 운영 적용 전 별도 서버 검증이 필요하다.
+1.3에서는 기록 탭에서 과거 추천 상세나 구매 후 착용감 화면에 진입하지 않는다. 이전에 남긴 착용감과 옷장 항목의 착용감 편집은 유지한다. FLOW-HISTORY 참조.
 
 2026-12-28 · QA400 보완 작업본 · `CompareFlowSheet.loadPersonalSize` → `PersonalSizeStock` → `PersonalSizeCard`. 현재 결과에서만 상품·색상·사이즈·계정·요청과 관측 유효기간을 대조한다. 무신사 재고가 없으면 검증된 단일 옵션 표에서만 별도로 조회한다. 품절이면 가장 가까운 실측과 품절 사실을 함께 표시한다. 미확인이면 쇼핑몰 확인을 안내한다. 저장된 판정·기록과 직접 비교, AI 설명은 그대로 둔다.
 
@@ -249,6 +273,8 @@ QA28 · CompareFlowSheet의 현재 제안 → FitMatchPurchaseOutcome.record →
 
 
 **QA23 · 동의 기반 취향 분석** FitMatchStyleProfileView.StyleConsentSection → FitMatchShoppingShadow.ShoppingShadow.update → QA 동의 RPC와 fitmatch-advice shopping_intent_v1 → FitMatchDiscoveryModel.interpretation → 홈·쇼핑·진단. FitMatchPersonalizedDiscovery.personalizedRanking은 사용자의 선택이 없을 때만 조건부로 가산한다. PersonalSizeCard.purchaseBriefing은 서버 승인 수치와 AI의 검증된 부위만 결합한다. QA22의 개인화 전송 상시 중단은 계정별 기본 꺼짐으로 대체했다. [검증](Docs/Completion/QA23.md)
+
+**1.3(38) 이후** 옷장 분석 제공 보류. 홈, 내 옷장, QA 진단의 분석 진입과 취향 분석 요청을 중단한다. 기존 동의 상태 확인과 철회는 QA 진단의 쇼핑 추천에서 유지한다. 일반 상품 추천과 관심사 선택은 유지한다.
 
 **QA22 · 2026-12-24** QA에서 MainTabView → 공통 FitMatchDiscoveryModel.sharedInput → 홈 요약, 내 옷장 분석, 추천 관심사, 진단 순으로 연결된다. 최초 홈은 상품을 요청하지 않는다. 관심사 저장과 만료는 FitMatchDiscoveryRecentStore가 처리한다. 추천 → AI 진단에서 서버 v7의 제한 유형과 원래 순서·선택·상품 분류·관심사 해석을 비교한다. [검증 및 제한](Docs/Completion/QA22.md)
 

@@ -120,10 +120,9 @@ struct LinkClosetRegistrationView: View {
                     serverRegistrationContext: registrationServerContext,
                     startsAtRegistrationConfirmation: true,
                     prefersRepresentativeByDefault: prefersRepresentativeByDefault,
-                    requiresExplicitSizeSelection: preferredRecoveredSize == nil
-                ) { _ in
-                    shouldCompleteAfterSheetDismissal = true
-                }
+                    requiresExplicitSizeSelection: preferredRecoveredSize == nil,
+                    onSaved: { _ in shouldCompleteAfterSheetDismissal = true }
+                )
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }

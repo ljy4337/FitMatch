@@ -1,6 +1,26 @@
 import Foundation
-#if canImport(FoundationModels)
-import FoundationModels
+#if FITMATCH_QA
+import Supabase
+
+/// Versioned per account on this device. A changed disclosure or purpose
+/// needs a new policy version and a fresh choice.
+enum FitMatchSizeAIConsent {
+    static let disclosure = "옷 종류, 부위별 치수 차이와 비교 기준, 옷의 수와 착용감 집계를 OpenAI로 보내요. 계정 정보, 상품명, 옷의 원본 치수는 보내지 않아요."
+
+    private static func key(_ owner: UUID) -> String { "fitmatch.sizeAIConsent.v1.\(owner.uuidString)" }
+
+    static func choice(for owner: UUID, defaults: UserDefaults = .standard) -> Bool? {
+        defaults.object(forKey: key(owner)) as? Bool
+    }
+
+    static func save(_ allowed: Bool, for owner: UUID, defaults: UserDefaults = .standard) {
+        defaults.set(allowed, forKey: key(owner))
+    }
+
+    static func clear(for owner: UUID, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key(owner))
+    }
+}
 #endif
 
 /// Short-lived state. The choice and the one-tap answer can only refer to
@@ -9,15 +29,20 @@ struct FitMatchShoppingDecision {
     typealias Plan = FitMatchSizeAdvice.Plan
     typealias Pick = FitMatchSizeAdvice.Pick
     enum Origin: String {
-        case device = "Apple Intelligence · 기기 분석"
+        case openAI = "OpenAI · 사이즈 판단"
         case product = "외부 AI · 상품 특성 + 기기 실측 계산"
         case rules = "실측 계산"
     }
     let plan: Plan
     private(set) var action: FitMatchSizeAdvice.Action
     var origin = Origin.rules
+    private(set) var hold = false
+    private(set) var tryOn = false
     var modelResult = ""
     var event: UUID?
+    #if FITMATCH_QA
+    var sizeEvent: FitMatchAIDiagnostics.Event?
+    #endif
     private(set) var answered = false
     var pick: Pick? {
         guard case .suggest(let value) = action else { return nil }
@@ -47,7 +72,7 @@ struct FitMatchShoppingDecision {
             origin.rawValue, modelResult, "쇼핑 비서 정책 v1 · 옷장 \(plan.snapshot.garments.count)벌",
             "AI 미사용 시 \(verdict(plan.fallback))",
             options.isEmpty ? "" : "허용 후보 \(options)",
-            "현재 화면 \(verdict(action))\(detail)",
+            tryOn ? "현재 화면 시착 후보" : hold ? "현재 화면 구매 보류" : "현재 화면 \(verdict(action))\(detail)",
             pick.map { "근거 의류 \($0.items.count)벌 · " + $0.axes.map { "\($0.title) \($0.delta.cm)cm (가중치 \($0.weight.cm))" }.joined(separator: ", ") } ?? "",
             answered ? "이번 상품에서만 답변 1회 반영" : "",
             plan.usedFeedback ? "구매 후 착용감 반영" : ""
@@ -60,41 +85,97 @@ struct FitMatchShoppingDecision {
         modelResult = reason
     }
 
-    /// No names, free text, identifiers or user-provided labels enter a model.
-    /// Only the built-in device model receives these bounded comparisons.
-    static func prompt(_ plan: Plan) -> String {
-        let s = plan.snapshot
-        var lines = ["Garment group \(s.groupCode). A tops B outerwear C pants D skirts E dresses F innerwear G homewear."]
-        for (index, pick) in plan.options.prefix(8).enumerated() {
-            let good = pick.items.filter { $0.comfort == .good }.count
-            let fits = FitMatchWearFit.allCases.map { fit in
-                "\(fit.rawValue)=\(pick.items.filter { $0.fit == fit }.count)"
-            }
-            lines.append("Option \(index + 1), garments \(pick.items.count), good \(good), \(fits.joined(separator: " ")).")
-            for (i, axis) in pick.axes.prefix(8).enumerated() {
-                let observations = pick.items.compactMap { garment in
-                    garment.measurements.first { $0.sizeId == pick.id && $0.code == axis.code }?.owned
-                }
-                let near = observations.filter { abs($0 - axis.target) <= axis.step }.count
-                lines.append("\(i + 1) \(axis.code): gap \(axis.delta.cm)cm, weight \(axis.weight.cm), within step \(near), risk \(axis.risk)")
-            }
+    /// The order is part of the request. Only indices into this exact table
+    /// can be accepted. No labels, identifiers, URLs, raw sizes or free text.
+    struct Request: Encodable {
+        struct Axis: Encodable {
+            let code: String
+            let delta, step, weight: Double
+            let near: Int
         }
-        return lines.joined(separator: "\n")
+        struct Option: Encodable {
+            let axes: [Axis]
+            let count, good: Int
+        }
+        let action = "size_decision_v1"
+        let consent: Bool
+        let guidance: Bool?
+        let group: String
+        let options: [Option]
     }
 
-    static func validated(_ plan: Plan, option: Int, observation: Int) -> Self? {
-        guard (1...8).contains(option), (1...8).contains(observation),
+    static func candidates(_ original: Plan, stock: (UUID) -> FitMatchDiscovery.Stock) -> Plan? {
+        let snapshot = original.snapshot
+        guard !original.options.isEmpty, !original.usedFeedback, snapshot.status != .largeDifference,
+              (try? snapshot.validate(owner: snapshot.ownerId)) != nil else { return nil }
+        var plan = original
+        // A scored server selection is a receipt and a fallback. Rebuild all
+        // comparable options using exactly its approved cohort and axes.
+        if snapshot.status.offersSize {
+            guard let guide = FitMatchSizeGuide(snapshot, decision: Self(plan: original)),
+                  guide.choice.id == snapshot.selectedSizeId else { return nil }
+            plan.options = guide.table
+        }
+        plan.options.removeAll { row in
+            let status = stock(row.id)
+            return status == .soldOut || status == .stopped
+        }
+        guard (1...12).contains(plan.options.count), let first = plan.options.first,
+              (1...8).contains(first.axes.count), (1...1000).contains(first.items.count),
+              Set(plan.options.map(\.id)).count == plan.options.count,
+              plan.options.allSatisfy({ row in
+                  row.items.map(\.id) == first.items.map(\.id) &&
+                  row.axes.map(\.code) == first.axes.map(\.code) && row.axes.allSatisfy {
+                      abs($0.delta) <= 300 && $0.step > 0 && $0.step <= 100 && $0.weight > 0 && $0.weight <= 20
+                  }
+              }) else { return nil }
+        return plan
+    }
+
+    static func request(_ plan: Plan, consent: Bool, guidance: Bool? = nil) -> Request? {
+        guard consent, !plan.options.isEmpty else { return nil }
+        return Request(consent: consent, guidance: guidance, group: plan.snapshot.groupCode, options: plan.options.map { pick in
+            let axes = pick.axes.map { axis in
+                let near = pick.items.filter { item in
+                    item.measurements.contains {
+                        $0.sizeId == pick.id && $0.code == axis.code && abs($0.owned - axis.target) <= axis.step
+                    }
+                }.count
+                return Request.Axis(code: axis.code, delta: (axis.delta * 100).rounded() / 100,
+                                    step: axis.step, weight: axis.weight, near: near)
+            }
+            return Request.Option(axes: axes, count: pick.items.count,
+                                  good: pick.items.filter { $0.comfort == .good }.count)
+        })
+    }
+
+    static func validated(_ plan: Plan, option: Int, observation: Int, hold: Bool = false, tryOn: Bool = false) -> Self? {
+        guard !tryOn || hold else { return nil }
+        guard (1...12).contains(option), (1...8).contains(observation),
               plan.options.indices.contains(option - 1) else { return nil }
         var candidate = plan.options[option - 1]
         guard candidate.axes.indices.contains(observation - 1),
               plan.snapshot.sizes.contains(where: { $0.id == candidate.id && $0.label == candidate.size.label })
         else { return nil }
+        // A choice that loses on every measured axis cannot be justified
+        // by this payload. A hold can still point to that row for inspection.
+        if !hold, plan.options.contains(where: { other in
+            other.id != candidate.id && other.distance < candidate.distance &&
+            other.axes.map(\.code) == candidate.axes.map(\.code) &&
+            zip(other.axes, candidate.axes).allSatisfy { abs($0.delta) <= abs($1.delta) }
+        }) { return nil }
         let axis = candidate.axes[observation - 1]
         candidate.focus = axis.code
         var decision = Self(plan: plan)
         decision.action = .suggest(candidate)
-        decision.origin = .device
+        decision.hold = hold
+        decision.tryOn = tryOn
+        decision.origin = .openAI
         decision.modelResult = "후보 \(option) · 근거 \(observation) · \(axis.title)"
+        guard let guide = FitMatchSizeGuide(plan.snapshot, decision: decision) else { return nil }
+        if tryOn && guide.tryOnTradeoff(excluding: Set(guide.table.map(\.id)).subtracting(plan.options.map(\.id))) == nil {
+            decision.tryOn = false
+        }
         return decision
     }
 
@@ -112,66 +193,56 @@ struct FitMatchShoppingDecision {
         return nil
     }
 
-    #if canImport(FoundationModels)
-    @available(iOS 26.0, *)
-    @Generable
-    struct Choice {
-        @Guide(description: "One-based option number from the supplied table.", .range(1...8))
-        var option: Int
-        @Guide(description: "One-based observation number within that option.", .range(1...8))
-        var observation: Int
+    #if FITMATCH_QA
+    private struct Response: Decodable {
+        let action: String
+        let option, observation: Int
+        let hold: Bool
+        let tryOn: Bool?
+        let meta: FitMatchAIDiagnostics.Meta
+    }
+
+    static func decoded(_ data: Data, status: Int, plan: Plan, started: Date = .now) -> Self? {
+        guard status == 200, let result = try? PersonalSizeService.decode(Response.self, data: data),
+              result.action == "size_decision_v1", result.meta.outcome == "success",
+              result.meta.provider == "openai", result.meta.mock != true,
+              result.meta.cache == "none", result.meta.providerAttempted, result.meta.providerResponded,
+              let http = result.meta.upstreamHttp, (200...299).contains(http) else { return nil }
+        guard var decision = validated(plan, option: result.option, observation: result.observation, hold: result.hold, tryOn: result.tryOn == true)
+        else { return nil }
+        decision.sizeEvent = FitMatchAIDiagnostics.Event(
+            started: started, feature: .sizing, edgeStatus: status,
+            roundTrip: Int(max(0, Date().timeIntervalSince(started)) * 1000),
+            meta: result.meta, failure: nil, output: decision.modelResult,
+            applied: decision.tryOn ? "시착 후보" : (decision.hold ? "구매 보류" : "사이즈 선택 반영"))
+        return decision
+    }
+
+    @MainActor
+    static func evaluate(_ plan: Plan, consent: Bool) async -> Self {
+        let owner = plan.snapshot.ownerId
+        guard FitMatchAIDiagnostics.available, let client = FitMatchSupabaseClientProvider.shared,
+              let body = request(plan, consent: consent, guidance: true) else { return Self(plan: plan) }
+        return await bounded(plan) {
+            let start = Date()
+            do {
+                let session = try await client.auth.session
+                guard session.user.id == owner, !session.user.isAnonymous,
+                      FitMatchSizeAIConsent.choice(for: owner) == true else { return Self(plan: plan) }
+                try Task.checkCancellation()
+                let wire: (Data, Int) = try await client.functions.invoke("fitmatch-advice",
+                    options: FunctionInvokeOptions(body: body)) { data, response in (data, response.statusCode) }
+                try Task.checkCancellation()
+                if client.auth.currentUser?.id == owner,
+                   FitMatchSizeAIConsent.choice(for: owner) == true,
+                   let decision = decoded(wire.0, status: wire.1, plan: plan, started: start) {
+                    return decision
+                }
+            } catch { /* The original validated plan remains available. */ }
+            return Self(plan: plan, reason: "OpenAI 응답 확인 실패 · 실측 계산")
+        }
     }
     #endif
-
-    static func evaluate(_ plan: Plan, publicRows: [FitMatchAI.Row]) async -> Self {
-        guard !plan.options.isEmpty, plan.options.count <= 8,
-              plan.options.allSatisfy({ !$0.axes.isEmpty }) else {
-            return Self(plan: plan, reason: "추가 AI 판단 없이 검증된 조건 적용")
-        }
-        return await bounded(plan) {
-            #if canImport(FoundationModels)
-            if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
-                let session = LanguageModelSession(instructions: """
-                    Act as a clothing shopping assistant. Choose one listed option that best fits the actual wardrobe.
-                    Gaps are candidate minus wardrobe in cm. Prefer agreement across garments, then minimize risks
-                    and high-weight gaps, especially restricted waist/hip for trousers and chest for outerwear.
-                    A missing rating is unknown. Oversized fit can be intentional. Do not invent body measurements.
-                    Pick the most important risk or differentiating observation within the chosen option.
-                    """)
-                do {
-                    let response = try await session.respond(to: Prompt(prompt(plan)), generating: Choice.self,
-                        options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 64))
-                    if let pick = validated(plan, option: response.content.option, observation: response.content.observation) {
-                        return pick
-                    }
-                    return Self(plan: plan, reason: "기기 AI가 범위 밖의 번호를 반환해 실측으로 대체")
-                } catch {
-                    return Self(plan: plan, reason: "기기 AI 응답 실패 · 실측으로 대체")
-                }
-            }
-            #endif
-            // Same public product-only contract as the previous QA build.
-            // No wardrobe, prior purchases, option scores or answers leave the device.
-            guard !publicRows.isEmpty, !Task.isCancelled else {
-                return Self(plan: plan, reason: "기기 AI 및 공개 상품 분석 미사용")
-            }
-            do {
-                #if FITMATCH_QA
-                guard FitMatchAIDiagnostics.available else { return Self(plan: plan) }
-                let r = try await FitMatchAIDiagnostics.shared.call(.garment, owner: plan.snapshot.ownerId,
-                                                                  rows: publicRows, request: plan.snapshot.requestId)
-                if r.event.verifiedAI, let context = r.context,
-                   let result = publicFocus(context, plan: plan, event: r.event.id) { return result }
-                #else
-                let context = try await FitMatchAI.garmentContext(rows: publicRows, owner: plan.snapshot.ownerId)
-                if let result = publicFocus(context, plan: plan, event: nil) { return result }
-                #endif
-                return Self(plan: plan, reason: "상품 분석과 일치하는 근거 없음 · 실측으로 대체")
-            } catch {
-                return Self(plan: plan, reason: "상품 분석 실패 · 실측으로 대체")
-            }
-        }
-    }
 
     /// The underlying provider may ignore cancellation. A late result must
     /// never replace a question, change a visible size or delay direct comparison.

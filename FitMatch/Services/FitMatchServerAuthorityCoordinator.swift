@@ -2400,7 +2400,8 @@ actor FitMatchServerAuthorityCoordinator {
                   ) else {
                 return nil
             }
-            if request.source == EightSecondsParser.source {
+            if request.source == EightSecondsParser.source
+                || request.source == AndarParser.source || request.source == TopTenParser.source {
                 guard let variantID = reference.variantID, let sizeID = reference.productSizeID,
                       let variants = authority.runtime.vnext?.variants.filter({ $0.id == variantID }),
                       variants.count == 1,

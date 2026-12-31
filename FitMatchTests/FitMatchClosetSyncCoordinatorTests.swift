@@ -256,6 +256,46 @@ struct FitMatchClosetSyncCoordinatorTests {
         #expect(coordinator.failure == nil)
     }
 
+    @Test func confirmedDeletionClearsOnlyItsOwnSaveFailure() async throws {
+        let container = try inMemoryContainer()
+        let context = ModelContext(container)
+        let user = UUID()
+        let first = localReferenceItem(id: UUID(), isReference: false)
+        let second = localReferenceItem(id: UUID(), isReference: false)
+        let remote = ClosetSyncRemoteStub(
+            items: [manualRemoteRecord(clientItemID: first.id), manualRemoteRecord(clientItemID: second.id)],
+            persistsManualUpdates: true, allowsDeletion: true, updateRejectionCount: 2
+        )
+        let defaultsName = "FitMatchClosetSyncCoordinatorTests.DeleteAfterEdit.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let coordinator = FitMatchClosetSyncCoordinator(remote: remote, defaults: defaults)
+        _ = try coordinator.prepareLocalCache(for: user, modelContext: context)
+        for item in [first, second] {
+            context.insert(item)
+            item.fitMemo = "저장할 변경사항"
+        }
+        try context.save()
+        await coordinator.synchronize(userID: user, modelContext: context)
+        #expect(coordinator.failure == .save)
+        #expect(await remote.updateCallCount() == 2)
+
+        let failed = await FitMatchClosetDeletionAction.delete(item: first, histories: [],
+            in: context, comparisonSync: nil, closetSync: coordinator)
+        #expect(failed == .deleted)
+        #expect(coordinator.failure == .save)
+        #expect(coordinator.rejectionReason?.contains("다른 옷") == true)
+        #expect(try context.fetch(FetchDescriptor<UserFit>()).map(\.id) == [second.id])
+
+        let last = await FitMatchClosetDeletionAction.delete(item: second, histories: [],
+            in: context, comparisonSync: nil, closetSync: coordinator)
+        #expect(last == .deleted)
+        #expect(coordinator.failure == nil)
+        #expect(coordinator.state == .synced)
+        #expect(try context.fetchCount(FetchDescriptor<UserFit>()) == 0)
+        #expect(await remote.updateCallCount() == 2)
+    }
+
     @Test func failedListDoesNotRollBackUnsavedLocalInput() async throws {
         let container = try inMemoryContainer()
         let context = ModelContext(container)
@@ -2735,6 +2775,7 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
     private var upsertRequest: FitMatchUpsertClosetItemRequest?
     private let persistsManualUpserts: Bool
     private let persistsManualUpdates: Bool
+    private let allowsDeletion: Bool
     private var manualWriteCount = 0
     private var manualRejectionCount: Int
     private var updateRejectionCount: Int
@@ -2762,6 +2803,7 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
         listFailureCount: Int = 0,
         persistsManualUpserts: Bool = false,
         persistsManualUpdates: Bool = false,
+        allowsDeletion: Bool = false,
         manualRejectionCount: Int = 0,
         updateRejectionCount: Int = 0,
         localPayloadError: Bool = false
@@ -2769,6 +2811,7 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
         currentItems = items
         self.persistsManualUpserts = persistsManualUpserts
         self.persistsManualUpdates = persistsManualUpdates
+        self.allowsDeletion = allowsDeletion
         self.manualRejectionCount = manualRejectionCount
         self.updateRejectionCount = updateRejectionCount
         self.localPayloadError = localPayloadError
@@ -2980,7 +3023,10 @@ private actor ClosetSyncRemoteStub: FitMatchClosetRemoteServicing {
 
     func deleteClosetItem(closetItemID: UUID) async throws
         -> FitMatchDeleteClosetItemResponse {
-        throw ClosetSyncRemoteStubError.unsupported
+        guard allowsDeletion, currentItems.contains(where: { $0.closetItemID == closetItemID })
+        else { throw ClosetSyncRemoteStubError.unsupported }
+        currentItems.removeAll { $0.closetItemID == closetItemID }
+        return .init(closetItemID: closetItemID, deletedAt: "2026-12-31T00:00:00.000Z")
     }
 }
 

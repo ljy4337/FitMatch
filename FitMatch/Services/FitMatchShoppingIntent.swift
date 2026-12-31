@@ -26,6 +26,9 @@ struct ShoppingTarget: Codable, Hashable {
         return title + ((n - 0xAC00) % 28 == 0 ? "를" : "을")
     }
     var bonus: Double { type == nil ? ShoppingPolicy.groupBonus : ShoppingPolicy.typeBonus }
+    func hasMatch(in feed: FitMatchDiscovery.Feed) -> Bool {
+        (feed.recent + feed.taste).contains { matches(.from($0.item)) }
+    }
     func matches(_ traits: FitMatchDiscovery.ShoppingTraits) -> Bool {
         valid && category == traits.category && (type == nil || type == traits.garmentType)
     }

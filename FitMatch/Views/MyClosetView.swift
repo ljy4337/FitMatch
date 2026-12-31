@@ -161,17 +161,20 @@ struct MyClosetView: View {
             HStack {
                 Text("내 옷장").font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
-                NavigationLink {
-                    StyleProfileView(group: nil)
-                } label: {
-                    Label("옷장 분석 보러가기", systemImage: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .labelStyle(.titleOnly)
-                        .frame(minHeight: 44)
+                if FitMatchClosetGuide.isEnabled {
+                    NavigationLink {
+                        StyleProfileView(group: nil)
+                    } label: {
+                        Text("옷장 분석")
+                            .font(.footnote.weight(.semibold))
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("qa.style.closet")
+                } else {
+                    Spacer()
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("qa.style.closet")
             }
             .padding(.horizontal, 20)
             if selection.active {

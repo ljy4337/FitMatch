@@ -399,7 +399,7 @@ enum ProductURLParserError: LocalizedError {
         case .invalidURL:
             return "올바른 상품 URL을 입력해 주세요."
         case .unsupportedURL:
-            return "현재는 무신사, 유니클로, ZARA, 에잇세컨즈 상품 링크를 지원합니다."
+            return "현재는 무신사, 유니클로, ZARA, 에잇세컨즈, 안다르, 탑텐 상품 링크를 지원합니다."
         case .automaticParsingUnavailable:
             return FitMatchFailureCopy.productServiceInspection
         }
@@ -452,6 +452,10 @@ enum ProductURLSupport {
             return "유니클로"
         case .zara:
             return "ZARA"
+        case .topTen:
+            return TopTenParser.name
+        case .andar:
+            return AndarParser.name
         case .eightSeconds:
             return "에잇세컨즈"
         case nil:
@@ -489,7 +493,7 @@ enum ProductURLSupport {
     }
 
     static func extractedURLString(from text: String) -> String? {
-        let pattern = #"(https?://)?[^\s]*(musinsa|uniqlo|zara|cos|ssfshop)[^\s]*"#
+        let pattern = #"(https?://)?[^\s]*(musinsa|uniqlo|zara|cos|ssfshop|andar\.co\.kr|goodwearmall\.com)[^\s]*"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
               let range = Range(match.range, in: text) else {
@@ -538,8 +542,15 @@ struct ProductURLParserService {
         }
         #endif
 
-        if FitMatchProductURLRouting.eightSecondsProductID(url) != nil {
+        let provider = FitMatchProductURLRouting.provider(for: url)
+        if provider == .eightSeconds || provider == .andar || provider == .topTen {
             do {
+                if provider == .topTen {
+                    return logParsedProductInfo(try await TopTenParser.parse(from: url, onProgress: onProgress))
+                }
+                if provider == .andar {
+                    return logParsedProductInfo(try await AndarParser.parse(from: url, onProgress: onProgress))
+                }
                 return logParsedProductInfo(try await EightSecondsParser.parse(from: url, onProgress: onProgress))
             } catch {
                 if Task.isCancelled || error is CancellationError { throw CancellationError() }
@@ -809,7 +820,8 @@ extension ParsedProductInfo {
     func normalizedSizes() -> ParsedProductInfo {
         var copy = self
         copy.sizes = ParsedProductSizeNormalizer.uniqueSizes(sizes)
-        let isSupportedRetailer = copy.sourceName == EightSecondsParser.name
+        let isSupportedRetailer = copy.sourceName == EightSecondsParser.name || copy.sourceName == AndarParser.name
+            || copy.sourceName == TopTenParser.name
             || copy.sourceName.localizedCaseInsensitiveContains("유니클로")
             || copy.sourceName.localizedCaseInsensitiveContains("uniqlo")
             || copy.sourceName.localizedCaseInsensitiveContains("무신사")

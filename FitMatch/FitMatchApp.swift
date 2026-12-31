@@ -110,6 +110,36 @@ struct FitMatchApp: App {
         let context = container.mainContext
         guard try context.fetchCount(FetchDescriptor<UserFit>()) == 0 else { return }
 
+        #if DEBUG && FITMATCH_QA && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-fitmatchUITesting"), args.contains("-qaClosetGuideSamples"),
+           container.configurations.allSatisfy({ $0.isStoredInMemoryOnly }) {
+            func add(_ name: String, _ brand: String, _ size: String, _ kind: ClosetDetailCategory,
+                     _ comfort: FitMatchWearComfort, _ width: Double, _ shoulder: Double, _ length: Double) {
+                let item = UserFit(brandName: brand, productName: name, category: .top, detailCategory: kind,
+                    sizeName: size, measurements: .init(shoulder: shoulder, chest: width, totalLength: length,
+                    sleeveLength: 0), fitMemo: "", satisfaction: 3)
+                item.comparisonGroup = .tops
+                item.wearFeedback = .init(comfort: comfort)
+                let facts: [(MeasurementCode, Double)] = [(.chestWidthPitToPit, width),
+                    (.shoulderWidthSeamToSeam, shoulder), (.bodyLengthBackNeckToHem, length)]
+                item.measurementRecords = facts.map { code, value in
+                    GarmentMeasurementRecord(value: value, measurementCode: code,
+                        displayKind: code.presentationDisplayKind ?? .unknown, methodSource: "fixture",
+                        inputSource: .importedSizeChart, mappingVersion: "fixture", rawLabel: code.rawValue,
+                        evidenceLevel: .officialDiagram, semanticStatus: .mapped, userFit: item)
+                }
+                context.insert(item)
+            }
+            add("스트라이프 코튼 셔츠", "ZARA", "L", .shirt, .good, 56, 45, 73)
+            add("릴렉스 핏 셔츠", "무신사", "M", .shirt, .good, 54, 46, 73)
+            add("크루넥 티셔츠", "유니클로", "M", .shortSleeve, .small, 46, 42, 68)
+            add("코튼 크루넥 티셔츠", "무신사", "L", .shortSleeve, .good, 55, 47, 70)
+            try context.save()
+            return
+        }
+        #endif
+
         let brand = Brand(name: "기존 브랜드")
         let measurements = GarmentMeasurements(
             shoulder: 48,

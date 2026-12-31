@@ -273,7 +273,8 @@ struct RetailerComparisonMeasurementContractFact: Equatable, Sendable {
              .upperArmWidthEdgeToEdge,
              .upperAbdomenWidthEdgeToEdge,
              .upperWaistWidthEdgeToEdge,
-             .underBustWidthEdgeToEdge:
+             .underBustWidthEdgeToEdge,
+             .andarBraBandHookExcluded, .andarBraBandClosed, .andarBraBandCoverfit, .andarBraBandOffshoulder:
             return .upper
         case .waistWidthEdgeToEdge,
              .waistCircumferenceGarment,

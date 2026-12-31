@@ -47,6 +47,12 @@ private struct FitMatchClosetComparisonBatchCacheKey: Equatable {
 
 @MainActor
 final class ShoppingProductViewModel: ObservableObject {
+    #if targetEnvironment(simulator) && arch(x86_64)
+    // Teardown has no main-actor work. Avoid the crashing Intel simulator
+    // back-deployment thunk when the comparison sheet releases its model.
+    nonisolated deinit {}
+    #endif
+
     @Published var productURL = ""
     @Published var sourceType: ProductSourceType = .manual
     @Published var sourceName = "직접 입력"
@@ -1053,8 +1059,8 @@ final class ShoppingProductViewModel: ObservableObject {
                         )
                 }
                 if size.recoveryRequestID == nil,
-                   (hasParsedGarmentMeasurement(sourceSizeKey: size.sourceSizeKey)
-                    || (allowsCanonicalMeasurementPresence && hasCanonicalMeasurement)) {
+                   hasRegistrationMeasurement(sourceSizeKey: size.sourceSizeKey, sizeLabel: size.sizeLabel,
+                                              canonical: allowsCanonicalMeasurementPresence && hasCanonicalMeasurement) {
                     closetRegisterableDisplaySizeIDs.insert(form.id)
                 }
                 return form
@@ -1154,8 +1160,8 @@ final class ShoppingProductViewModel: ObservableObject {
                     productVariantID: variant.variantID,
                     productSizeID: size.productSizeID
                 )
-            if hasParsedGarmentMeasurement(sourceSizeKey: size.externalSizeID)
-                || (allowsCanonicalMeasurementPresence && hasCanonicalMeasurement) {
+            if hasRegistrationMeasurement(sourceSizeKey: size.externalSizeID, sizeLabel: size.sizeLabel,
+                                          canonical: allowsCanonicalMeasurementPresence && hasCanonicalMeasurement) {
                 closetRegisterableDisplaySizeIDs.insert(form.id)
             }
             return form
@@ -1166,21 +1172,27 @@ final class ShoppingProductViewModel: ObservableObject {
         )
     }
 
-    private func hasParsedGarmentMeasurement(sourceSizeKey: String?) -> Bool {
-        guard let normalized = normalizedSourceSizeKey(sourceSizeKey) else {
-            return false
+    private func hasRegistrationMeasurement(sourceSizeKey: String?, sizeLabel: String, canonical: Bool) -> Bool {
+        if let product = parsedProductForServerAuthority, product.sourceName == TopTenParser.name {
+            guard let size = TopTenParser.observedSize(in: product, sku: sourceSizeKey, label: sizeLabel),
+                  product.measurementAvailability == .actualMeasurements else { return false }
+            return FitMatchGarmentMeasurementPresence.hasAnyMeasurement(in: size)
         }
-        return parsedGarmentMeasurementSourceSizeKeys.contains(normalized)
+        guard let normalized = normalizedSourceSizeKey(sourceSizeKey) else { return canonical }
+        return parsedGarmentMeasurementSourceSizeKeys.contains(normalized) || canonical
     }
 
-    /// Returns the exact parser row that produced the observation size. The
-    /// ingestion contract derives `source_size_key` from this normalized size
-    /// identity, so this does not guess across labels or variants.
+    /// Use the same source key that was sent in the observation. TopTen
+    /// uses an option SKU. Other retailers use a normalized size identity.
     private func retailerMeasurementRecords(
         sourceSizeKey: String?,
         sizeLabel: String
     ) -> [ParsedMeasurement] {
         guard let parsedProductForServerAuthority else { return [] }
+        if parsedProductForServerAuthority.sourceName == TopTenParser.name {
+            return TopTenParser.observedSize(in: parsedProductForServerAuthority, sku: sourceSizeKey,
+                                             label: sizeLabel)?.measurementRecords ?? []
+        }
         let runtimeKey = normalizedSourceSizeKey(sourceSizeKey)
             ?? normalizedSourceSizeKey(sizeLabel)
         guard let runtimeKey else { return [] }
@@ -1254,10 +1266,9 @@ final class ShoppingProductViewModel: ObservableObject {
         productMeasurementPresence = presence
         parsedGarmentMeasurementSourceSizeKeys.removeAll()
 
-        // The observation payload uses this same normalized source-size key as
-        // its stable identity. It is captured before runtime display forms can
-        // replace the parser's retailer facts.
-        guard parsedProduct.measurementAvailability == .actualMeasurements else {
+        // SKU-backed observations are verified on the original parser row.
+        guard parsedProduct.sourceName != TopTenParser.name,
+              parsedProduct.measurementAvailability == .actualMeasurements else {
             return
         }
         for size in parsedProduct.sizes where FitMatchGarmentMeasurementPresence

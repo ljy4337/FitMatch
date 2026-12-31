@@ -34,7 +34,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     if !recentHistories.isEmpty { recentComparisonSection }
                     closetDashboardSection
-                    styleBriefing
+                    if FitMatchClosetGuide.isEnabled { styleBriefing }
                     productRecommendations
                 }
                 .padding(.horizontal, 20)

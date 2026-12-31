@@ -25,10 +25,20 @@ struct FitMatch13RetailerJourneyTests {
             explicitGroup = group
             self.audienceBlocked = audienceBlocked
         }
+
+        init(topTen key: String, _ size: String, against reference: String, choose group: FitMatchComparisonGroup) {
+            self.init(key, "https://topten10.goodwearmall.com/product/\(key)/detail", size,
+                      against: reference, choose: group)
+        }
+
+        init(andar key: String, _ size: String, against reference: String, choose group: FitMatchComparisonGroup) {
+            self.init(key, "https://andar.co.kr/product/detail.html?product_no=\(key)", size,
+                      against: reference, choose: group)
+        }
     }
 
     // Explicit choices in both directions. Never select a candidate by order.
-    private let samples = [
+    private let existingSamples = [
         // Verify canonical comparison across retailers in both directions.
         Sample("6193571", "https://www.musinsa.com/products/6193571", "M", against: "551151802"),
         Sample("551151802", "https://www.zara.com/kr/ko/코튼-린넨-컬러-블록-티셔츠-p06264301.html", "M (KR 95-100)", against: "6193571"),
@@ -46,6 +56,63 @@ struct FitMatch13RetailerJourneyTests {
         Sample("GM0026090910772", "https://www.ssfshop.com/8-seconds/GM0026090910772/good", "M", against: "GM0026073163535")
     ]
 
+    // Use exact links for offers. A regular product link keeps its length in the size label.
+    private let andarSamples = [
+        Sample("9500", "https://m.andar.co.kr/product/detail.html?product_no=9500", "M (숏)", against: "8492", choose: .pants),
+        Sample("8492", "https://andar.co.kr/product/detail.html?product_no=8492&item_code=P0000MOQ00FS", "M", against: "9500", choose: .pants),
+        Sample("19343", "https://andar.co.kr/product/detail.html?product_no=19343&item_code=P000BCPZ000A", "S", against: "8616", choose: .outerwear),
+        Sample("8616", "https://andar.co.kr/product/detail.html?product_no=8616", "M", against: "19343", choose: .outerwear),
+        Sample(andar: "7745", "M (숏)", against: "15415", choose: .pants),
+        Sample(andar: "15415", "M (숏)", against: "7745", choose: .pants),
+        Sample(andar: "10006", "M (스탠다드)", against: "12804", choose: .pants),
+        Sample(andar: "12804", "M (스탠다드)", against: "10006", choose: .pants),
+        Sample(andar: "10950", "M (9부)", against: "8802", choose: .pants),
+        Sample(andar: "8802", "M (8.2부)", against: "10950", choose: .pants),
+        Sample(andar: "12485", "M (숏)", against: "9611", choose: .pants),
+        Sample(andar: "9611", "M (롱)", against: "12485", choose: .pants),
+        Sample(andar: "12646", "M (숏)", against: "9500", choose: .pants),
+        Sample(andar: "19870", "M (스탠다드)", against: "7745", choose: .pants),
+        Sample(andar: "10880", "M", against: "8615", choose: .outerwear),
+        Sample(andar: "8615", "M", against: "10880", choose: .outerwear),
+        Sample(andar: "19768", "M", against: "19351", choose: .outerwear),
+        Sample(andar: "19351", "M", against: "19768", choose: .outerwear),
+        Sample(andar: "15373", "M", against: "12486", choose: .tops),
+        Sample(andar: "12486", "M", against: "15373", choose: .tops),
+        Sample(andar: "12503", "M", against: "18763", choose: .tops),
+        Sample(andar: "18763", "M", against: "12503", choose: .tops),
+        Sample(andar: "18762", "M", against: "19323", choose: .tops),
+        Sample(andar: "19323", "M", against: "18762", choose: .tops),
+        Sample(andar: "10312", "M", against: "12503", choose: .tops),
+        Sample(andar: "19762", "M", against: "14128", choose: .innerwear),
+        Sample(andar: "14128", "M", against: "19762", choose: .innerwear),
+        Sample(andar: "19779", "M", against: "15005", choose: .innerwear),
+        Sample(andar: "15005", "M", against: "19779", choose: .innerwear),
+        Sample(andar: "5752", "M (8.2부 - 화이트)", against: "6970", choose: .pants),
+        Sample(andar: "6970", "M (9부)", against: "5752", choose: .pants),
+        Sample(andar: "15429", "M", against: "12486", choose: .tops),
+        Sample(andar: "18965", "M", against: "15373", choose: .tops)
+    ]
+
+    private let bandSamples = [
+        Sample(andar: "16698", "M (후크형)", against: "18859", choose: .innerwear),
+        Sample(andar: "18859", "M (후크형)", against: "16698", choose: .innerwear),
+        Sample(andar: "16055", "M", against: "16065", choose: .innerwear),
+        Sample(andar: "16065", "M", against: "16055", choose: .innerwear),
+        Sample(andar: "18394", "M", against: "14744", choose: .innerwear),
+        Sample(andar: "14744", "M", against: "18394", choose: .innerwear),
+        Sample(andar: "18866", "M (노후크형)", against: "18973", choose: .innerwear),
+        Sample(andar: "18973", "M (노후크형)", against: "18866", choose: .innerwear)
+    ]
+
+    private let topTenSamples = [
+        Sample(topTen: "MSG1JP1006BK", "XL(105)", against: "MSG4KG1402BK", choose: .outerwear),
+        Sample(topTen: "MSG4KG1402BK", "L(100)", against: "MSG1JP1006BK", choose: .outerwear),
+        Sample(topTen: "MSG2WC2502SNV", "M(90)", against: "MSG5WC2901WT", choose: .tops),
+        Sample(topTen: "MSG5WC2901WT", "M(90)", against: "MSG2WC2502SNV", choose: .tops),
+        Sample(topTen: "MSG4PP1411BK", "L(540)", against: "MSG5DP1541MBL", choose: .pants),
+        Sample(topTen: "MSG5DP1541MBL", "M(31)", against: "MSG4PP1411BK", choose: .pants)
+    ]
+
     private struct Saved {
         let model: ShoppingProductViewModel
         let item: UserFit
@@ -54,6 +121,17 @@ struct FitMatch13RetailerJourneyTests {
     }
 
     @Test func liveRetailerJourneys() async throws {
+        let linkedAndar = andarSamples + bandSamples + [
+            Sample(andar: "9973", "M", against: "19870", choose: .pants),
+            Sample(andar: "8794", "M", against: "19762", choose: .innerwear)
+        ]
+        let allSamples = ProcessInfo.processInfo.environment["FITMATCH_QA_ANDAR_ONLY"] == "1"
+            ? linkedAndar : existingSamples + linkedAndar + topTenSamples
+        let selected = Set((ProcessInfo.processInfo.environment["FITMATCH_QA_RETAILER_KEYS"] ?? "").split(separator: ",").map(String.init))
+        let samples = allSamples.filter { selected.isEmpty || selected.contains($0.key) }
+        guard !samples.isEmpty, selected.isEmpty || (samples.count == selected.count && samples.allSatisfy({ selected.contains($0.reference) })) else {
+            throw ReleaseAuthFailure.blocked("invalid_retailer_sample_pairs")
+        }
         let config = try ReleaseAuthConfiguration.load(full: false, env: ProcessInfo.processInfo.environment)
         guard Bundle.main.bundleIdentifier == "com.ljy4337.fitmatch.qa",
               Bundle.main.object(forInfoDictionaryKey: "FitMatchSupabaseURL") as? String == ReleaseAuthConfiguration.base else {
@@ -81,7 +159,8 @@ struct FitMatch13RetailerJourneyTests {
             try JSONEncoder().encode(report).write(to: config.output, options: .atomic)
         }
         func failed(_ key: String, _ error: Error) {
-            let code = (error as? ReleaseAuthFailure)?.code ?? String(describing: type(of: error))
+            let code = (error as? ReleaseAuthFailure)?.code
+                ?? "\(String(describing: type(of: error)))_\((error as NSError).domain)_\((error as NSError).code)"
             try? log(key, code)
             Issue.record("\(key) \(code)")
         }
@@ -132,6 +211,14 @@ struct FitMatch13RetailerJourneyTests {
                       raw.contains(where: { ($0.rawValue ?? 0) > 0 }) else {
                     throw ReleaseAuthFailure.failed("closet_receipt")
                 }
+                if product.sourceName == AndarParser.name || product.sourceName == TopTenParser.name {
+                    let source = product.sourceName == AndarParser.name ? AndarParser.source : TopTenParser.source
+                    guard raw.count == size.measurementRecords.count,
+                          size.measurementRecords.allSatisfy({ expected in
+                              raw.filter { $0.sourceCode == source && $0.rawLabel == expected.rawLabel
+                                  && $0.rawValue == expected.value && $0.rawUnitCode == "cm" }.count == 1
+                          }) else { throw ReleaseAuthFailure.failed("retailer_source_values") }
+                }
                 let item = try sync.projectAuthoritativeRegistration(row, expected: request,
                     acceptedClosetItemID: row.closetItemID, modelContext: context)
                 guard item.id == row.clientItemID, item.comparisonGroupCode == group else {
@@ -170,6 +257,12 @@ struct FitMatch13RetailerJourneyTests {
                 guard matches.count == 1 else {
                     throw ReleaseAuthFailure.failed("explicit_candidate_unavailable")
                 }
+                guard !FitMatchClosetClassificationEditPolicy.isExplicitSet(reference.item) else {
+                    throw ReleaseAuthFailure.failed("reference_treated_as_mixed_set")
+                }
+                guard reference.item.fitMatchServerReferenceSnapshot() != nil else {
+                    throw ReleaseAuthFailure.failed("reference_snapshot_missing")
+                }
                 try log(sample.key, "authorize \(sample.reference)")
                 guard let permit = await target.model.authorizeReferenceForComparison(reference.item,
                     allowsManualSelection: true) else { throw ReleaseAuthFailure.failed("begin") }
@@ -181,6 +274,12 @@ struct FitMatch13RetailerJourneyTests {
                 let analysis = try RecommendationService().analyzeVNextComparison(permit: permit)
                 guard analysis.analyses.count > 1, analysis.authorizedCandidateProductSizeIDs.contains(target.identity.productSizeID),
                       analysis.recommended.rank == 1 else { throw ReleaseAuthFailure.failed("size_ranking") }
+                if sample.size.contains("후크") {
+                    let suffix = sample.size.contains("노후크") ? " (노후크형)" : " (후크형)"
+                    guard analysis.analyses.allSatisfy({ $0.sizeLabel.hasSuffix(suffix) }) else {
+                        throw ReleaseAuthFailure.failed("mixed_band_basis")
+                    }
+                }
                 let receipt = try await coordinator.completeAuthorizedComparison(permit: permit, analysis: analysis)
                 guard receipt.completed, receipt.comparisonID == permit.runID,
                       receipt.recommendedProductSizeID == analysis.recommended.productSizeID else {

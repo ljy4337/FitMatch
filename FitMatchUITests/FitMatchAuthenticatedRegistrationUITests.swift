@@ -61,15 +61,15 @@ final class FitMatchAuthenticatedRegistrationUITests: XCTestCase {
         let target = app.textFields["상품 URL을 붙여넣어 주세요"]
         tap(target)
         target.typeText("https://www.uniqlo.com/kr/ko/products/E487214-000/00")
-        tap(app.buttons["비교하기"])
+        tap(app.buttons["내 사이즈 찾기"])
         // A specific saved item is selected; another item is never substituted.
-        let matches = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "원턱 와이드 슬랙스", "1. M"))
+        let matches = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "원턱 와이드 슬랙스", "보유 사이즈 M,"))
         let visible = NSPredicate { _, _ in matches.allElementsBoundByIndex.filter { $0.isHittable }.count == 1 }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: nil)], timeout: 120), .completed,
                        "The exact saved M must appear as a visible server-approved candidate.")
         let candidate = try XCTUnwrap(matches.allElementsBoundByIndex.first { $0.isHittable })
         tap(candidate)
-        XCTAssertTrue(app.navigationBars["개별 비교 결과"].waitForExistence(timeout: 90),
+        XCTAssertTrue(app.navigationBars["비교 결과"].waitForExistence(timeout: 90),
                       "An error or insufficient-measurement screen is not a successful comparison.")
         app.terminate()
         app.launch()

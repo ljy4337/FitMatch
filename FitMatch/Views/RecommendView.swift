@@ -5,11 +5,13 @@ import SwiftData
 struct RecommendView: View {
     var onLogout: (() -> Void)?
     @Binding var productFromHome: FitMatchDiscovery.Item?
+    @Binding var interestPrompt: InterestPrompt
     let onCompare: (String) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var authSession: FitMatchAuthSessionStore
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ObservedObject private var sizeGuide = FitMatchRecentSizeGuide.shared
     @Query private var closet: [UserFit]
     @Query(sort: \RecommendationHistory.createdAt, order: .reverse) private var history: [RecommendationHistory]
     @EnvironmentObject private var model: FitMatchDiscoveryModel
@@ -17,6 +19,13 @@ struct RecommendView: View {
         get { model.selectedShop }
         nonmutating set { model.selectedShop = newValue }
     }
+    // MainTabView keeps this across tab changes and is scoped to the signed-in account.
+    struct InterestPrompt {
+        var requested = false
+        var declined: Set<ShoppingTarget> = []
+    }
+
+    @State private var suggestion: (owner: UUID, target: ShoppingTarget)?
     @State private var activeSheet: Sheet?
     @State private var order: Order = .recommended
     @State private var favoritesOnly = false
@@ -96,6 +105,8 @@ struct RecommendView: View {
             activeSheet = .product(item, owner: owner, reason: nil)
         }
         .onChange(of: authSession.authenticatedUserID) { _, _ in
+            suggestion = nil
+            interestPrompt = InterestPrompt()
             productFromHome = nil
             selectedShop = nil
             pendingComparison = nil
@@ -124,7 +135,7 @@ struct RecommendView: View {
             if !favoritesOnly, let owner = authSession.authenticatedUserID {
                 let snapshot = model.sharedInput(owner: owner, closet: closet, history: history).snapshot
                 ShoppingIntentCard(insight: snapshot, analysis: model.interpretation(snapshot, owner: owner),
-                                   feed: feed, choose: { model.choose($0, owner: owner, action: $1) },
+                                   feed: feed, clear: { model.choose(nil, owner: owner) },
                                    open: { activeSheet = .intent(owner) })
                 #if FITMATCH_QA
                 .modifier(StyleAnalysisTask(owner: owner, input: snapshot.aggregate, analysis: model.shadow))
@@ -174,6 +185,36 @@ struct RecommendView: View {
                 emptyFeed
             }
         }
+        .onChange(of: interestPrompt.requested, initial: true) { _, requested in
+            guard requested else { return }
+            interestPrompt.requested = false
+            guard let owner = authSession.authenticatedUserID,
+                  let target = suggestedTarget(owner: owner, feed: feed) else { return }
+            suggestion = (owner, target)
+        }
+        .alert("비슷한 상품을 더 보여드릴까요?", isPresented: Binding(
+            get: { suggestion != nil },
+            set: { if !$0 { suggestion = nil } }
+        ), presenting: suggestion) { prompt in
+            Button("예") {
+                guard authSession.authenticatedUserID == prompt.owner,
+                      suggestedTarget(owner: prompt.owner, feed: feed) == prompt.target else { return }
+                model.choose(prompt.target, owner: prompt.owner, action: .confirm)
+            }
+            Button("아니요", role: .cancel) {
+                interestPrompt.declined.insert(prompt.target)
+            }
+        } message: { prompt in
+            Text("요즘 \(prompt.target.title)에 관심이 있으신 것 같아요.")
+        }
+    }
+
+    private func suggestedTarget(owner: UUID, feed: FitMatchDiscovery.Feed) -> ShoppingTarget? {
+        guard activeSheet == nil, productFromHome == nil, !favoritesOnly, order == .recommended else { return nil }
+        let insight = model.sharedInput(owner: owner, closet: closet, history: history).snapshot
+        guard insight.feedback == nil, let target = insight.question,
+              !interestPrompt.declined.contains(target), target.hasMatch(in: feed) else { return nil }
+        return target
     }
 
     private var heading: some View {
@@ -294,7 +335,8 @@ struct RecommendView: View {
             ) {
                 ForEach(picks) { pick in
                     let owner = authSession.authenticatedUserID
-                    TasteDiscoveryProductCard(item: pick.item, reason: pick.reason, loading: model.isLoading) {
+                    TasteDiscoveryProductCard(item: pick.item, reason: pick.reason, loading: model.isLoading,
+                        fit: sizeGuide.note(for: pick.item, owner: authSession.authenticatedUserID, closet: closet)) {
                         guard let owner, authSession.authenticatedUserID == owner else { return }
                         activeSheet = .product(pick.item, owner: owner, reason: pick.reason)
                     } onShopOpened: {
@@ -391,6 +433,7 @@ struct RecommendView: View {
 
     private func productDetail(_ item: FitMatchDiscovery.Item, owner: UUID, reason: String? = nil) -> some View {
         TasteDiscoveryDetail(item: model.detailItem(item), reason: favoritesOnly ? nil : reason,
+                             fit: sizeGuide.note(for: item, owner: owner, closet: closet),
                              observations: model.watched[item.url.absoluteString]?.history ?? []) {
             guard authSession.authenticatedUserID == owner else { return }
             pendingComparison = (owner, item.url.absoluteString)
@@ -439,6 +482,7 @@ private struct TasteDiscoveryProductCard: View {
     let item: FitMatchDiscovery.Item
     let reason: String?
     let loading: Bool
+    let fit: FitMatchRecentSizeGuide.Note?
     let onOpen: () -> Void
     let onShopOpened: () -> Void
 
@@ -457,6 +501,12 @@ private struct TasteDiscoveryProductCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                         TasteDiscoveryPrice(item: item, loading: loading)
                             .padding(.top, 2)
+                        if let fit {
+                            Text(fit.summary)
+                                .font(.footnote.weight(.medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 4)
+                        }
                     }
                     .padding(.horizontal, 9).padding(.top, 10)
                 }
@@ -619,6 +669,7 @@ struct TasteDiscoveryStock: View {
 private struct TasteDiscoveryDetail: View {
     let item: FitMatchDiscovery.Item
     let reason: String?
+    let fit: FitMatchRecentSizeGuide.Note?
     let observations: [FitMatchOfferWatch.Change]
     let onCompare: () -> Void
 
@@ -642,6 +693,17 @@ private struct TasteDiscoveryDetail: View {
                             .foregroundStyle(.secondary)
                     }
                     TasteDiscoveryPrice(item: item, detail: true)
+                    if let fit {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(fit.heading, systemImage: "sparkles").font(.subheadline.bold())
+                            Text(fit.explanation).font(.subheadline)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
+                        .padding(.vertical, 8)
+                    }
                     TasteDiscoveryStock(item: item)
                         .accessibilityIdentifier("discovery.detail.stock")
                     if let checkedAt = item.checkedAt {
@@ -698,23 +760,23 @@ private struct TasteDiscoveryDetail: View {
             .padding(18)
         }
         .background(Color(.systemBackground))
-        .navigationTitle("상품 상세")
+        .navigationTitle("상품 정보")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 10) {
-                Link(destination: item.url) {
-                    Label("사러 가기", systemImage: "arrow.up.right")
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15))
-                }
-                .accessibilityIdentifier("discovery.detail.shop")
+            VStack(spacing: 8) {
                 Button(action: onCompare) {
-                    Text("내 사이즈 찾기")
+                    Text(fit == nil ? "내 사이즈 찾기" : "사이즈별 차이 보기")
                         .foregroundStyle(Color(.systemBackground))
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(Color.primary, in: RoundedRectangle(cornerRadius: 15))
                 }
                 .accessibilityIdentifier("discovery.detail.compare")
+                Link(destination: item.url) {
+                    Label("사러 가기", systemImage: "arrow.up.right")
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .overlay { RoundedRectangle(cornerRadius: 15).stroke(Color(.separator)) }
+                }
+                .accessibilityIdentifier("discovery.detail.shop")
             }
             .font(.subheadline.bold())
             .buttonStyle(.plain)

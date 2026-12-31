@@ -77,12 +77,14 @@ enum FitMatchClosetSyncState: Equatable {
 enum FitMatchClosetSyncFailure: Equatable {
     case list
     case save
+    case confirmation
     case unknown
 
     var message: String {
         switch self {
         case .list: return "옷장 정보를 업데이트하지 못했어요."
         case .save: return "변경사항을 저장하지 못했어요."
+        case .confirmation: return "옷장 변경사항이 반영됐는지 확인하지 못했어요."
         case .unknown: return "옷장 동기화를 완료하지 못했어요."
         }
     }
@@ -143,6 +145,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
     /// because ContentView re-renders. Keep the unsaved local row intact and
     /// retry only after its meaningful content changes (or an explicit retry
     /// clears this in-memory guard).
+    private var saveFailureItemIDs: Set<UUID> = []
     private var blockedMutationFingerprints: [UUID: String] = [:]
     private var remoteItemsByClientID: [UUID: FitMatchClosetItemRecord] = [:]
     /// Freeze manual retries after an ambiguous write, and resume accepted
@@ -194,6 +197,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         activeSyncUserID = nil
         activeSyncFingerprint = nil
         blockedMutationFingerprints.removeAll()
+        saveFailureItemIDs.removeAll()
         needsAnotherPass = false
         failure = nil
         rejectionReason = nil
@@ -328,6 +332,17 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             commit: commit
         )
         cancelDeletion(clientItemID: clientItemID)
+        blockedMutationFingerprints.removeValue(forKey: clientItemID)
+        let hadSaveFailure = saveFailureItemIDs.remove(clientItemID) != nil
+        if failure == .save {
+            if hadSaveFailure && saveFailureItemIDs.isEmpty {
+                failure = nil
+                rejectionReason = nil
+                state = .synced
+            } else if !saveFailureItemIDs.isEmpty {
+                rejectionReason = "다른 옷에 아직 저장되지 않은 변경사항이 있어요."
+            }
+        }
         remoteItemsByClientID.removeValue(forKey: clientItemID)
         acceptedLinkedEditReceipts.removeValue(forKey: clientItemID)
         FitMatchLinkedSizeEditIntentStore.remove(userID: userID, clientItemID: clientItemID, defaults: defaults)
@@ -385,6 +400,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         activeSyncUserID = nil
         activeSyncFingerprint = nil
         blockedMutationFingerprints.removeAll()
+        saveFailureItemIDs.removeAll()
         state = .idle
         failure = nil
         rejectionReason = nil
@@ -1268,6 +1284,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             )
             guard isCurrent() else { return }
             if deletedPendingRows {
+                failedOperation = .confirmation
                 // Deletion is the one mutation that happened before local
                 // reconciliation. Its current receipt is required; otherwise
                 // retain the first list response for this pass.
@@ -1378,7 +1395,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             // synchronization must never set or clear them.
             let authoritative: FitMatchClosetItemsResponse
             if didMutateCloset {
-                failedOperation = .save
+                failedOperation = .confirmation
                 authoritative = try await remote.fetchClosetSynchronizationSnapshot()
                 guard isCurrent() else { return }
                 guard authoritative.state == "ready" else {
@@ -1402,9 +1419,6 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 validPendingSizeEdit(for: item, userID: userID) == nil ? nil : item.id
             })
             var acknowledgedSizeEdits: [(clientItemID: UUID, token: UUID)] = []
-            var hasUnacknowledgedSizeEdit = !pendingSizeEditClientIDs.isSubset(
-                of: Set(authoritative.items.map(\.clientItemID))
-            )
             for remoteItem in authoritative.items {
                 guard isCurrent() else { return }
                 if let localItem = currentByID[remoteItem.clientItemID] {
@@ -1429,7 +1443,6 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                         // leave the journal for the next sync pass. Mark this
                         // pass pending so a stale list receipt is never
                         // reported as a fully reconciled M → L edit.
-                        hasUnacknowledgedSizeEdit = true
                         continue
                     }
                     if failedAutomaticAuthorityValidationIDs.contains(remoteItem.clientItemID),
@@ -1464,7 +1477,9 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
                 acceptedLinkedEditReceipts.removeValue(forKey: clientItemID)
             }
             let retryIDs = failedMutationIDs.subtracting(tombstones.keys)
-            if !retryIDs.isEmpty || hasUnacknowledgedSizeEdit {
+            let unacknowledgedIDs = pendingSizeEditClientIDs.subtracting(acknowledgedSizeEdits.map(\.clientItemID))
+            saveFailureItemIDs = retryIDs.union(unacknowledgedIDs)
+            if !saveFailureItemIDs.isEmpty {
                 state = .pendingRetry
                 failure = .save
                 let hasContractRejection = retryIDs.contains { blockedMutationFingerprints[$0] != nil }
@@ -1481,6 +1496,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
             guard isCurrent() else { return }
             modelContext.rollback()
             state = .pendingRetry
+            saveFailureItemIDs.removeAll()
             failure = failedOperation
             rejectionReason = nil
             #if DEBUG
@@ -2572,13 +2588,15 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
     }
 
     private func resolvedSourceCode(for item: UserFit) -> String {
-        if let value = item.sourcePlatformCode?.lowercased(), value == "uniqlo" || value == "musinsa" || value == "zara" || value == "eight_seconds" || value == "cos" {
+        if let value = item.sourcePlatformCode?.lowercased(), value == "uniqlo" || value == "musinsa" || value == "zara" || value == "eight_seconds" || value == "andar" || value == "topten" || value == "cos" {
             return value
         }
         let text = "\(item.sourceName) \(item.sourceProduct?.sourceName ?? "")".lowercased()
         if text.contains("유니클로") || text.contains("uniqlo") { return "uniqlo" }
         if text.contains("무신사") || text.contains("musinsa") { return "musinsa" }
         if text.contains("zara") || text.contains("자라") { return "zara" }
+        if item.sourceName == TopTenParser.name || item.sourceProduct?.sourceName == TopTenParser.name { return TopTenParser.source }
+        if item.sourceName == AndarParser.name || item.sourceProduct?.sourceName == AndarParser.name { return AndarParser.source }
         if item.sourceName == "에잇세컨즈" || item.sourceProduct?.sourceName == "에잇세컨즈" { return "eight_seconds" }
         if text.contains("cos") { return "cos" }
         return "manual"
@@ -2588,7 +2606,7 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         switch source {
         case "uniqlo": return .officialStore
         case "musinsa": return .marketplace
-        case "zara", "eight_seconds": return .officialStore
+        case "zara", "eight_seconds", "andar", "topten": return .officialStore
         case "cos": return .officialStore
         default: return .manual
         }
@@ -2599,6 +2617,8 @@ final class FitMatchClosetSyncCoordinator: ObservableObject, FitMatchClosetDelet
         case "uniqlo": return "유니클로 공식몰"
         case "musinsa": return "무신사"
         case "zara": return "ZARA 공식몰"
+        case "andar": return AndarParser.name
+        case "topten": return TopTenParser.name
         case "eight_seconds": return "에잇세컨즈"
         case "cos": return "COS 공식몰"
         default: return "직접 입력"

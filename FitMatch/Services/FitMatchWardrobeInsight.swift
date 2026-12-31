@@ -1,23 +1,10 @@
 import Foundation
-#if canImport(FoundationModels)
-import FoundationModels
-#endif
 
 @MainActor
 enum FitMatchWardrobeInsight {
     private static let maxObservations = 8
 
-    #if canImport(FoundationModels)
-    @available(iOS 26.0, *)
-    @Generable
-    fileprivate struct Choice {
-        @Guide(description: "The number of one supplied observation.", .range(1...8))
-        var observation: Int
-    }
-    #endif
-
-    /// Send aggregate facts to the local model. Keep garment and account identity,
-    /// product labels, and all text generated for the UI outside the prompt.
+    /// Deterministic evidence used by the original measurement fixtures.
     struct Evidence {
         let prompt: String
         fileprivate let briefings: [String]
@@ -25,35 +12,6 @@ enum FitMatchWardrobeInsight {
             guard (1...briefings.count).contains(observation) else { return nil }
             return briefings[observation - 1]
         }
-    }
-
-    static func analyze(_ snapshot: PersonalSizeSnapshot) async -> String? {
-        #if canImport(FoundationModels)
-        guard #available(iOS 26.0, *), !Task.isCancelled,
-              SystemLanguageModel.default.isAvailable, let evidence = evidence(for: snapshot)
-        else { return nil }
-
-        let session = LanguageModelSession(instructions: """
-            Pick the single useful measurement observation for a shopping decision.
-            Prefer a marked fit risk if the selected size differs meaningfully from the wardrobe.
-            Otherwise prefer a measurement that agrees with most of the wardrobe and improves on
-            the closest alternative. Consider the importance weight and how many garments agree.
-            The size is already selected. Return only the number of a supplied observation.
-            """)
-        do {
-            let response = try await session.respond(
-                to: Prompt(evidence.prompt),
-                generating: Choice.self,
-                options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 48)
-            )
-            guard !Task.isCancelled else { return nil }
-            return evidence.briefing(for: response.content.observation)
-        } catch {
-            return nil
-        }
-        #else
-        return nil
-        #endif
     }
 
     static func evidence(for snapshot: PersonalSizeSnapshot) -> Evidence? {

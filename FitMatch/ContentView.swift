@@ -249,6 +249,20 @@ struct ContentView: View {
                         }
                     )
                     .id(signedInUserID)
+                    .onDisappear { FitMatchRecentSizeGuide.shared.clear() }
+                    #if DEBUG && FITMATCH_QA && targetEnvironment(simulator)
+                    // Exercise the saved-result cards with injected data only, outside the History tab.
+                    .sheet(isPresented: .constant(
+                        ProcessInfo.processInfo.arguments.contains("-fitmatchUITesting")
+                            && !ProcessInfo.processInfo.arguments.contains("-qaUnifiedComparisonHistory")
+                            && ProcessInfo.processInfo.environment["FITMATCH_UI_TEST_PERSONAL_SIZE_HISTORY"] != nil
+                            && modelContext.container.configurations.allSatisfy { $0.isStoredInMemoryOnly }
+                    )) {
+                        if let owner = authSession.authenticatedUserID {
+                            PersonalSizeHistoryView(owner: owner)
+                        }
+                    }
+                    #endif
                     .environment(\.fitMatchClosetSyncCoordinator, closetSync)
                     .environment(\.fitMatchComparisonSyncCoordinator, comparisonSync)
                     .environmentObject(authSession)
@@ -1030,10 +1044,17 @@ private struct ScreenshotMeasure: View {
 }
 #endif
 
+extension EnvironmentValues {
+    @Entry var startFitMatchComparison: ((String?) -> Void)? = nil
+    @Entry var openPurchasedCloset: (() -> Void)? = nil
+}
+
 private struct MainTabView: View {
     @EnvironmentObject private var session: FitMatchAuthSessionStore
     @StateObject private var discovery = FitMatchDiscoveryModel()
     @State private var productFromHome: FitMatchDiscovery.Item?
+    @State private var interestPrompt = RecommendView.InterestPrompt()
+    @State private var closetRoot = UUID()
     @Environment(\.scenePhase) private var phase
     @Environment(\.modelContext) private var modelContext
     @Binding var selectedTab: AppTab
@@ -1049,10 +1070,14 @@ private struct MainTabView: View {
     var body: some View {
         currentTabContent
         .environmentObject(discovery)
+        .environment(\.startFitMatchComparison, { url in presentCompareFlow(initialURL: url) })
         .onChange(of: session.authenticatedUserID) { _, owner in
+            FitMatchRecentSizeGuide.shared.clear()
             discovery.bindSavedOffers(owner: owner)
         }
-        .onDisappear { discovery.bindSavedOffers(owner: nil) }
+        .onDisappear {
+            discovery.bindSavedOffers(owner: nil)
+        }
         .onAppear { discovery.bindSavedOffers(owner: session.authenticatedUserID) }
         .task(id: phase) {
             guard phase == .active else { return }
@@ -1114,7 +1139,6 @@ private struct MainTabView: View {
                         .id(request.id)
                 }
                 .environmentObject(tabBarVisibilityController)
-                .presentationDetents([.height(640), .large])
                 .presentationDragIndicator(.visible)
             case .closetAddMethod:
                 AddClosetMethodSheet(
@@ -1144,6 +1168,11 @@ private struct MainTabView: View {
                 .presentationDragIndicator(.visible)
             }
         }
+        .environment(\.openPurchasedCloset, {
+            if activeSheet != nil { dismissSheet() }
+            closetRoot = UUID()
+            selectedTab = .my
+        })
     }
 
     private var bottomNavigationOverlay: some View {
@@ -1153,6 +1182,10 @@ private struct MainTabView: View {
 
             FitMatchBottomNavigationBar(
                 selectedTab: $selectedTab,
+                onRecommend: {
+                    interestPrompt.requested = true
+                    selectedTab = .recommend
+                },
                 onStartCompare: {
                     presentSheet(.newTask)
                 }
@@ -1205,7 +1238,7 @@ private struct MainTabView: View {
             }
         case .recommend:
             NavigationStack {
-                RecommendView(onLogout: onLogout, productFromHome: $productFromHome) { url in
+                RecommendView(onLogout: onLogout, productFromHome: $productFromHome, interestPrompt: $interestPrompt) { url in
                     presentCompareFlow(initialURL: url)
                 }
             }
@@ -1213,6 +1246,7 @@ private struct MainTabView: View {
             NavigationStack {
                 MyClosetView(onLogout: onLogout)
             }
+            .id(closetRoot)
         }
     }
 
@@ -1465,6 +1499,7 @@ private struct NewTaskLargeButton: View {
 
 private struct FitMatchBottomNavigationBar: View {
     @Binding var selectedTab: AppTab
+    let onRecommend: () -> Void
     let onStartCompare: () -> Void
 
     var body: some View {
@@ -1500,10 +1535,9 @@ private struct FitMatchBottomNavigationBar: View {
             BottomNavigationItem(
                 title: "추천",
                 systemImage: "sparkles",
-                isSelected: selectedTab == .recommend
-            ) {
-                selectedTab = .recommend
-            }
+                isSelected: selectedTab == .recommend,
+                action: onRecommend
+            )
 
             BottomNavigationItem(
                 title: "내 옷장",

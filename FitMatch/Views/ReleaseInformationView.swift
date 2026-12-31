@@ -30,6 +30,12 @@ enum FitMatchReleaseConfiguration {
 }
 
 struct FitMatchPrivacyPolicyView: View {
+    #if FITMATCH_QA
+    @EnvironmentObject private var authSession: FitMatchAuthSessionStore
+    @State private var usesSizeAI = false
+    @State private var confirmingSizeAI = false
+    #endif
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -49,15 +55,46 @@ struct FitMatchPrivacyPolicyView: View {
                 )
                 FitMatchReleaseSection(
                     title: "상품 정보 요청",
-                    content: "사용자가 입력하거나 공유한 무신사·유니클로·ZARA·에잇세컨즈(SSF샵) 상품 링크를 분석하기 위해 해당 쇼핑몰의 공식 웹·API 주소로 네트워크 요청을 보냅니다. 이 과정에서 쇼핑몰에는 일반적인 네트워크 요청 정보가 전달될 수 있습니다."
+                    content: "사용자가 입력하거나 공유한 무신사·유니클로·ZARA·에잇세컨즈(SSF샵)·안다르·탑텐 상품 링크를 분석하기 위해 해당 쇼핑몰의 공식 웹·API 주소로 네트워크 요청을 보냅니다. 이 과정에서 쇼핑몰에는 일반적인 네트워크 요청 정보가 전달될 수 있습니다."
                 )
                 FitMatchReleaseSection(
                     title: "이미지와 실측 분석",
                     content: "사용자가 선택한 사이즈표 이미지는 Apple Vision을 이용해 기기 안에서 분석합니다. FitMatch가 이미지를 별도 서버로 업로드하거나 저장하지 않습니다."
                 )
+                #if FITMATCH_QA
+                FitMatchReleaseSection(
+                    title: "OpenAI 사이즈 추천",
+                    content: FitMatchSizeAIConsent.disclosure + " AI 추천을 끄면 실측으로만 비교해요. 선택과 저장된 AI 판단은 이 기기에 보관해요."
+                )
+                if let owner = authSession.authenticatedUserID, FitMatchAIDiagnostics.available {
+                    Toggle("OpenAI 사이즈 추천", isOn: Binding(get: { usesSizeAI }, set: { enabled in
+                        if enabled {
+                            confirmingSizeAI = true
+                        } else {
+                            FitMatchSizeAIConsent.save(false, for: owner)
+                            usesSizeAI = false
+                        }
+                    }))
+                    .padding(.horizontal, 4)
+                    .task(id: owner) {
+                        confirmingSizeAI = false
+                        usesSizeAI = FitMatchSizeAIConsent.choice(for: owner) == true
+                    }
+                    .alert("OpenAI 사이즈 추천을 켤까요?", isPresented: $confirmingSizeAI) {
+                        Button("동의하고 켜기") {
+                            guard authSession.authenticatedUserID == owner else { return }
+                            FitMatchSizeAIConsent.save(true, for: owner)
+                            usesSizeAI = true
+                        }
+                        Button("취소", role: .cancel) {}
+                    } message: {
+                        Text(FitMatchSizeAIConsent.disclosure)
+                    }
+                }
+                #endif
                 FitMatchReleaseSection(
                     title: "외부 전송과 추적",
-                    content: "계정·옷장·비교 데이터의 저장과 동기화에는 Supabase를 사용합니다. 상품 분석을 위해 무신사·유니클로·ZARA·에잇세컨즈(SSF샵)의 공식 웹·API로 요청할 수 있습니다. 광고 SDK와 사용자 추적 기능은 사용하지 않으며, 품질 진단 정보는 사용자가 공유를 직접 선택한 경우에만 전달됩니다."
+                    content: "계정·옷장·비교 데이터의 저장과 동기화에는 Supabase를 사용합니다. 상품 분석을 위해 무신사·유니클로·ZARA·에잇세컨즈(SSF샵)·안다르·탑텐의 공식 웹·API로 요청할 수 있습니다. 광고 SDK와 사용자 추적 기능은 사용하지 않으며, 품질 진단 정보는 사용자가 공유를 직접 선택한 경우에만 전달됩니다."
                 )
                 FitMatchReleaseSection(
                     title: "삭제와 보관",
@@ -113,7 +150,7 @@ struct FitMatchSupportView: View {
 
                 FitMatchReleaseSection(
                     title: "상품을 불러오지 못할 때",
-                    content: "무신사·유니클로·ZARA·에잇세컨즈(SSF샵)의 실제 상품 페이지 링크인지 확인하고 다시 시도해 주세요. 쇼핑몰의 페이지나 사이즈표 형식이 변경되면 일시적으로 분석하지 못할 수 있습니다."
+                    content: "무신사·유니클로·ZARA·에잇세컨즈(SSF샵)·안다르·탑텐의 실제 상품 페이지 링크인지 확인하고 다시 시도해 주세요. 쇼핑몰의 페이지나 사이즈표 형식이 변경되면 일시적으로 분석하지 못할 수 있습니다."
                 )
                 FitMatchReleaseSection(
                     title: "저장 오류가 표시될 때",
