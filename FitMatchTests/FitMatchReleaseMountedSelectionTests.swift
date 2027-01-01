@@ -4,6 +4,8 @@ import Testing
 import UIKit
 @testable import FitMatch
 
+#if DEBUG
+/// Requires the Debug-only FitMatchReleaseSelectionProbe in CompareFlowSheet.
 /// Real mounted view state and button owners; remote receipts are synthetic.
 /// This does not claim physical taps, live authentication, or database E2E.
 @MainActor
@@ -61,7 +63,7 @@ struct FitMatchReleaseMountedSelectionTests {
         try container.mainContext.save()
         let probe = FitMatchReleaseSelectionProbe()
         let root = NavigationStack {
-            CompareFlowSheet(testingViewModel: viewModel, initialURL: fixture.url.absoluteString)
+            CompareFlowSheet(testingViewModel: viewModel, initialURL: fixture.url.absoluteString, directOnly: true)
         }
         .modelContainer(container)
         .environmentObject(FitMatchAuthSessionStore(client: nil))
@@ -79,7 +81,7 @@ struct FitMatchReleaseMountedSelectionTests {
             probe.result = nil
         }
         try await waitUntil("candidate screen: \(viewModel.errorMessage ?? "pending")") {
-            probe.flow?.releaseSelectionStep == "comparisonSummary"
+            probe.flow?.releaseSelectionStep == "closetSelection"
         }
         let flow = try #require(probe.flow)
         #expect(Set(flow.releaseCandidateIDs) == Set([first.id, second.id]))
@@ -108,7 +110,7 @@ struct FitMatchReleaseMountedSelectionTests {
 
         firstResult.releaseShowOtherCloset()
         try await waitUntil("actual result subtree removed") {
-            flow.releaseSelectionStep == "comparisonSummary"
+            flow.releaseSelectionStep == "closetSelection"
                 && probe.resultDisappearances.contains(firstHistoryID)
         }
         #expect(flow.releaseSelectedClosetID == nil)
@@ -153,3 +155,4 @@ struct FitMatchReleaseMountedSelectionTests {
         try #require(condition(), Comment(rawValue: phase))
     }
 }
+#endif

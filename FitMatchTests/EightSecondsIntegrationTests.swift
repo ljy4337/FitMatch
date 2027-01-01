@@ -93,6 +93,38 @@ final class EightSecondsIntegrationTests: XCTestCase {
         #endif
     }
 
+    // Separate from the catalog launch check. A real listing can go out of stock
+    // while the parser, option selection and feed still behave correctly.
+    func testLiveSoldOutListingIsExcludedFromDiscovery() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["FITMATCH_LIVE_DISCOVERY"] == "1",
+              let soldID = environment["FITMATCH_QA_SOLD_OUT_ITEM"],
+              let availableID = environment["FITMATCH_QA_AVAILABLE_ITEM"] else {
+            throw XCTSkip("Requires a sold-out listing and an available control from the live audit.")
+        }
+        let items = FitMatchDiscoveryCatalog.initial.filter { $0.shop == .eightSeconds }
+        let soldSeed = try XCTUnwrap(items.first { $0.id == soldID })
+        let availableSeed = try XCTUnwrap(items.first { $0.id == availableID })
+        XCTAssertNotEqual(soldSeed.familyID, availableSeed.familyID)
+        let sold = await FitMatchDiscoveryCatalog.refreshOpened(soldSeed)
+        let available = await FitMatchDiscoveryCatalog.refreshOpened(availableSeed)
+        XCTAssertEqual(sold.stock, .soldOut)
+        let inventory = try XCTUnwrap(sold.sizeInventory)
+        XCTAssertFalse(inventory.isEmpty)
+        XCTAssertTrue(inventory.allSatisfy { $0.stock == .soldOut })
+        let info = try await ProductURLParserService().parse(urlString: sold.url.absoluteString)
+        let payload = try XCTUnwrap(info.fitMatchProductObservationRequest()).payload
+        XCTAssertEqual(payload.externalProductID, soldID)
+        let sizes = payload.variants.flatMap(\.sizes)
+        XCTAssertEqual(sizes.count, inventory.count)
+        XCTAssertTrue(sizes.allSatisfy { $0.stockStatus == "SOLD_OUT" })
+        XCTAssertEqual(available.stock, .inStock)
+        XCTAssertTrue(try XCTUnwrap(available.sizeInventory).contains { $0.stock == .inStock })
+        let feed = FitMatchDiscovery.feed(items: [sold, available], signals: [])
+        XCTAssertEqual(feed.taste.map(\.id), [availableID])
+        XCTAssertFalse(feed.recent.contains { $0.id == soldID })
+    }
+
     func testLiveStorefrontToObservation() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
         let sampleIDs: Set<String> = [
@@ -104,11 +136,13 @@ final class EightSecondsIntegrationTests: XCTestCase {
         let audiences = ["SFMA44A04A04A01A01": "MEN", "SFMA44A04A04A01A03": "MEN",
                          "SFMA44A04A04A05": "MEN", "SFMA42A04A05": "MEN",
                          "SFMA41A04A08": "WOMEN", "SFMA41A03A02": "WOMEN"]
+        var availableItemCount = 0
         for item in items {
             let opened = await FitMatchDiscoveryCatalog.refreshOpened(item)
             XCTAssertNotNil(opened.price, item.id)
             XCTAssertNotEqual(opened.stock, .unknown, item.id)
-            XCTAssertFalse(try XCTUnwrap(opened.sizeInventory).isEmpty)
+            let inventory = try XCTUnwrap(opened.sizeInventory, item.id)
+            XCTAssertFalse(inventory.isEmpty, item.id)
             let info = try await ProductURLParserService().parse(urlString: item.url.absoluteString)
             let request = try XCTUnwrap(info.fitMatchProductObservationRequest())
             let payload = request.payload
@@ -126,9 +160,47 @@ final class EightSecondsIntegrationTests: XCTestCase {
             let rows = try XCTUnwrap(payload.variants.first?.sizes)
             XCTAssertTrue(rows.flatMap(\.measurements).allSatisfy { $0.parserCode == "eight_seconds" && $0.rawCode == $0.rawLabel })
             XCTAssertEqual(rows.count, info.sizes.count)
-            XCTAssertTrue(rows.contains { $0.stockStatus == "AVAILABLE" })
+            // The chart can include sizes that no longer have a selling option.
+            // Require exact option evidence for each stock claim, in both directions.
+            XCTAssertEqual(Set(rows.map(\.sizeLabel)).count, rows.count, item.id)
+            XCTAssertEqual(Set(rows.compactMap { $0.availabilityEvidence["item_id"] }), Set(inventory.map(\.id)), item.id)
+            for row in rows {
+                let context = "\(item.id) / \(row.sizeLabel)"
+                guard let option = inventory.first(where: { $0.label == row.sizeLabel }) else {
+                    XCTAssertEqual(row.stockStatus, "UNKNOWN", context)
+                    XCTAssertTrue(row.availabilityEvidence.isEmpty, context)
+                    XCTAssertNil(row.availabilityObservedAt, context)
+                    continue
+                }
+                XCTAssertEqual(row.availabilityEvidence["item_id"], option.id, context)
+                XCTAssertNotNil(row.availabilityObservedAt, context)
+                XCTAssertNotNil(row.availabilityValidUntil, context)
+                switch option.stock {
+                case .inStock: XCTAssertEqual(row.stockStatus, "AVAILABLE", context)
+                case .soldOut: XCTAssertEqual(row.stockStatus, "SOLD_OUT", context)
+                case .stopped: XCTFail("Sale ended: \(context)")
+                case .unknown: XCTFail("Unverified storefront inventory: \(context)")
+                }
+            }
+            switch opened.stock {
+            case .inStock:
+                XCTAssertTrue(rows.contains { $0.stockStatus == "AVAILABLE" }, item.id)
+                XCTAssertFalse(info.productMetadata.isOutOfStock, item.id)
+                availableItemCount += 1
+            case .soldOut:
+                XCTAssertTrue(inventory.allSatisfy { $0.stock == .soldOut }, item.id)
+                XCTAssertTrue(info.productMetadata.isOutOfStock, item.id)
+                XCTAssertFalse(rows.contains { $0.stockStatus == "AVAILABLE" }, item.id)
+                let feed = FitMatchDiscovery.feed(items: [opened], signals: [])
+                XCTAssertTrue(feed.taste.isEmpty && feed.recent.isEmpty, item.id)
+            case .stopped:
+                XCTFail("Sale ended: \(item.id)")
+            case .unknown:
+                XCTFail("Unverified storefront offer: \(item.id)")
+            }
             print("SSF observation", item.id, rows.count, rows.flatMap(\.measurements).count)
             try savePublicFixture(request)
         }
+        XCTAssertGreaterThan(availableItemCount, 0, "A positive stock control is required")
     }
 }

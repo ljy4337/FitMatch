@@ -61,7 +61,9 @@ struct SizeComparisonDecision: Equatable {
         var weights = 0.0
         for row in rows {
             let difference = row.productValue - row.referenceValue
-            guard row.measurementCode.presentationDisplayKind == MeasurementResolver.displayKind(for: row.kind),
+            guard row.productValue.isFinite, row.referenceValue.isFinite, row.absoluteDifference.isFinite,
+                  row.effectiveWeight.isFinite, row.effectiveWeight > 0,
+                  row.measurementCode.presentationDisplayKind == MeasurementResolver.displayKind(for: row.kind),
                   row.measurementCode != .standardBodyChestCircumference,
                   abs(difference - row.signedDifference) < 0.000001,
                   abs(abs(row.signedDifference) - row.absoluteDifference) < 0.000001,
@@ -85,6 +87,20 @@ struct SizeComparisonDecision: Equatable {
         measurements: [UsedMeasurementCalculationSnapshot],
         additionalMeasurements: [UsedMeasurementCalculationSnapshot] = []
     ) -> Self {
+        guard status == .confirmed, verifiesScore(measurements, score: score) else {
+            return Self(overallScore: nil, comparedCount: 0, missingCoreDimensions: [], differenceSummary: "")
+        }
+        return report(group: group, score: score, status: status, measurements: measurements,
+                      additionalMeasurements: additionalMeasurements)
+    }
+
+    // Legacy direct results have an approved score, not a purchase verdict.
+    // Present only the stored facts. Never rerun scoring, ranking, or AI on read.
+    static func report(
+        group: FitMatchComparisonGroup?, score: Int, status: MeasurementComparisonStatus,
+        measurements: [UsedMeasurementCalculationSnapshot],
+        additionalMeasurements: [UsedMeasurementCalculationSnapshot]
+    ) -> Self {
         let used = status == .confirmed ? measurements.filter {
             $0.productValue.isFinite && $0.referenceValue.isFinite
                 && $0.productValue > 0 && $0.referenceValue > 0
@@ -92,7 +108,14 @@ struct SizeComparisonDecision: Equatable {
                 && $0.effectiveWeight > 0
                 && $0.measurementCode != .unknown && $0.measurementCode != .legacyUnknown
         } : []
-        guard used.count == measurements.count, verifiesScore(used, score: score) else {
+        guard !used.isEmpty, used.count == measurements.count, (0...100).contains(score),
+              Set(used.map(\.kind)).count == used.count, Set(used.map(\.measurementCode)).count == used.count,
+              used.allSatisfy({ row in
+                  row.measurementCode.presentationDisplayKind == MeasurementResolver.displayKind(for: row.kind)
+                      && row.measurementCode != .standardBodyChestCircumference
+                      && abs((row.productValue - row.referenceValue) - row.signedDifference) < 0.000001
+                      && abs(abs(row.signedDifference) - row.absoluteDifference) < 0.000001
+              }) else {
             return Self(overallScore: nil, comparedCount: 0, missingCoreDimensions: [], differenceSummary: "")
         }
         let kinds = Set(used.map(\.kind))
@@ -162,7 +185,7 @@ struct SizeComparisonDecision: Equatable {
 
 extension RecommendationHistory {
     var sizeComparisonDecision: SizeComparisonDecision {
-        SizeComparisonDecision.make(
+        SizeComparisonDecision.report(
             group: userFit.comparisonGroup, score: recommendationScore, status: comparisonStatus,
             measurements: calculationSnapshot?.usedMeasurements ?? [],
             additionalMeasurements: calculationSnapshot?.additionalMeasurements ?? []

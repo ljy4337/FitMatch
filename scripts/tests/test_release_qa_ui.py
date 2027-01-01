@@ -64,3 +64,18 @@ class JourneyChecks(TestCase):
         ):
             self.assertEqual(ui.linked_history(self.client, {}, Path('.')), ('PASS', [one, two], [two]))
         self.assertEqual(self.client.rpc.call_count, 5)
+
+    def test_repeated_product_requires_one_independent_new_request(self):
+        target = ('product', 'color', 'size')
+        old = dict(productId='product', variantId='color', origin='measurementsOnly',
+                   decision=None, directRecordIds=[], requestId='previous')
+        new = dict(old, requestId='new')
+        before = {'previous': old}
+        ui.verify_automatic(before, {**before, 'new': new}, target)
+        for invalid in (before, {'new': new}, {'previous': new, 'new': new},
+                        {**before, 'new': new, 'extra': dict(new, requestId='extra')},
+                        {**before, 'new': dict(new, directRecordIds=['unrelated'])},
+                        {**before, 'new': dict(new, variantId='another')},
+                        {**before, 'new': dict(new, decision={'verdict': 'hold'})}):
+            with self.subTest(rows=invalid), self.assertRaises(ui.db.Failed):
+                ui.verify_automatic(before, invalid, target)

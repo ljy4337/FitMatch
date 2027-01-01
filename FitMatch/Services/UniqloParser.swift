@@ -816,7 +816,7 @@ struct UniqloSizeAPIParser {
         }
     }
 
-    private static func normalizedDisplayCode(_ value: String) -> String {
+    nonisolated private static func normalizedDisplayCode(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count == 3, trimmed.hasPrefix("0") else { return trimmed }
         return String(trimmed.dropFirst())

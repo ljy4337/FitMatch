@@ -14,10 +14,16 @@ struct FitMatchAIDiagnosticTests {
 
     @Test func skipUnusableCatalogCallsButAllowUnknownPublicStyles() throws {
         let catalog = FitMatchDiscoveryCatalog.initial
-        // Missing an explicit style is insufficient evidence to call a paid model.
-        #expect(catalog.filter { $0.features.style == nil }.count == 45)
+        // Preserve the original cohort and audit the additional two shops separately.
+        let withoutStyle = catalog.filter { $0.features.style == nil }
+        #expect(withoutStyle.filter { $0.shop != .topTen && $0.shop != .andar }.count == 45)
+        for shop in [FitMatchDiscovery.Shop.topTen, .andar] {
+            let added = withoutStyle.filter { $0.shop == shop }
+            #expect(added.count == 4)
+            #expect(added.allSatisfy { !FitMatchDiscoveryCatalogAI.needsAutomaticClassification($0) })
+        }
         // The SSF title contains 에센셜, a public cue allowed by the Edge styleCues policy.
-        // Eligibility alone must not assign an AI style to this product or the other 44 unknowns.
+        // Eligibility alone must not assign any unknown style.
         let candidates = catalog.filter(FitMatchDiscoveryCatalogAI.needsAutomaticClassification)
         #expect(candidates.map(\.id) == ["GM0025121591698"])
         let denim = try #require(candidates.first)

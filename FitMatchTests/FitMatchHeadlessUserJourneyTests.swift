@@ -2841,9 +2841,27 @@ private enum HeadlessJourneyHarness {
                     message: "Unmapped product acquired comparison authority")
         try require(viewModel.requiresComparisonGroupSelection && viewModel.errorMessage == nil,
                     scenario: scenario.id, message: "Unmapped product must show group selection")
+        try require(viewModel.fitDecisionTarget == nil, scenario: scenario.id,
+                    message: "No decision target before explicit group choice")
         viewModel.selectComparisonGroupForCurrentComparison(.tops)
         try require(!viewModel.hasServerValidatedSessionComparisonContext, scenario: scenario.id,
                     message: "Local choice cannot grant server authority")
+        let target = try #require(viewModel.fitDecisionTarget)
+        let display = try #require(viewModel.makeProductForClosetRegistration(brand: nil))
+        let purchase = try #require(viewModel.makeProductForClosetRegistration(brand: nil))
+        try require(target.productID == fixture.productID && display.id == target.productID
+                    && purchase.id == target.productID, scenario: scenario.id,
+                    message: "Summary and purchase sheet must retain the same runtime product")
+        let context = viewModel.closetRegistrationServerContext
+        try require(context.classificationState == .reviewRequired
+                    && purchase.classificationAuthorityProvenance == .serverReviewRequired
+                    && !viewModel.hasServerComparisonReadyAuthority, scenario: scenario.id,
+                    message: "Product identity must not grant classification approval")
+        try require(!purchase.sizes.isEmpty && purchase.sizes.allSatisfy { size in
+            guard let key = context.identity(for: size.id) else { return false }
+            return key.productID == target.productID && key.productVariantID == target.variant.id
+                && target.variant.sizes.contains { $0.id == key.productSizeID }
+        }, scenario: scenario.id, message: "Purchase must keep the exact runtime option IDs")
         let calls = await remote.calls()
         try require(calls == ["observation", "runtime"], scenario: scenario.id,
                     message: "Group choice must not call retired classification mutations")

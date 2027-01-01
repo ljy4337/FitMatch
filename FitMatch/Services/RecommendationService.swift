@@ -181,7 +181,7 @@ struct RecommendationService {
                 reason: best == nil ? "목록 결과를 확인하지 못했어요. 옷을 선택하면 서버에서 비교해요." : nil
             )
         }
-        summaries.sort(by: Self.preferredClosetComparisonSummary)
+        summaries.sort { Self.preferredClosetComparisonSummary($0, $1) }
         var nextRank = 1
         for index in summaries.indices where summaries[index].evidenceState == .comparable {
             summaries[index].rank = nextRank
@@ -229,10 +229,10 @@ struct RecommendationService {
             }
             let confirmed = analyses
                 .filter { $0.result.status == .confirmed }
-                .sorted(by: Self.preferredClosetPreviewAnalysis)
+                .sorted { Self.preferredClosetPreviewAnalysis($0, $1) }
                 .first
             let bestEvidence = confirmed ?? analyses
-                .sorted(by: Self.preferredClosetPreviewAnalysis)
+                .sorted { Self.preferredClosetPreviewAnalysis($0, $1) }
                 .first
             let result = bestEvidence?.result
             let reason: String?
@@ -256,7 +256,7 @@ struct RecommendationService {
             )
         }
 
-        summaries.sort(by: Self.preferredClosetComparisonSummary)
+        summaries.sort { Self.preferredClosetComparisonSummary($0, $1) }
         var nextRank = 1
         for index in summaries.indices where summaries[index].evidenceState == .comparable {
             summaries[index].rank = nextRank

@@ -7,17 +7,49 @@ struct SharedSelectionTests {
     private struct Attachment: FitMatchShareAttachmentLoading {
         var primary: URL?
         var page: String?
+        var standalone: String?
         var hasURLItem: Bool { primary != nil }
         var hasPlainTextItem: Bool { false }
         func loadURLItem() async -> Any? { primary }
         func loadPlainTextItem() async -> Any? { nil }
         func loadSafariItem() async -> Any? {
+            if let standalone { return [NSExtensionJavaScriptPreprocessingResultsKey: ["pageURL": standalone]] }
             guard let page else { return nil }
             return [NSExtensionJavaScriptPreprocessingResultsKey: ["productURL": page]]
         }
     }
 
     private let base = "https://www.uniqlo.com/kr/ko/products/E487595-000/00"
+
+    @Test func safariPropertyListWithoutURLAttachment() async {
+        let ssf = "https://m.ssfshop.com/8-seconds/GM0026081879288/good"
+        for value in [ssf, base, "https://www.musinsa.com/products/4096130",
+                      "https://www.zara.com/kr/ko/example-p06224446.html?v1=545410220",
+                      "https://andar.co.kr/product/detail.html?product_no=9500&item_code=P0000OBK00PV",
+                      "https://topten10.goodwearmall.com/product/MSG1JP1006BK/detail"] {
+            let url = await FitMatchShareAttachmentExtractionAction.firstSupportedURL(from: [Attachment(standalone: value)])
+            #expect(url?.absoluteString == value)
+        }
+        for invalid in [ssf + "?tracking=secret", ssf + "#target", base + query,
+                        ssf.replacingOccurrences(of: "8-seconds", with: "other"),
+                        ssf.replacingOccurrences(of: "ssfshop.com", with: "ssfshop.com.example.org"),
+                        "https://www.musinsa.com/orders/10",
+                        "https://www.zara.com/kr/ko/test-p06224446.html?v1=123&v1=456"] {
+            #expect(await FitMatchShareAttachmentExtractionAction.firstSupportedURL(from: [
+                Attachment(standalone: invalid)
+            ]) == nil)
+        }
+        let bare = Attachment(standalone: base)
+        let first = Attachment(standalone: ssf)
+        #expect(await FitMatchShareAttachmentExtractionAction.firstSupportedURL(from: [first, bare]) == nil)
+        #expect(await FitMatchShareAttachmentExtractionAction.firstSupportedURL(from: [
+            first, Attachment(page: base + query)
+        ]) == nil)
+        let supplied = Attachment(primary: URL(string: base + query))
+        #expect(await FitMatchShareAttachmentExtractionAction.firstSupportedURL(from: [
+            bare, supplied
+        ])?.absoluteString == base + query)
+    }
     private let query = "?colorDisplayCode=39&pldDisplayCode=000&sizeDisplayCode=005"
 
     @Test func pageSelectionSurvivesCanonicalURLAndSeparateProvider() async throws {

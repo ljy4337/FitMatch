@@ -1,27 +1,5 @@
 import Foundation
-#if FITMATCH_QA
 import Supabase
-
-/// Versioned per account on this device. A changed disclosure or purpose
-/// needs a new policy version and a fresh choice.
-enum FitMatchSizeAIConsent {
-    static let disclosure = "옷 종류, 부위별 치수 차이와 비교 기준, 옷의 수와 착용감 집계를 OpenAI로 보내요. 계정 정보, 상품명, 옷의 원본 치수는 보내지 않아요."
-
-    private static func key(_ owner: UUID) -> String { "fitmatch.sizeAIConsent.v1.\(owner.uuidString)" }
-
-    static func choice(for owner: UUID, defaults: UserDefaults = .standard) -> Bool? {
-        defaults.object(forKey: key(owner)) as? Bool
-    }
-
-    static func save(_ allowed: Bool, for owner: UUID, defaults: UserDefaults = .standard) {
-        defaults.set(allowed, forKey: key(owner))
-    }
-
-    static func clear(for owner: UUID, defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: key(owner))
-    }
-}
-#endif
 
 /// Short-lived state. The choice and the one-tap answer can only refer to
 /// the request that produced the plan, never the next item or another user.

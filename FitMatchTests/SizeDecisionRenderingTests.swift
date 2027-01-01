@@ -6,6 +6,7 @@ import SwiftData
 @MainActor
 final class SizeDecisionRenderingTests: XCTestCase {
     func testPartialAndCompleteResultCardsRender() async throws {
+        #if DEBUG
         let schema = Schema(FitMatchSchemaV1.models)
         let container = try ModelContainer(for: schema,
             configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
@@ -30,6 +31,14 @@ final class SizeDecisionRenderingTests: XCTestCase {
                 recommendationScore: comparison.score, comparisonResult: comparison)
             container.mainContext.insert(history)
             XCTAssertEqual(history.sizeComparisonDecision.overallScore, full ? 97 : nil)
+            // A restored direct comparison is a frozen measurement report.
+            let savedEvidence = history.calculationSnapshot
+            let savedDecision = history.sizeComparisonDecision
+            for _ in 0..<10 {
+                XCTAssertEqual(history.sizeComparisonDecision, savedDecision)
+                XCTAssertEqual(history.calculationSnapshot, savedEvidence)
+                XCTAssertEqual(history.recommendedSizeForDisplay, "L")
+            }
             let view = RecommendationResultView(result: history).releaseSizeDecisionCard
                 .padding(16).frame(width: 393).background(Color(.systemBackground))
                 .environment(\.colorScheme, .light).modelContainer(container)
@@ -42,5 +51,8 @@ final class SizeDecisionRenderingTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+        #else
+        throw XCTSkip("The isolated releaseSizeDecisionCard preview exists only in Debug builds.")
+        #endif
     }
 }

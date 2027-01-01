@@ -6,6 +6,10 @@ import { qaAdvicePolicy, requestDigest, validBlockedLimit } from "./qa-requests.
 import { syntheticIntent, validateIntentOutput, validateShoppingIntent } from "./shopping-intent.mjs"
 import { sizeDecisionAction } from "./size-decision.mjs"
 
+import { analyzeFit } from "./fit-analysis.mjs"
+import { fitAction } from "./fit-verdict.mjs"
+import { fitStorage, fitQAConfiguration } from "./fit-store.mjs"
+
 const env = (name: string) => Deno.env.get(name)
 const projectURL = env("SUPABASE_URL")!
 const qa = isQAProject(projectURL)
@@ -141,7 +145,7 @@ Deno.serve(async (request: Request) => {
   const authorization = request.headers.get("authorization")
   if (!authorization?.startsWith("Bearer ")) return error("authentication_required", 401)
   const declaredLength = Number(request.headers.get("content-length"))
-  const bodyLimit = qa ? sizeDecisionBodyLimit : ordinaryBodyLimit
+  const bodyLimit = 128 * 1024 // v2 transports verified option IDs, never arbitrary prompts
   if (!request.body || declaredLength > bodyLimit) return error("size", 413)
   const client = createClient(projectURL, env("SUPABASE_ANON_KEY")!, authOptions)
   const { data, error: authError } = await client.auth.getUser(authorization.slice(7))
@@ -170,7 +174,33 @@ Deno.serve(async (request: Request) => {
       if (oversized) return error("size", 413)
       throw cause
     }
-    if (oversized && body?.action !== sizeDecisionAction) return error("size", 413)
+    if (body?.action === fitAction) {
+      if (!allow(data.user.id, Date.now())) return error("slow_down", 429)
+      const authenticated = createClient(projectURL, env("SUPABASE_ANON_KEY")!, {
+        ...authOptions, global: { headers: { Authorization: authorization } },
+      })
+      let config = null
+      try { config = configuration(env, fitAction) } catch { /* measurement data remains available */ }
+      const enabled = env("FITMATCH_FIT_AI_ENABLED")
+      try {
+        const storage = fitStorage(authenticated, serviceClient(), data.user.id, request.signal)
+        config = await fitQAConfiguration(config, storage, qa, data.user.app_metadata?.fit_validation,
+          enabled === undefined || enabled === "true")
+        return reply(await analyzeFit(body, {
+          owner: data.user.id,
+          storage,
+          enabled: enabled === undefined || enabled === "true",
+          config, signal: request.signal,
+          log: (meta: unknown) => console.info(JSON.stringify(meta)),
+        }))
+      } catch (cause) {
+        if (cause instanceof Error && cause.message === "invalid_request") return error("invalid_request", 400)
+        if (cause instanceof Error && cause.message === "stale") return error("stale", 409)
+        return error("unavailable", 503)
+      }
+    }
+    if (oversized && (!qa || body?.action !== sizeDecisionAction ||
+        Math.max(offset, declaredLength || 0) > sizeDecisionBodyLimit)) return error("size", 413)
     if (body?.action === "shopping_intent_v1" && qa) {
       const liveSetting = env("FITMATCH_QA_SHOPPING_INTENT_LIVE")
       const parsed = validateShoppingIntent(body, {

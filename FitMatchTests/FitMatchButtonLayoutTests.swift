@@ -5,17 +5,24 @@ import UIKit
 
 @MainActor
 struct FitMatchButtonLayoutTests {
+    #if DEBUG
+    // FitMatchCard supplies the geometry observer only in Debug builds.
     @Test func longProductTextDoesNotCompressChangeClosetButton() async throws {
         for width: CGFloat in [320, 375, 430] {
             let short = try await referenceButtonFrame(width: width, longText: false)
             let long = try await referenceButtonFrame(width: width, longText: true)
             #expect(abs(short.width - long.width) < 1)
-            #expect(abs(long.height - 38) < 1)
-            #expect(long.width > 120)
-            #expect(long.maxX <= width)
-            #expect(long.minX >= 0)
+            // ResultClosetReferenceCard now uses the short "옷 변경" label.
+            // Long product text must leave both dimensions and padding intact.
+            #expect(abs(short.height - long.height) < 1)
+            #expect(long.width >= 60)
+            #expect(long.height >= 44)
+            #expect(long.maxX <= width - 16 + 1)
+            #expect(long.minX >= 16 - 1)
         }
     }
+
+    #endif
 
     @Test func longActionTextStaysWithinOneLineAndAvailableWidth() {
         let title = String(repeating: "아주 긴 버튼 이름 ", count: 8)
@@ -43,6 +50,7 @@ struct FitMatchButtonLayoutTests {
         print("BF1012_LAYOUT common screenshot=\(path.path)")
     }
 
+    #if DEBUG
     private func referenceButtonFrame(width: CGFloat, longText: Bool) async throws -> CGRect {
         let repeated = String(repeating: "러스트릭 반소매 티셔츠 매우 긴 상품명 ", count: 10)
         var measuredFrame: CGRect?
@@ -71,5 +79,6 @@ struct FitMatchButtonLayoutTests {
         print("BF1012_LAYOUT width=\(width) long=\(longText) button=\(frame) screenshot=\(path.path)")
         return frame
     }
+    #endif
 
 }

@@ -4,30 +4,50 @@ import SwiftData
 @testable import FitMatch
 
 struct MyClosetSwipeDeletionInteractionTests {
-    @Test func pendingDeletionDisablesRowsAndShowsProgress() throws {
+    @Test func pendingDeletionLocksSelectionAndTracksEachItemUntilCompletion() throws {
         let source = try myClosetViewSource()
+        // Since the multi-select release the list locks for the whole batch.
+        // The individual editor still exposes visible deletion progress.
         #expect(source.contains(".disabled(deletingItemID != nil)"))
-        #expect(source.contains("if deletingItemID == item.id"))
-        #expect(source.contains("ProgressView(\"삭제 중\")"))
+        let batch = try #require(source.components(separatedBy: "private func deleteItems(_ ids: [UUID])").last)
+        #expect(batch.contains("guard deletingItemID == nil, let first = ids.first else { return }"))
+        #expect(batch.contains("deletingItemID = first"))
+        #expect(batch.contains("defer { deletingItemID = nil }"))
+        #expect(batch.contains("for id in ids"))
+        #expect(batch.contains("deletingItemID = id"))
+        #expect(batch.contains("guard authSession.authenticatedUserID == owner else { return }"))
         #expect(try closetItemDetailViewSource().contains("ProgressView(\"삭제 중\")"))
     }
 
     @Test func nativeSwipeUsesConfirmationForBothEntryPoints() throws {
         let source = try myClosetViewSource()
         let history = try sourceFile(named: "RecommendationHistoryView.swift")
-        let nativeSwipe = ".swipeActions(edge: .trailing, allowsFullSwipe: true)"
-        #expect(source.contains(nativeSwipe))
-        #expect(history.contains(nativeSwipe))
+        let nativeSwipe = ".swipeActions(edge: .trailing, allowsFullSwipe: false)"
+        for view in [source, history] {
+            #expect(view.contains(nativeSwipe))
+            #expect(view.contains("if !selection.active"))
+            #expect(view.contains("pendingDeleteIDs = Array(selection.ids)"))
+            #expect(view.contains("get: { !pendingDeleteIDs.isEmpty }"))
+            #expect(view.contains("Button(\"취소\", role: .cancel)"))
+            #expect(view.contains("Button(\"삭제\", role: .destructive)"))
+        }
         let swipe = try #require(source.components(separatedBy: nativeSwipe).last)
             .components(separatedBy: ".listRowSeparator")[0]
-        #expect(swipe.contains("guard deletingItemID == nil else { return }"))
-        #expect(swipe.contains("pendingDeleteItem = item"))
-        #expect(swipe.contains("Label(\"삭제\", systemImage: \"trash\")"))
-        #expect(swipe.contains(".tint(.red)"))
-        #expect(!swipe.contains("deleteItem(item)"))
-        #expect(!swipe.contains("role: .destructive"))
-        #expect(source.contains("guard let item = pendingDeleteItem else { return }"))
-        #expect(source.contains("deleteItem(item)"))
+        let historyAction = try #require(history.components(separatedBy: "private func deleteSwipeButton(").last)
+            .components(separatedBy: "\n}")[0]
+        #expect(swipe.contains(".disabled(deletingItemID != nil)"))
+        #expect(swipe.contains("pendingDeleteIDs = [item.id]"))
+        #expect(historyAction.contains("pendingDeleteIDs = [record.recordID]"))
+        for action in [swipe, historyAction] {
+            #expect(action.contains("Label(\"삭제\", systemImage: \"trash\")"))
+            #expect(action.contains(".tint(.red)"))
+            #expect(!action.contains("deleteItem("))
+            #expect(!action.contains("deleteItems("))
+            #expect(!action.contains("deleteHistories("))
+            #expect(!action.contains("role: .destructive"))
+        }
+        #expect(source.contains("deleteItems(ids)"))
+        #expect(history.contains("deleteHistories(ids)"))
         #expect(!source.contains("MyClosetSwipeDeleteRow"))
         #expect(!source.contains("DragGesture"))
     }

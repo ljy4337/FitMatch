@@ -29,7 +29,7 @@ enum FitMatchGarmentMeasurementPresence {
             return .unknown
         }
 
-        return parsedProduct.sizes.contains(where: hasAnyMeasurement(in:))
+        return parsedProduct.sizes.contains { hasAnyMeasurement(in: $0) }
             ? .available
             : .none
     }

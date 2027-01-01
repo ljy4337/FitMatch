@@ -175,7 +175,7 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
     }
     var used: [Garment] { garments.filter { usedIds.contains($0.id) } }
 
-    @MainActor private func validateMatch(_ match: Match) throws {
+    @MainActor private func validateMatch(_ match: Match, replayingReceipt: Bool) throws {
         guard let item = garments.first(where: { $0.id == match.id }),
               usedIds.contains(item.id) || (item.comfort == .good && item.fit != nil &&
                 excluded.contains { $0.id == match.id && $0.reason == "other_fit" }),
@@ -202,11 +202,19 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                 } else {
                     scoreGap = gap
                 }
-                points += Double(MeasurementComparisonEngine.itemScore(absoluteDifference: scoreGap)) * fact.weight
+                if !replayingReceipt {
+                    points += Double(MeasurementComparisonEngine.itemScore(absoluteDifference: scoreGap)) * fact.weight
+                }
                 difference += gap * fact.weight
                 weights += fact.weight
             }
             guard weights.isFinite, weights > 0 else { throw PersonalSizeService.Failure.invalid }
+            if replayingReceipt {
+                if row.id == match.sizeId, abs(match.distance - difference / weights) >= 1e-6 {
+                    throw PersonalSizeService.Failure.invalid
+                }
+                continue
+            }
             let score = Int((points / weights + 1e-9).rounded())
             if row.id == match.sizeId {
                 guard abs(match.distance - difference / weights) < 1e-6 else { throw PersonalSizeService.Failure.invalid }
@@ -220,6 +228,17 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
     }
 
     @MainActor func validate(owner: UUID) throws {
+        try validate(owner: owner, replayingReceipt: false)
+    }
+
+    /// Authenticated legacy history has an immutable selection. Verify the
+    /// receipt and its observations without deriving a score or a new winner.
+    @MainActor func validateHistory(owner: UUID) throws {
+        guard status.offersSize else { throw PersonalSizeService.Failure.invalid }
+        try validate(owner: owner, replayingReceipt: true)
+    }
+
+    @MainActor private func validate(owner: UUID, replayingReceipt: Bool) throws {
         let sizeIDs = Set(sizes.map(\.id))
         let usedSet = Set(usedIds)
         let excludedSet = Set(excluded.map(\.id))
@@ -266,7 +285,7 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                     hasReferenceEvidence
             else { throw PersonalSizeService.Failure.invalid }
         }
-        if decisionMethod == .wardrobe, let pick = selection {
+        if !replayingReceipt, decisionMethod == .wardrobe, let pick = selection {
             guard used.count >= 3, results.count >= 2, let error = pick.wardrobeDistance,
                   results.allSatisfy({ row in
                       guard row.id != pick.id else { return true }
@@ -279,7 +298,11 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
         if let matches {
             guard Set(matches.map(\.id)).count == matches.count,
                   !results.isEmpty || matches.isEmpty else { throw PersonalSizeService.Failure.invalid }
-            for match in matches { try validateMatch(match) }
+            for match in matches {
+                guard match.distance.isFinite, match.distance >= 0
+                else { throw PersonalSizeService.Failure.invalid }
+                try validateMatch(match, replayingReceipt: replayingReceipt)
+            }
         }
         guard !results.isEmpty else {
             if balance != nil || status.offersSize || status == .tie || status == .largeDifference {
@@ -295,7 +318,7 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                   let chosen = selection, let best = chosen.balanceDistance,
                   results.allSatisfy({ row in
                       guard let value = row.balanceDistance, value.isFinite else { return false }
-                      return row.id == chosen.id || (value * 1e6).rounded() > (best * 1e6).rounded()
+                      return replayingReceipt || row.id == chosen.id || (value * 1e6).rounded() > (best * 1e6).rounded()
                   }) else { throw PersonalSizeService.Failure.invalid }
         } else if results.contains(where: { $0.balanceDistance != nil }) {
             throw PersonalSizeService.Failure.invalid
@@ -315,7 +338,8 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                 guard m.target > 0, m.center > 0, m.weight > 0, m.step > 0, !m.basis.isEmpty,
                       abs(m.target - m.center - m.delta) < 0.000001,
                       m.warning == (abs(m.delta) > m.step),
-                      m.points == MeasurementComparisonEngine.itemScore(absoluteDifference: abs(m.delta))
+                      (0...100).contains(m.points),
+                      replayingReceipt || m.points == MeasurementComparisonEngine.itemScore(absoluteDifference: abs(m.delta))
                 else { throw PersonalSizeService.Failure.invalid }
                 var observations: [Double] = []
                 for garment in used {
@@ -327,7 +351,7 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                     else { throw PersonalSizeService.Failure.invalid }
                     observations.append(fact.owned)
                 }
-                if decisionMethod == .wardrobe || balance != nil {
+                if !replayingReceipt && (decisionMethod == .wardrobe || balance != nil) {
                     allDifferences += observations.reduce(0.0) { $0 + abs($1 - m.target) * m.weight }
                     if row.id == selectedSizeId {
                         let width = ["chest_width","chest_circumference","waist_width","waist_circumference",
@@ -348,9 +372,15 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
                 let median = (observations[mid] + observations[(observations.count - 1) / 2]) / 2
                 guard abs(median - m.center) < 0.000001, m.lo == observations.first, m.hi == observations.last
                 else { throw PersonalSizeService.Failure.invalid }
+                if replayingReceipt { continue }
                 sum += Double(m.points) * m.weight
                 weights += m.weight
                 distance += abs(m.delta) * m.weight
+            }
+            if replayingReceipt {
+                guard (0...100).contains(row.score), row.distance.isFinite, row.distance >= 0
+                else { throw PersonalSizeService.Failure.invalid }
+                continue
             }
             if let balance, row.id == selectedSizeId {
                 guard checkedWidth, nearby.count >= 2, nearby.count * 2 >= usedSet.count,
@@ -369,46 +399,12 @@ nonisolated struct PersonalSizeSnapshot: Decodable, Identifiable {
 enum PersonalSizeService {
     enum Failure: Error { case invalid, signedOut }
 
-    nonisolated struct Request: Encodable, Sendable {
-        let p_request_id, p_product_id, p_variant_id: UUID
-        let p_requested_group: String?
-    }
-
+    // Installed clients retain v2/v4 on the server. This app only reads and
+    // hides their receipts. Issuing those RPCs would write a second judgment.
     static func decode<T: Decodable>(_ type: T.Type, data: Data) throws -> T {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(type, from: data)
-    }
-
-    static func recommend(plan: FitMatchServerReferenceSelectionPlan, requestedGroup: String?,
-                          request: UUID, owner: UUID) async throws -> PersonalSizeSnapshot {
-        guard let variant = plan.targetVariantID, let group = plan.targetComparisonGroupCode,
-              let variants = plan.target.runtime.vnext?.variants.filter({ $0.id == variant }),
-              variants.count == 1, let runtime = variants.first else { throw Failure.invalid }
-        let params = Request(p_request_id: request, p_product_id: plan.target.productID,
-                             p_variant_id: variant, p_requested_group: requestedGroup)
-        let rpc = plan.target.runtime.vnext?.product?.sourceCode == "eight_seconds"
-            ? "fitmatch_personal_size_v4" : "fitmatch_personal_size_v2"
-        let data = try await fetch(rpc, owner: owner, params: params)
-        let snapshot = try decode(PersonalSizeSnapshot.self, data: data)
-        try snapshot.validate(owner: owner)
-        if snapshot.denimReference != nil, snapshot.verifiedDenimReference == nil {
-            throw Failure.invalid
-        }
-        guard snapshot.requestId == request, snapshot.productId == plan.target.productID,
-              snapshot.variantId == variant, snapshot.groupCode == group,
-              snapshot.sizes.count == runtime.sizes.count,
-              snapshot.sizes.allSatisfy({ size in
-                  runtime.sizes.contains { $0.id == size.id && $0.sizeLabel == size.label }
-              }),
-              Set(snapshot.garments.map(\.id)).isSubset(of: Set(plan.candidates.filter(\.isSelectable).map(\.closetItemID)))
-        else { throw Failure.invalid }
-        // Only a fresh run is bound to this session's approved preview. History
-        // must remain readable when the closet or the retailer's table changes.
-        try validatePreviews(snapshot, source: plan.target.runtime.vnext?.product?.sourceCode) { id in
-            plan.candidates.first(where: { $0.closetItemID == id })?.comparisonPreview
-        }
-        return snapshot
     }
 
     static func validatePreviews(_ snapshot: PersonalSizeSnapshot, source: String?,
@@ -452,8 +448,7 @@ enum PersonalSizeService {
         let data = try await fetch("fitmatch_personal_size_history_v2", owner: owner, params: ["p_offset": offset])
         let page = try decode([PersonalSizeSnapshot].self, data: data)
         for record in page {
-            try record.validate(owner: owner)
-            guard record.status.offersSize else { throw Failure.invalid }
+            try record.validateHistory(owner: owner)
         }
         return page
     }

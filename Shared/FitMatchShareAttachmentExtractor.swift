@@ -30,10 +30,19 @@ enum FitMatchShareAttachmentExtractionAction {
         // Safari can put the page selection and the stripped URL on separate
         // providers. Never transplant a selection onto a different SKU.
         var page: URL?
+        var standalone: URL?
         for attachment in attachments {
             guard let data = await attachment.loadSafariItem() as? [String: Any],
-                  let payload = data[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any],
-                  let value = payload["productURL"] as? String else { continue }
+                  let payload = data[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any] else { continue }
+            if let source = payload["pageURL"] {
+                guard let string = source as? String, let url = URL(string: string),
+                      isStandaloneProduct(url), page == nil, payload["productURL"] == nil,
+                      standalone == nil || standalone == url else { return nil }
+                standalone = url
+                continue
+            }
+            guard let value = payload["productURL"] as? String else { continue }
+            guard standalone == nil else { return nil }
             guard let url = URL(string: value), isProductPage(url), url.fragment == nil,
                   let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
                   !items.isEmpty, Set(items.map(\.name)).count == items.count,
@@ -58,7 +67,41 @@ enum FitMatchShareAttachmentExtractionAction {
                 return selectedURL(url, page: page)
             }
         }
-        return page
+        // The standalone representation never supplies options to another
+        // attachment. Explicit supported URLs keep their original priority.
+        return page ?? standalone
+    }
+
+    private static func isStandaloneProduct(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              url.fragment == nil, let host = url.host,
+              let provider = FitMatchProductURLRouting.provider(for: url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        let items = components.queryItems ?? []
+        let path = components.percentEncodedPath
+        switch provider {
+        case .uniqlo:
+            return isProductPage(url) && items.isEmpty
+        case .eightSeconds:
+            return items.isEmpty
+        case .andar:
+            return items.allSatisfy { ["product_no", "item_code"].contains($0.name) }
+        case .topTen:
+            return items.allSatisfy { $0.name.lowercased() == "godno" }
+        case .musinsa:
+            return ["musinsa.com", "www.musinsa.com", "m.musinsa.com"].contains(host)
+                && path.range(of: #"^/(products|goods)/[0-9]+/?$"#, options: .regularExpression) != nil
+                && items.count <= 1 && items.allSatisfy {
+                    ["goodsno", "goods_no", "productid", "product_id"].contains($0.name.lowercased())
+                        && $0.value?.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil
+                }
+        case .zara:
+            return ["zara.com", "www.zara.com"].contains(host)
+                && path.range(of: #"^/kr/ko/[^/]+-p[0-9]+\.html$"#, options: .regularExpression) != nil
+                && items.count <= 1 && items.allSatisfy {
+                    $0.name == "v1" && $0.value?.range(of: #"^[0-9]{1,12}$"#, options: .regularExpression) != nil
+                }
+        }
     }
 
     private static func isProductPage(_ url: URL) -> Bool {

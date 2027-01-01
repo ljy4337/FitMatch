@@ -25,6 +25,8 @@ struct RecommendationHistoryView: View {
     @State private var preparationRequestGate = FitMatchHistoryClosetPreparationRequestGate()
     @State private var selectedHistoryIDForDetail: UUID?
     @State private var selectedSizeResultID: UUID?
+    @State private var selectedFitResultID: UUID?
+    @State private var fitHistory = FitHistoryPage()
     @State private var sizeHistory = SizeHistoryPage()
     @State private var sizeHistoryRevision = UUID()
     @State private var saveErrorMessage: String?
@@ -70,10 +72,25 @@ struct RecommendationHistoryView: View {
                 PersonalSizeSavedResultView(record: record, verdict: historyVerdict(for: record))
             }
         }
-        .task(id: SizeHistoryLoadID(owner: authSession.authenticatedUserID, revision: sizeHistoryRevision)) {
-            await loadSizeRecords(reset: true)
+        .navigationDestination(isPresented: Binding(
+            get: { selectedFitResultID != nil },
+            set: { if !$0 { selectedFitResultID = nil } }
+        )) {
+            if let id = selectedFitResultID, let result = fitResultRecords.first(where: { $0.id == id }) {
+                FitMatchSavedFitDecisionView(result: result, directRecords: directRecords(connectedTo: result),
+                                             onRecompare: onRecompare)
+            }
         }
-        .refreshable { await loadSizeRecords(reset: true) }
+        .task(id: SizeHistoryLoadID(owner: authSession.authenticatedUserID, revision: sizeHistoryRevision)) {
+            async let legacy: Void = loadSizeRecords(reset: true)
+            async let current: Void = loadFitRecords(reset: true)
+            _ = await (legacy, current)
+        }
+        .refreshable {
+            async let legacy: Void = loadSizeRecords(reset: true)
+            async let current: Void = loadFitRecords(reset: true)
+            _ = await (legacy, current)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .fitMatchPersonalSizeHistoryDidChange)) { notice in
             if let owner = notice.object as? UUID, owner == authSession.authenticatedUserID {
                 sizeHistoryRevision = UUID()
@@ -133,9 +150,11 @@ struct RecommendationHistoryView: View {
             selection = .init()
             pendingDeleteIDs = []
             selectedSizeResultID = nil
+            selectedFitResultID = nil
             hidingHistoryIDs = []
             saveErrorMessage = nil
             if sizeHistory.owner != authSession.authenticatedUserID { sizeHistory = SizeHistoryPage() }
+            if fitHistory.owner != authSession.authenticatedUserID { fitHistory = FitHistoryPage() }
             invalidateClosetPreparation()
             closetRegistrationPreparation = nil
         }
@@ -177,7 +196,7 @@ struct RecommendationHistoryView: View {
     }
 
     private var showsEmptyState: Bool {
-        selectedScope == .favorite || (!sizeHistory.isLoading && !sizeHistory.failed)
+        !fitHistory.isLoading && !sizeHistory.isLoading && !fitHistory.failed && !sizeHistory.failed
     }
 
     private var emptyHistoryView: some View {
@@ -354,6 +373,7 @@ struct RecommendationHistoryView: View {
 
     private var availableCategories: [ClothingCategory] {
         let categories = histories.map { $0.product.category } + sizeResultRecords.map { TimelineRecord.size($0).category }
+            + fitResultRecords.map { TimelineRecord.fit($0, direct: []).category }
         return Set(categories).sorted { $0.rawValue < $1.rawValue }
     }
 
@@ -389,19 +409,23 @@ struct RecommendationHistoryView: View {
     private func deleteHistories(_ ids: [UUID]) {
         guard hidingHistoryIDs.isEmpty, !ids.isEmpty else { return }
         let owner = authSession.authenticatedUserID
-        let savedIDs = Set(savedSizeRecords.map(\.id))
-        let sessionIDs = Set(sessionSizeRecords.map(\.id)).subtracting(savedIDs)
-        let personalIDs = savedIDs.union(sessionIDs)
-        let containsSavedSize = ids.contains(where: savedIDs.contains)
-        // The same selection control serves both kinds of row. If IDs ever
-        // collide, do not dispatch deletion to either storage path.
-        guard !histories.contains(where: { personalIDs.contains($0.id) && ids.contains($0.id) }) else {
+        let legacyIDs = Set(sizeResultRecords.map(\.id))
+        let fitIDs = Set(fitResultRecords.map(\.id))
+        let analysisIDs = legacyIDs.union(fitIDs)
+        let containsSavedSize = ids.contains(where: analysisIDs.contains)
+        // A group row deletes only the analysis explicitly selected. Linked
+        // direct snapshots remain as independent entries after hiding it.
+        guard ids.allSatisfy({ !legacyIDs.contains($0) || !fitIDs.contains($0) }),
+              !histories.contains(where: { analysisIDs.contains($0.id) && ids.contains($0.id) }) else {
             saveErrorMessage = "기록을 구분하지 못했어요. 다시 불러온 뒤 시도해 주세요."
             return
         }
         selection = .init()
         hidingHistoryIDs = Set(ids)
-        if containsSavedSize { sizeHistory.request = nil }
+        if containsSavedSize {
+            sizeHistory.request = nil
+            fitHistory.request = nil
+        }
 
         Task { @MainActor in
             defer {
@@ -414,10 +438,17 @@ struct RecommendationHistoryView: View {
             for id in ids {
                 guard authSession.authenticatedUserID == owner else { return }
                 let failure: String?
-                if sessionIDs.contains(id), let owner {
-                    recentSizeGuide.removeSessionResult(owner: owner, requestID: id)
-                    failure = nil
-                } else if savedIDs.contains(id), let owner {
+                if fitIDs.contains(id), let owner {
+                    do {
+                        try await FitMatchFitDecisionService.hideHistory(owner: owner, requestID: id)
+                        guard authSession.authenticatedUserID == owner, fitHistory.owner == owner else { return }
+                        fitHistory.records.removeAll { $0.id == id }
+                        NotificationCenter.default.post(name: .fitMatchPersonalSizeHistoryDidChange, object: owner)
+                        failure = nil
+                    } catch {
+                        failure = "분석 결과를 삭제하지 못했어요. 다시 시도해 주세요."
+                    }
+                } else if legacyIDs.contains(id), let owner {
                     do {
                         try await PersonalSizeService.hideHistory(owner: owner, requestID: id)
                         recentSizeGuide.removeVerdict(owner: owner, requestID: id)
@@ -445,20 +476,44 @@ struct RecommendationHistoryView: View {
         }
     }
 
-    private var savedSizeRecords: [PersonalSizeSnapshot] {
+    private var sizeResultRecords: [PersonalSizeSnapshot] {
         guard let owner = authSession.authenticatedUserID, sizeHistory.owner == owner else { return [] }
         return sizeHistory.records
     }
 
-    private var sessionSizeRecords: [PersonalSizeSnapshot] {
-        guard let owner = authSession.authenticatedUserID else { return [] }
-        return recentSizeGuide.sessionResults(owner: owner).filter { $0.ownerId == owner && !$0.status.offersSize }
+    private var fitResultRecords: [FitMatchFitDecisionResult] {
+        guard let owner = authSession.authenticatedUserID, fitHistory.owner == owner else { return [] }
+        return fitHistory.records
     }
 
-    private var sizeResultRecords: [PersonalSizeSnapshot] {
-        let saved = savedSizeRecords
-        let savedIDs = Set(saved.map(\.id))
-        return saved + sessionSizeRecords.filter { !savedIDs.contains($0.id) }
+    private func directRecords(connectedTo result: FitMatchFitDecisionResult) -> [RecommendationHistory] {
+        let links = FitMatchFitHistoryGrouping.directToAnalysis(fitResultRecords)
+        return histories.filter { $0.isServerBackedVNextHistory && links[$0.id] == result.id }
+    }
+
+    private func loadFitRecords(reset: Bool) async {
+        guard let owner = authSession.authenticatedUserID, hidingHistoryIDs.isEmpty else { return }
+        if fitHistory.owner != owner { fitHistory = FitHistoryPage(owner: owner) }
+        guard reset || !fitHistory.isLoading else { return }
+        let request = UUID()
+        let offset = reset ? 0 : fitHistory.offset
+        fitHistory.request = request
+        @MainActor func isCurrent() -> Bool {
+            authSession.authenticatedUserID == owner && fitHistory.owner == owner && fitHistory.request == request
+        }
+        defer { if isCurrent() { fitHistory.request = nil } }
+        do {
+            let page = try await FitMatchFitDecisionService.history(owner: owner, offset: offset)
+            guard !Task.isCancelled, isCurrent() else { return }
+            if reset { fitHistory.records = [] }
+            var ids = Set(fitHistory.records.map(\.id))
+            fitHistory.records += page.filter { ids.insert($0.id).inserted }
+            fitHistory.offset = offset + page.count
+            fitHistory.hasMore = page.count == 40
+            fitHistory.failed = false
+        } catch {
+            if isCurrent(), !Task.isCancelled { fitHistory.failed = true }
+        }
     }
 
     private func loadSizeRecords(reset: Bool) async {
@@ -492,6 +547,15 @@ struct RecommendationHistoryView: View {
     private var sizeHistoryFooter: some View {
         // An empty view does not occupy a row in either layout.
         if selectedScope == .all, authSession.authenticatedUserID != nil {
+            if fitHistory.isLoading {
+                ProgressView("비교 기록 불러오는 중").padding(.vertical, 12)
+            } else if fitHistory.failed {
+                Button("비교 기록 다시 불러오기") { Task { await loadFitRecords(reset: true) } }
+                    .padding(.vertical, 12)
+            } else if fitHistory.hasMore {
+                Button("이전 비교 기록 더 보기") { Task { await loadFitRecords(reset: false) } }
+                    .padding(.vertical, 12)
+            }
             if sizeHistory.isLoading {
                 ProgressView("사이즈 결과 불러오는 중")
                     .padding(.vertical, 12)
@@ -513,6 +577,7 @@ struct RecommendationHistoryView: View {
         switch record {
         case .direct(let history): showDetail(history)
         case .size(let result): selectedSizeResultID = result.id
+        case .fit(let result, _): selectedFitResultID = result.id
         }
     }
 
@@ -626,34 +691,47 @@ struct RecommendationHistoryView: View {
         case .unavailable:
             return "당시 판단 확인 불가"
         case .available(let facts):
-            return snapshot.status.offersSize ? facts.title : facts.title + " · 임시 기록"
+            return facts.title
         }
     }
 
     private func makeTimeline() -> [TimelineRecord] {
         let direct = FitMatchHistoryPresentation.displayedHistories(
-            from: histories,
-            searchText: "",
-            scope: selectedScope,
-            category: selectedCategory,
-            favoriteURLs: favoriteStore.urls,
-            sort: sortOption
-        ).map(TimelineRecord.direct)
-        // The saved snapshot has no verified product URL, brand, or
-        // directly comparable confidence value. Match only what it contains.
+            from: histories, searchText: "", scope: selectedScope, category: selectedCategory,
+            favoriteURLs: favoriteStore.urls, sort: sortOption
+        )
+        let links = FitMatchFitHistoryGrouping.directToAnalysis(fitResultRecords)
+        let groups = Dictionary(grouping: histories.filter {
+            $0.isServerBackedVNextHistory && links[$0.id] != nil
+        }, by: { links[$0.id] })
+        let current = fitResultRecords.compactMap { value -> TimelineRecord? in
+            let linked = groups[value.id] ?? []
+            let record = TimelineRecord.fit(value, direct: linked)
+            guard selectedCategory == nil || record.category == selectedCategory else { return nil }
+            if selectedScope != .all, !favoriteStore.isFavorite(value.sourceURL),
+               !linked.contains(where: { isFavorite($0) }) { return nil }
+            return record
+        }
+        let visibleFitIDs = Set(current.map(\.recordID))
+        let remaining = direct.filter { history in
+            guard history.isServerBackedVNextHistory, let linked = links[history.id] else { return true }
+            return !visibleFitIDs.contains(linked)
+        }.map(TimelineRecord.direct)
+        // The legacy personal snapshot doesn't contain a verified source URL or
+        // brand. Preserve it as its own record unless identity can be proven.
         let personal = selectedScope == .all ? sizeResultRecords.map(TimelineRecord.size).filter { record in
             selectedCategory == nil || record.category == selectedCategory
         } : []
+        let combined = remaining + personal + current
         switch sortOption {
         case .latest, .oldest:
-            return (direct + personal).sorted { lhs, rhs in
-                // Undated legacy rows stay visible after timestamped rows.
+            return combined.sorted { lhs, rhs in
                 guard let left = lhs.date else { return false }
                 guard let right = rhs.date else { return true }
                 return sortOption == .latest ? left > right : left < right
             }
         case .brand, .fitConfidence:
-            return direct + personal
+            return combined
         }
     }
 
@@ -708,14 +786,27 @@ private struct SizeHistoryPage {
     var isLoading: Bool { request != nil }
 }
 
+private struct FitHistoryPage {
+    var owner: UUID? = nil
+    var records: [FitMatchFitDecisionResult] = []
+    var request: UUID? = nil
+    var offset = 0
+    var hasMore = false
+    var failed = false
+
+    var isLoading: Bool { request != nil }
+}
+
 private enum TimelineRecord: Identifiable {
     case direct(RecommendationHistory)
     case size(PersonalSizeSnapshot)
+    case fit(FitMatchFitDecisionResult, direct: [RecommendationHistory])
 
     var recordID: UUID {
         switch self {
         case .direct(let record): record.id
         case .size(let record): record.id
+        case .fit(let record, _): record.id
         }
     }
 
@@ -723,6 +814,7 @@ private enum TimelineRecord: Identifiable {
         switch self {
         case .direct: "history.direct." + recordID.uuidString
         case .size: "history.size." + recordID.uuidString
+        case .fit: "history.fit." + recordID.uuidString
         }
     }
 
@@ -730,34 +822,41 @@ private enum TimelineRecord: Identifiable {
         switch self {
         case .direct(let record): record.createdAt
         case .size(let record): record.recommendationDate
+        case .fit(let record, _): record.date
         }
     }
 
     var category: ClothingCategory {
+        let groupCode: String
         switch self {
-        case .direct(let record):
-            return record.product.category
-        case .size(let record):
-            switch FitMatchComparisonGroup(rawValue: record.groupCode) {
-            case .tops: return .top
-            case .outerwear: return .outer
-            case .pants, .skirts: return .bottom
-            case .onePiece: return .dress
-            case .innerwear: return .underwear
-            case .homewear, nil: return .other
-            }
+        case .direct(let record): return record.product.category
+        case .size(let record): groupCode = record.groupCode
+        case .fit(let record, _): return FitMatchFitDecisionPresentation(record).category
+        }
+        switch FitMatchComparisonGroup(rawValue: groupCode) {
+        case .tops: return .top
+        case .outerwear: return .outer
+        case .pants, .skirts: return .bottom
+        case .onePiece: return .dress
+        case .innerwear: return .underwear
+        case .homewear, nil: return .other
         }
     }
 
     var imageURL: String? {
-        if case .direct(let record) = self { return record.productImageURLStringForDisplay }
-        return nil
+        switch self {
+        case .direct(let record): record.productImageURLStringForDisplay
+        case .fit(_, let direct): direct.first?.productImageURLStringForDisplay
+        case .size: nil
+        }
     }
 
     var productName: String {
         switch self {
         case .direct(let record): record.productNameForDisplay
         case .size(let record): record.productName
+        case .fit(let record, _):
+            [record.productName, record.color].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
 
@@ -766,7 +865,9 @@ private enum TimelineRecord: Identifiable {
         case .direct(let record):
             record.sizeComparisonDecision.sizeTitle + " " + record.recommendedSizeForDisplay
         case .size(let record):
-            record.status.offersSize ? PersonalSizePresentation(snapshot: record).title : "실측 비교 · 임시 기록"
+            PersonalSizePresentation(snapshot: record).title
+        case .fit(let record, _):
+            FitMatchFitDecisionPresentation(record).summary
         }
     }
 }
@@ -779,11 +880,6 @@ private struct PersonalSizeSavedResultView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(record.productName).font(.title3.bold())
-                if !record.status.offersSize {
-                    Text("앱을 종료하거나 로그아웃하면 이 임시 기록이 사라져요.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
                 switch verdict {
                 case .absent:
                     PersonalSizeCard(snapshot: record, isHistory: true)

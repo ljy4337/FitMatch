@@ -397,8 +397,11 @@ struct MeasurementComparisonEngine {
         excludedKinds: [MeasurementKind] = [],
         excludedKindReasons: [MeasurementKind: MeasurementExclusionReason] = [:]
     ) -> MeasurementComparisonResult {
+        let category = Self.legacyPolicyCategory(
+            for: productCategory, product: productSize.product, reference: referenceItem
+        )
         let policy = policySnapshot.policy(
-            for: productCategory,
+            for: category,
             detailCategory: productDetailCategory
         )
         var comparedItems: [MeasurementComparisonItem] = []
@@ -502,6 +505,23 @@ struct MeasurementComparisonEngine {
             expectedWeightSum: expectedWeightSum,
             usedWeightSum: weightSum
         )
+    }
+
+    static func legacyPolicyCategory(
+        for productCategory: ClothingCategory,
+        product: Product?,
+        reference: UserFit
+    ) -> ClothingCategory {
+        guard productCategory.serviceGroup == .other, reference.category.serviceGroup == .other,
+              let product,
+              let targetShape = ParsedClosetClassification.legacyHomewearShape(
+                sourcePath: product.sourceCategoryPath, productName: product.name
+              ),
+              targetShape == ParsedClosetClassification.legacyHomewearShape(
+                sourcePath: reference.sourceCategoryPath ?? reference.sourceProduct?.sourceCategoryPath,
+                productName: reference.productName
+              ) else { return productCategory }
+        return targetShape.comparisonCategory
     }
 
     private func records(

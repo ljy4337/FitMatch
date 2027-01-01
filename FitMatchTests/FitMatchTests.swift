@@ -31,6 +31,60 @@ struct FitMatchTests {
         #expect(ComparisonLengthType.long.displayName(for: .shirt) == "긴팔")
     }
 
+    @Test func legacyHomewearMeasuresOnlyAnExplicitSingleGarmentShape() {
+        typealias Shape = ParsedClosetClassification.LegacyHomewearShape
+        func shape(_ path: String, name: String = "홈웨어") -> Shape? {
+            ParsedClosetClassification.legacyHomewearShape(sourcePath: path, productName: name)
+        }
+        let shortsPath = "파자마 & 홈웨어 > 라운지 팬츠 > 쇼트 팬츠"
+        let shorts = shape(shortsPath)
+        #expect(shorts == .pants(.short))
+        #expect(shorts?.lowerLengthCode == "short_length")
+        #expect(shape("파자마 & 홈웨어 > 라운지 팬츠 > 롱 팬츠") == .pants(.long))
+        #expect(shape("파자마 & 홈웨어 > 라운지 팬츠 > 롱 팬츠")?.lowerLengthCode == "long_length")
+        #expect(shape("홈웨어 > 티셔츠 > 반팔") == .top(.short))
+        #expect(shape("홈웨어 > 티셔츠 > 긴팔") == .top(.long))
+        #expect(shape("홈웨어 > 티셔츠 > 반팔")?.lowerLengthCode == nil)
+        #expect(shape("홈웨어 > 원피스") == .dress)
+        #expect(shape("홈웨어 > 상하의 세트 > 쇼트 팬츠") == nil)
+        #expect(shape(shortsPath, name: "파자마 세트") == nil)
+        #expect(shape("파자마 & 홈웨어 > 파자마 > 반팔") == nil)
+        #expect(shape("쇼트 팬츠") == nil)
+        #expect(ClothingCategory.fromTaxonomyCode("homewear") == .other)
+
+        let product = Product(
+            name: "코튼 라운지 팬츠",
+            category: .other,
+            metadata: ProductMetadata(sourceCategoryPath: shortsPath)
+        )
+        let reference = UserFit(
+            sourceType: .officialStore,
+            sourceName: "유니클로",
+            sourceCategoryPath: shortsPath,
+            brandName: "유니클로",
+            gender: .women,
+            productName: "라운지 쇼트 팬츠",
+            category: .other,
+            detailCategory: .loungewear,
+            sizeName: "M",
+            measurements: GarmentMeasurements(shoulder: 0, chest: 0, totalLength: 0, sleeveLength: 0),
+            fitMemo: "",
+            satisfaction: 3
+        )
+        #expect(MeasurementComparisonEngine.legacyPolicyCategory(
+            for: .other, product: product, reference: reference
+        ) == .bottom)
+        #expect(product.category == .other && reference.category == .other)
+        reference.sourceCategoryPath = "홈웨어 > 티셔츠 > 반팔"
+        #expect(MeasurementComparisonEngine.legacyPolicyCategory(
+            for: .other, product: product, reference: reference
+        ) == .other)
+        reference.sourceCategoryPath = "홈웨어 > 라운지 팬츠 > 롱 팬츠"
+        #expect(MeasurementComparisonEngine.legacyPolicyCategory(
+            for: .other, product: product, reference: reference
+        ) == .other)
+    }
+
     @Test func productTargetTreatsCombinedAdultProviderCodesAsUnisex() {
         #expect(UserGender.productTarget(from: ["M", "W"]) == .unisex)
         #expect(UserGender.productTarget(from: ["MEN", "WOMEN"]) == .unisex)
@@ -3204,6 +3258,8 @@ struct FitMatchTests {
         } == true)
     }
 
+    #if DEBUG
+    // Only the Debug fixture exposes ResultReferenceComparisonResolver.
     @Test func resultReferenceSelectionReplacesResultWhenEvidenceIsCompatible() {
         let size = comparisonSize(
             shoulder: 50,
@@ -3266,6 +3322,8 @@ struct FitMatchTests {
         #expect(evidence?.comparedKinds.isEmpty == true)
         #expect(evidence?.missingKinds.contains(.sleeveLength) == true)
     }
+
+    #endif
 
     @Test func automaticFlowRetainsCandidateWithoutCreatingResultOrEvidence() {
         let size = comparisonSize(
@@ -4852,6 +4910,8 @@ struct FitMatchTests {
         #expect(savedSizes.count == 1)
     }
 
+    #if DEBUG
+    // The synthetic overload without a server permit is Debug-only.
     @Test func resultReferenceChangePersistsLatestSelectionWithoutDuplicatingProductGraph() throws {
         let container = try inMemoryModelContainer()
         let context = ModelContext(container)
@@ -4985,6 +5045,8 @@ struct FitMatchTests {
         #expect(storedAfter.count == 1)
         #expect(storedAfter.first?.userFit.id == originalReference.id)
     }
+
+    #endif
 
     @Test func comparingDifferentProductsKeepsSeparateHistoriesAndGraphs() throws {
         let container = try inMemoryModelContainer()
@@ -5563,14 +5625,18 @@ struct FitMatchTests {
             };
             </script>
             """
+            // -001 is a distinct store product, never a color of -000.
+            let url = try #require(URL(string: "https://www.uniqlo.com/kr/ko/products/\(fixture.variantID)"))
+            let key = try UniqloURLResolver().productKey(original: url, final: url, core: fixture.productID)
+            #expect(UniqloURLResolver.storeID(key) == fixture.variantID)
             let resolved = ResolvedUniqloURL(
-                originalURL: try #require(URL(string: "https://www.uniqlo.com/kr/ko/products/\(fixture.variantID)")),
-                resolvedURL: try #require(URL(string: "https://www.uniqlo.com/kr/ko/products/\(fixture.variantID)")),
-                productID: fixture.productID,
+                originalURL: url,
+                resolvedURL: url,
+                productID: key,
                 goodsID: String(fixture.productID.dropFirst()),
-                apiColorCode: String(fixture.variantID.suffix(3)),
-                imageColorCode: String(fixture.variantID.suffix(2)),
-                productIDWithColorCode: fixture.variantID,
+                apiColorCode: "000",
+                imageColorCode: "00",
+                productIDWithColorCode: fixture.variantID + "-00",
                 html: html
             )
 
@@ -8753,6 +8819,7 @@ struct FitMatchTests {
         var specimens: [Specimen] = []
         var sourceProductsWithRows = 0
         var selectionRequiredWithRows = 0
+        var displayOnlyZeroRows = 0
         var parsedSizeRows = 0
         for input in inputs {
             let productID = try #require(input["product_id"] as? String)
@@ -8772,6 +8839,15 @@ struct FitMatchTests {
                 from: data,
                 isTopCategory: providerCategory.serviceGroup == .top
             )
+            // The parser keeps the retailer's zero placeholders for display.
+            // They are never positive observations, even on unclassified items.
+            let records = parsed.sizes.flatMap(\.measurementRecords)
+            if !parsed.sizes.isEmpty && !records.contains(where: { $0.value > 0 }) {
+                #expect(!records.isEmpty && records.allSatisfy { $0.value == 0 })
+                #expect(ParsedSizeValidator.validSizes(parsed.sizes, category: providerCategory).isEmpty)
+                displayOnlyZeroRows += 1
+                continue
+            }
             if !parsed.sizes.isEmpty { sourceProductsWithRows += 1 }
             guard let classification = ParsedClosetClassification.resolve(
                 category: providerCategory,
@@ -8923,6 +8999,7 @@ struct FitMatchTests {
                 ])
         }
 
+        #expect(displayOnlyZeroRows == 10)
         #expect(sourceProductsWithRows == 914)
         #expect(specimens.count + selectionRequiredWithRows == sourceProductsWithRows)
         #expect(selectionRequiredWithRows <= 64)
@@ -9234,6 +9311,7 @@ struct FitMatchTests {
                 sourceName: "유니클로",
                 sizes: [size]
             )
+            size.product = product
             product.sleeveType = specimen.length
             products[specimen.productID] = product
             let item = UserFit(
@@ -9257,6 +9335,7 @@ struct FitMatchTests {
 
         var pairResults: [[String: Any]] = []
         var usedPairKeys = Set<String>()
+        var comparedHomewearPairs = Set<String>()
         let matcher = ComparisonProfileMatcher()
         for specimen in specimens.sorted(by: { $0.productID < $1.productID }) {
             guard let product = products[specimen.productID],
@@ -9278,6 +9357,32 @@ struct FitMatchTests {
                 productCategory: specimen.category,
                 productDetailCategory: specimen.detail
             )
+            let targetHomewear = ParsedClosetClassification.legacyHomewearShape(
+                sourcePath: specimen.sourcePath, productName: specimen.productName
+            )
+            let referenceHomewear = ParsedClosetClassification.legacyHomewearShape(
+                sourcePath: reference.sourceCategoryPath, productName: reference.productName
+            )
+            if targetHomewear?.lowerLengthCode == "short_length",
+               referenceHomewear?.lowerLengthCode == "short_length" {
+                #expect(specimen.category == .other && reference.category == .other)
+                #expect(result.status == .confirmed)
+                #expect(Set(result.comparedItems.map(\.kind)).isSuperset(of: [.waist, .thigh, .rise, .hem]))
+                #expect(productSize.measurementRecords.contains {
+                    $0.rawCode == "hip-product-size" && $0.value > 0 && !$0.isComparable
+                })
+                #expect(reference.measurementRecords.contains {
+                    $0.rawCode == "hip-product-size" && $0.value > 0 && !$0.isComparable
+                })
+                #expect(!result.comparedItems.contains { $0.kind == .hip })
+                #expect(result.comparedItems.contains {
+                    $0.kind == .totalLength && $0.measurementCode == .pantsInseamCrotchToHem
+                })
+                for measurement in result.comparedItems {
+                    #expect(measurement.signedDifference == measurement.productValue - measurement.referenceValue)
+                }
+                comparedHomewearPairs.insert(pairKey)
+            }
             pairResults.append([
                 "reference_product_id": reference.fitMemo,
                 "reference_product_name": reference.productName,
@@ -9291,6 +9396,7 @@ struct FitMatchTests {
                 "reference_construction_type": referenceProfile.constructionType.rawValue,
                 "reference_body_length_type": referenceProfile.bodyLengthType.rawValue,
                 "reference_length_type": referenceProfile.lengthType.rawValue,
+                "reference_lower_length_code": referenceHomewear?.lowerLengthCode ?? "",
                 "comparison_product_id": specimen.productID,
                 "comparison_product_name": specimen.productName,
                 "comparison_size_name": productSize.name,
@@ -9303,6 +9409,7 @@ struct FitMatchTests {
                 "comparison_construction_type": comparisonProfile.constructionType.rawValue,
                 "comparison_body_length_type": comparisonProfile.bodyLengthType.rawValue,
                 "comparison_length_type": comparisonProfile.lengthType.rawValue,
+                "comparison_lower_length_code": targetHomewear?.lowerLengthCode ?? "",
                 "category_code": specimen.category.serviceGroup.taxonomyCode,
                 "detail_code": specimen.detail.rawValue,
                 "status": result.status.rawValue,
@@ -9371,6 +9478,7 @@ struct FitMatchTests {
         try #require(specimens.count == 238)
         try #require(parsedSizeRows == 1_574)
         try #require(pairResults.count == 184)
+        #expect(comparedHomewearPairs == ["E488357|E489049", "E488358|E489049"])
         try #require(pairResults.allSatisfy { ($0["status"] as? String) == "confirmed" })
         try #require(pairResults.allSatisfy {
             ($0["comparison_category_code"] as? String) == ($0["reference_category_code"] as? String)

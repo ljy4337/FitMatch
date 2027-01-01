@@ -149,9 +149,7 @@ struct FitMatchPurchaseOutcome {
     func clear(owner: UUID?) {
         guard let owner else { return }
         FitMatchRecentSizeGuide.clearStoredVerdicts(owner: owner, defaults: defaults)
-        #if FITMATCH_QA
         FitMatchSizeAIConsent.clear(for: owner, defaults: defaults)
-        #endif
         defaults.removeObject(forKey: key(owner))
         defaults.removeObject(forKey: eventsKey(owner))
     }

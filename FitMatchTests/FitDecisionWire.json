@@ -1,0 +1,978 @@
+{
+  "schemaVersion": "fit_decision_v2",
+  "requestId": "10000000-0000-4000-8000-000000000001",
+  "ownerId": "10000000-0000-4000-8000-000000000004",
+  "productId": "10000000-0000-4000-8000-000000000002",
+  "variantId": "10000000-0000-4000-8000-000000000003",
+  "requestedGroup": null,
+  "groupCode": "B",
+  "productName": "심리스 다운 재킷",
+  "sourceURL": "https://example.test/product/should-not-reach-model",
+  "color": null,
+  "createdAt": "2027-01-01T04:00:00.000Z",
+  "inputVersion": "6666666666666666666666666666666666666666666666666666666666666666",
+  "policyVersion": "garment-policy-v2.6",
+  "promptVersion": "wardrobe-20270101.17",
+  "model": "gpt-5.4-mini",
+  "traceId": "10000000-0000-4000-8000-000000000089",
+  "cacheHit": false,
+  "sizes": [
+    {
+      "id": "10000000-0000-4000-8000-000000000010",
+      "label": "S",
+      "stock": "available",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 60,
+          "center": 75,
+          "delta": -15,
+          "count": 1,
+          "good": 1,
+          "lo": 75,
+          "hi": 75,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 55,
+          "center": 53,
+          "delta": 2,
+          "count": 1,
+          "good": 1,
+          "lo": 53,
+          "hi": 53,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "representation": "LENGTH",
+          "component": "main",
+          "target": 64.5,
+          "center": 76,
+          "delta": -11.5,
+          "count": 1,
+          "good": 1,
+          "lo": 76,
+          "hi": 76,
+          "cohortKey": "g1"
+        }
+      ],
+      "originalMeasurements": [
+        {
+          "key": "chest_width",
+          "value": 60,
+          "unit": "cm"
+        },
+        {
+          "key": "shoulder_width",
+          "value": 55,
+          "unit": "cm"
+        },
+        {
+          "key": "back_length",
+          "value": 64.5,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000011",
+      "label": "M",
+      "stock": "available",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 63,
+          "center": 75,
+          "delta": -12,
+          "count": 1,
+          "good": 1,
+          "lo": 75,
+          "hi": 75,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 56.5,
+          "center": 53,
+          "delta": 3.5,
+          "count": 1,
+          "good": 1,
+          "lo": 53,
+          "hi": 53,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "representation": "LENGTH",
+          "component": "main",
+          "target": 66.5,
+          "center": 76,
+          "delta": -9.5,
+          "count": 1,
+          "good": 1,
+          "lo": 76,
+          "hi": 76,
+          "cohortKey": "g1"
+        }
+      ],
+      "originalMeasurements": [
+        {
+          "key": "chest_width",
+          "value": 63,
+          "unit": "cm"
+        },
+        {
+          "key": "shoulder_width",
+          "value": 56.5,
+          "unit": "cm"
+        },
+        {
+          "key": "back_length",
+          "value": 66.5,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000012",
+      "label": "L",
+      "stock": "available",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 66,
+          "center": 75,
+          "delta": -9,
+          "count": 1,
+          "good": 1,
+          "lo": 75,
+          "hi": 75,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 58,
+          "center": 53,
+          "delta": 5,
+          "count": 1,
+          "good": 1,
+          "lo": 53,
+          "hi": 53,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "representation": "LENGTH",
+          "component": "main",
+          "target": 68.5,
+          "center": 76,
+          "delta": -7.5,
+          "count": 1,
+          "good": 1,
+          "lo": 76,
+          "hi": 76,
+          "cohortKey": "g1"
+        }
+      ],
+      "originalMeasurements": [
+        {
+          "key": "chest_width",
+          "value": 66,
+          "unit": "cm"
+        },
+        {
+          "key": "shoulder_width",
+          "value": 58,
+          "unit": "cm"
+        },
+        {
+          "key": "back_length",
+          "value": 68.5,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000013",
+      "label": "XL",
+      "stock": "available",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 70,
+          "center": 75,
+          "delta": -5,
+          "count": 1,
+          "good": 1,
+          "lo": 75,
+          "hi": 75,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 60,
+          "center": 53,
+          "delta": 7,
+          "count": 1,
+          "good": 1,
+          "lo": 53,
+          "hi": 53,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "representation": "LENGTH",
+          "component": "main",
+          "target": 71.5,
+          "center": 76,
+          "delta": -4.5,
+          "count": 1,
+          "good": 1,
+          "lo": 76,
+          "hi": 76,
+          "cohortKey": "g1"
+        }
+      ],
+      "originalMeasurements": [
+        {
+          "key": "chest_width",
+          "value": 70,
+          "unit": "cm"
+        },
+        {
+          "key": "shoulder_width",
+          "value": 60,
+          "unit": "cm"
+        },
+        {
+          "key": "back_length",
+          "value": 71.5,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000014",
+      "label": "XXL",
+      "stock": "available",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 74,
+          "center": 75,
+          "delta": -1,
+          "count": 1,
+          "good": 1,
+          "lo": 75,
+          "hi": 75,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 62,
+          "center": 53,
+          "delta": 9,
+          "count": 1,
+          "good": 1,
+          "lo": 53,
+          "hi": 53,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "representation": "LENGTH",
+          "component": "main",
+          "target": 72.5,
+          "center": 76,
+          "delta": -3.5,
+          "count": 1,
+          "good": 1,
+          "lo": 76,
+          "hi": 76,
+          "cohortKey": "g1"
+        }
+      ],
+      "originalMeasurements": [
+        {
+          "key": "chest_width",
+          "value": 74,
+          "unit": "cm"
+        },
+        {
+          "key": "shoulder_width",
+          "value": 62,
+          "unit": "cm"
+        },
+        {
+          "key": "back_length",
+          "value": 72.5,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000015",
+      "label": "3XL",
+      "stock": "available",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 78,
+          "center": 75,
+          "delta": 3,
+          "count": 1,
+          "good": 1,
+          "lo": 75,
+          "hi": 75,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 64,
+          "center": 53,
+          "delta": 11,
+          "count": 1,
+          "good": 1,
+          "lo": 53,
+          "hi": 53,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "representation": "LENGTH",
+          "component": "main",
+          "target": 73.5,
+          "center": 76,
+          "delta": -2.5,
+          "count": 1,
+          "good": 1,
+          "lo": 76,
+          "hi": 76,
+          "cohortKey": "g1"
+        }
+      ],
+      "originalMeasurements": [
+        {
+          "key": "chest_width",
+          "value": 78,
+          "unit": "cm"
+        },
+        {
+          "key": "shoulder_width",
+          "value": 64,
+          "unit": "cm"
+        },
+        {
+          "key": "back_length",
+          "value": 73.5,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000016",
+      "label": "4XL",
+      "stock": "available",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 82,
+          "center": 75,
+          "delta": 7,
+          "count": 1,
+          "good": 1,
+          "lo": 75,
+          "hi": 75,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "representation": "FLAT_WIDTH",
+          "component": "main",
+          "target": 66,
+          "center": 53,
+          "delta": 13,
+          "count": 1,
+          "good": 1,
+          "lo": 53,
+          "hi": 53,
+          "cohortKey": "g1"
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "representation": "LENGTH",
+          "component": "main",
+          "target": 74.5,
+          "center": 76,
+          "delta": -1.5,
+          "count": 1,
+          "good": 1,
+          "lo": 76,
+          "hi": 76,
+          "cohortKey": "g1"
+        }
+      ],
+      "originalMeasurements": [
+        {
+          "key": "chest_width",
+          "value": 82,
+          "unit": "cm"
+        },
+        {
+          "key": "shoulder_width",
+          "value": 66,
+          "unit": "cm"
+        },
+        {
+          "key": "back_length",
+          "value": 74.5,
+          "unit": "cm"
+        }
+      ]
+    }
+  ],
+  "garments": [
+    {
+      "id": "10000000-0000-4000-8000-000000000100",
+      "name": "비교 기준 의류",
+      "size": "3XL",
+      "comfort": "good",
+      "fit": "regular",
+      "measurements": [
+        {
+          "code": "chest_width",
+          "basis": "chest_pit_to_pit",
+          "unit": "cm",
+          "component": "main",
+          "representation": "FLAT_WIDTH",
+          "value": 75
+        },
+        {
+          "code": "shoulder_width",
+          "basis": "shoulder_seam_to_seam",
+          "unit": "cm",
+          "component": "main",
+          "representation": "FLAT_WIDTH",
+          "value": 53
+        },
+        {
+          "code": "back_length",
+          "basis": "back_neck_to_hem",
+          "unit": "cm",
+          "component": "main",
+          "representation": "LENGTH",
+          "value": 76
+        }
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "ref": "s1.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000010",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "delta": -15,
+      "center": 75,
+      "target": 60,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s1.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000010",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "delta": 2,
+      "center": 53,
+      "target": 55,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s1.m3.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000010",
+      "code": "back_length",
+      "basis": "back_neck_to_hem",
+      "unit": "cm",
+      "delta": -11.5,
+      "center": 76,
+      "target": 64.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "LENGTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s2.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000011",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "delta": -12,
+      "center": 75,
+      "target": 63,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s2.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000011",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "delta": 3.5,
+      "center": 53,
+      "target": 56.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s2.m3.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000011",
+      "code": "back_length",
+      "basis": "back_neck_to_hem",
+      "unit": "cm",
+      "delta": -9.5,
+      "center": 76,
+      "target": 66.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "LENGTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s3.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000012",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "delta": -9,
+      "center": 75,
+      "target": 66,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s3.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000012",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "delta": 5,
+      "center": 53,
+      "target": 58,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s3.m3.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000012",
+      "code": "back_length",
+      "basis": "back_neck_to_hem",
+      "unit": "cm",
+      "delta": -7.5,
+      "center": 76,
+      "target": 68.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "LENGTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s4.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000013",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "delta": -5,
+      "center": 75,
+      "target": 70,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s4.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000013",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "delta": 7,
+      "center": 53,
+      "target": 60,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s4.m3.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000013",
+      "code": "back_length",
+      "basis": "back_neck_to_hem",
+      "unit": "cm",
+      "delta": -4.5,
+      "center": 76,
+      "target": 71.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "LENGTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s5.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000014",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "delta": -1,
+      "center": 75,
+      "target": 74,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s5.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000014",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "delta": 9,
+      "center": 53,
+      "target": 62,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s5.m3.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000014",
+      "code": "back_length",
+      "basis": "back_neck_to_hem",
+      "unit": "cm",
+      "delta": -3.5,
+      "center": 76,
+      "target": 72.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "LENGTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s6.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000015",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "delta": 3,
+      "center": 75,
+      "target": 78,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s6.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000015",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "delta": 11,
+      "center": 53,
+      "target": 64,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s6.m3.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000015",
+      "code": "back_length",
+      "basis": "back_neck_to_hem",
+      "unit": "cm",
+      "delta": -2.5,
+      "center": 76,
+      "target": 73.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "LENGTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s7.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000016",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "delta": 7,
+      "center": 75,
+      "target": 82,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s7.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000016",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "delta": 13,
+      "center": 53,
+      "target": 66,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "s7.m3.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000016",
+      "code": "back_length",
+      "basis": "back_neck_to_hem",
+      "unit": "cm",
+      "delta": -1.5,
+      "center": 76,
+      "target": 74.5,
+      "count": 1,
+      "good": 1,
+      "component": "main",
+      "representation": "LENGTH",
+      "cohortKey": "g1",
+      "garmentIds": [
+        "10000000-0000-4000-8000-000000000100"
+      ]
+    },
+    {
+      "ref": "trade.s6.m1.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000015",
+      "comparisonSizeId": "10000000-0000-4000-8000-000000000014",
+      "code": "chest_width",
+      "basis": "chest_pit_to_pit",
+      "unit": "cm",
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "center": 74,
+      "target": 78,
+      "delta": 4,
+      "count": 0,
+      "good": 0
+    },
+    {
+      "ref": "trade.s6.m2.g1",
+      "sizeId": "10000000-0000-4000-8000-000000000015",
+      "comparisonSizeId": "10000000-0000-4000-8000-000000000014",
+      "code": "shoulder_width",
+      "basis": "shoulder_seam_to_seam",
+      "unit": "cm",
+      "component": "main",
+      "representation": "FLAT_WIDTH",
+      "center": 62,
+      "target": 64,
+      "delta": 2,
+      "count": 0,
+      "good": 0
+    }
+  ],
+  "decision": {
+    "schemaVersion": "fit_decision_v2",
+    "verdict": "tryOn",
+    "primarySizeID": "10000000-0000-4000-8000-000000000014",
+    "alternativeSizeID": "10000000-0000-4000-8000-000000000015",
+    "reasonRefs": [
+      "s5.m1.g1"
+    ],
+    "riskRefs": [
+      "s5.m2.g1"
+    ],
+    "conditionCode": null,
+    "guidance": "어깨가 넓어 봉제선 위치가 달라질 수 있어요. 대안은 가슴 치수가 더 커서 여유를 원할 때 고려할 수 있어요.",
+    "alternativeBenefitRefs": [
+      "trade.s6.m1.g1"
+    ],
+    "alternativeCostRefs": [
+      "trade.s6.m2.g1"
+    ],
+    "uncertaintyCodes": [
+      "singleObservation"
+    ],
+    "holdEvidenceBySize": [],
+    "missingEvidenceCodes": []
+  },
+  "origin": "ai",
+  "directRecordIds": [],
+  "state": "ready",
+  "failureCode": null
+}
