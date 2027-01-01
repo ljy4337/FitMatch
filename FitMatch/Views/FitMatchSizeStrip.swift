@@ -6,6 +6,7 @@ struct FitMatchSizeStrip: View {
     var recommended: UUID?
     var fitting: UUID?
     var unavailable: Set<UUID> = []
+    var accessibilityID: ((PersonalSizeSnapshot.Size) -> String)? = nil
     let select: (UUID) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -52,7 +53,7 @@ struct FitMatchSizeStrip: View {
                 .disabled(unavailable.contains(size.id))
                 .accessibilityLabel("\(size.label) 사이즈" + (best ? " 추천" : tryOn ? " 시착 후보" : ""))
                 .accessibilityAddTraits(active ? .isSelected : [])
-                .accessibilityIdentifier("fitGuide.size.\(size.id)")
+                .accessibilityIdentifier(accessibilityID?(size) ?? "fitGuide.size.\(size.id)")
                 .id(size.id)
             }
         }

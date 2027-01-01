@@ -451,6 +451,7 @@ enum RecommendationHistoryStoreError: Error {
 enum FitMatchHistoryRecompareAction {
     enum StartRequest {
         case supportedURL(String)
+        case reanalyzeURL(String, FitMatchFitDecisionReanalysis)
         case storedOfficialProduct(Product)
     }
 

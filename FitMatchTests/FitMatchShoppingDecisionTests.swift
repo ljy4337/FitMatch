@@ -18,10 +18,13 @@ final class FitMatchShoppingDecisionTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: name) }
         let another = UUID()
         XCTAssertNil(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults))
-        FitMatchSizeAIConsent.save(true, for: owner, defaults: defaults)
+        let grant = UUID()
+        FitMatchSizeAIConsent.saveGrant(grant, for: owner, defaults: defaults)
+        XCTAssertEqual(FitMatchSizeAIConsent.grantID(for: owner, defaults: defaults), grant)
         XCTAssertEqual(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults), true)
         XCTAssertNil(FitMatchSizeAIConsent.choice(for: another, defaults: defaults))
-        FitMatchSizeAIConsent.save(false, for: owner, defaults: defaults)
+        FitMatchSizeAIConsent.decline(for: owner, defaults: defaults)
+        XCTAssertNil(FitMatchSizeAIConsent.grantID(for: owner, defaults: defaults))
         XCTAssertEqual(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults), false)
         FitMatchSizeAIConsent.clear(for: owner, defaults: defaults)
         XCTAssertNil(FitMatchSizeAIConsent.choice(for: owner, defaults: defaults))
@@ -228,24 +231,7 @@ final class FitMatchShoppingDecisionTests: XCTestCase {
         XCTAssertFalse(guide.recommends)
     }
 
-    func testTemporaryMeasurementsAreScopedToAccountAndRemovedOnLogout() throws {
-        let store = FitMatchRecentSizeGuide()
-        let first = try wardrobe([54,56])
-        let second = try wardrobe([58,62])
-        let other = UUID()
-        store.recordSessionResult(first, owner: other)
-        XCTAssertTrue(store.sessionResults(owner: owner).isEmpty)
-        store.recordSessionResult(first, owner: owner)
-        store.recordSessionResult(first, owner: owner)
-        store.recordSessionResult(second, owner: owner)
-        XCTAssertTrue(store.sessionResults(owner: other).isEmpty)
-        store.removeSessionResult(owner: other, requestID: first.id)
-        XCTAssertEqual(store.sessionResults(owner: owner).map(\.id), [second.id, first.id])
-        store.removeSessionResult(owner: owner, requestID: first.id)
-        XCTAssertEqual(store.sessionResults(owner: owner).map(\.id), [second.id])
-        store.clear()
-        XCTAssertTrue(store.sessionResults(owner: owner).isEmpty)
-    }
+
 
     func testGuideDoesNotRecommendFromUnratedOrConflictingEvidence() throws {
         let s = try wardrobe([52,52])

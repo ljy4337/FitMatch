@@ -74,9 +74,9 @@ final class FitMatchComparedProductClosetSubmissionAction {
     private(set) var recovery: FitMatchClosetSubmissionRecovery = .editable
 
     init(
-        remote: any FitMatchClosetRegistrationRemoteServicing = FitMatchSupabaseDomainClient.shared
+        remote: (any FitMatchClosetRegistrationRemoteServicing)? = nil
     ) {
-        self.remote = remote
+        self.remote = remote ?? FitMatchSupabaseDomainClient.shared
     }
 
     func submit(

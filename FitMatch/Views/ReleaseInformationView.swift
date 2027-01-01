@@ -30,11 +30,11 @@ enum FitMatchReleaseConfiguration {
 }
 
 struct FitMatchPrivacyPolicyView: View {
-    #if FITMATCH_QA
     @EnvironmentObject private var authSession: FitMatchAuthSessionStore
     @State private var usesSizeAI = false
     @State private var confirmingSizeAI = false
-    #endif
+    @State private var syncingChoice = false
+    @State private var consentMessage: String?
 
     var body: some View {
         ScrollView {
@@ -61,37 +61,36 @@ struct FitMatchPrivacyPolicyView: View {
                     title: "이미지와 실측 분석",
                     content: "사용자가 선택한 사이즈표 이미지는 Apple Vision을 이용해 기기 안에서 분석합니다. FitMatch가 이미지를 별도 서버로 업로드하거나 저장하지 않습니다."
                 )
-                #if FITMATCH_QA
                 FitMatchReleaseSection(
                     title: "OpenAI 사이즈 추천",
-                    content: FitMatchSizeAIConsent.disclosure + " AI 추천을 끄면 실측으로만 비교해요. 선택과 저장된 AI 판단은 이 기기에 보관해요."
+                    content: FitMatchSizeAIConsent.disclosure + " AI 추천을 끄면 새 비교에서 실측만 보여요. 기존 결과는 비교 기록에 남아요."
                 )
-                if let owner = authSession.authenticatedUserID, FitMatchAIDiagnostics.available {
+                if let owner = authSession.authenticatedUserID {
                     Toggle("OpenAI 사이즈 추천", isOn: Binding(get: { usesSizeAI }, set: { enabled in
                         if enabled {
                             confirmingSizeAI = true
                         } else {
-                            FitMatchSizeAIConsent.save(false, for: owner)
+                            FitMatchSizeAIConsent.decline(for: owner)
                             usesSizeAI = false
+                            syncSizeConsent(owner: owner, enable: false)
                         }
                     }))
+                    .disabled(syncingChoice)
                     .padding(.horizontal, 4)
                     .task(id: owner) {
                         confirmingSizeAI = false
-                        usesSizeAI = FitMatchSizeAIConsent.choice(for: owner) == true
+                        usesSizeAI = FitMatchSizeAIConsent.grantID(for: owner) != nil
                     }
                     .alert("OpenAI 사이즈 추천을 켤까요?", isPresented: $confirmingSizeAI) {
-                        Button("동의하고 켜기") {
-                            guard authSession.authenticatedUserID == owner else { return }
-                            FitMatchSizeAIConsent.save(true, for: owner)
-                            usesSizeAI = true
-                        }
+                        Button("동의하고 켜기") { syncSizeConsent(owner: owner, enable: true) }
                         Button("취소", role: .cancel) {}
                     } message: {
                         Text(FitMatchSizeAIConsent.disclosure)
                     }
+                    if let consentMessage {
+                        Text(consentMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-                #endif
                 FitMatchReleaseSection(
                     title: "외부 전송과 추적",
                     content: "계정·옷장·비교 데이터의 저장과 동기화에는 Supabase를 사용합니다. 상품 분석을 위해 무신사·유니클로·ZARA·에잇세컨즈(SSF샵)·안다르·탑텐의 공식 웹·API로 요청할 수 있습니다. 광고 SDK와 사용자 추적 기능은 사용하지 않으며, 품질 진단 정보는 사용자가 공유를 직접 선택한 경우에만 전달됩니다."
@@ -130,6 +129,31 @@ struct FitMatchPrivacyPolicyView: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("privacyPolicyScreen")
     }
+
+    private func syncSizeConsent(owner: UUID, enable: Bool) {
+        guard authSession.authenticatedUserID == owner, !syncingChoice else { return }
+        syncingChoice = true
+        consentMessage = nil
+        Task { @MainActor in
+            defer { syncingChoice = false }
+            do {
+                try await FitMatchSizeAIConsent.flushRevocation(for: owner)
+                guard authSession.authenticatedUserID == owner else { return }
+                if enable {
+                    let grant = try await FitMatchFitDecisionService.grant(owner: owner)
+                    guard authSession.authenticatedUserID == owner else { return }
+                    FitMatchSizeAIConsent.saveGrant(grant, for: owner)
+                    usesSizeAI = true
+                }
+            } catch {
+                guard authSession.authenticatedUserID == owner else { return }
+                consentMessage = enable
+                    ? "AI 추천을 켜지 못했어요. 잠시 후 다시 시도해 주세요."
+                    : "이 기기에서 AI 추천을 껐어요. 다른 기기에 반영됐는지는 확인하지 못했어요."
+            }
+        }
+    }
+
 }
 
 struct FitMatchSupportView: View {

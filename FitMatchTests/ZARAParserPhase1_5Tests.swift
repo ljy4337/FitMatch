@@ -308,9 +308,9 @@ struct ZARAParserPhase1_5Tests {
         "ZARA 실제 기본 loader 검증은 명시적으로만 실행합니다."
     ))
     func liveDefaultLoaderResolvesOfficialProductIdentityAndGarmentGuide() async throws {
-        let url = try #require(URL(
-            string: "https://www.zara.com/kr/ko/item-p04174325.html?v1=547793140"
-        ))
+        // The same style is currently listed under a new parent and white
+        // colour variant. The original URL has its own recovery test below.
+        let url = try Self.currentTShirtURL(variant: "619021298")
 
         let info: ParsedProductInfo
         do {
@@ -321,12 +321,99 @@ struct ZARAParserPhase1_5Tests {
 
         #expect(info.productName.localizedCaseInsensitiveContains("티셔츠"))
         #expect(info.productMetadata.styleNo == "04174325")
-        #expect(info.productMetadata.externalVariantID == "547793140")
-        #expect(info.productID == "545408873")
+        #expect(info.productMetadata.externalVariantID == "619021298")
+        #expect(info.productID == "605296366")
         #expect(info.category == .top)
         #expect(info.detailCategory == .shortSleeve)
         #expect(info.measurementAvailability == .actualMeasurements)
         #expect(!info.sizes.isEmpty)
+    }
+
+    @Test(.enabled(
+        if: runsLiveZARAProductionLoaderAudit,
+        "기존 ZARA 선택 옵션이 사라진 주소는 현재 공식 상세 응답까지 대조합니다."
+    ))
+    func liveHistoricalVariantDoesNotImportAnotherColor() async throws {
+        let url = try Self.historicalTShirtURL()
+        let currentURL = try Self.currentTShirtURL(variant: "619021298")
+        let canonicalOldSelection = try Self.currentTShirtURL(variant: "547793140")
+        let loader = ZARAProductDetailsLoader()
+
+        // Confirm the current style and its exact selections independently
+        // of the old page's transport behavior.
+        let current = try await loader.loadResponse(sourceURL: currentURL, selectedVariantID: "619021298")
+        let currentDetails = try Self.tShirtDetails(current, parent: 605296366)
+        try #require(currentDetails.contains { ($0["productId"] as? Int) == 619021298 })
+        try #require(!currentDetails.contains { ($0["productId"] as? Int) == 547793140 })
+        let old = try await loader.loadResponse(sourceURL: canonicalOldSelection, selectedVariantID: "547793140")
+        let oldDetails = try Self.tShirtDetails(old, parent: 545408873)
+        try #require(!oldDetails.contains { ($0["productId"] as? Int) == 547793140 })
+        try #require(oldDetails.contains { ($0["productId"] as? Int) == 620145981 })
+
+        await expectAutomaticParsingUnavailable(parser: ZARAParser(), url: url)
+    }
+
+    @Test func unavailableHistoricalVariantRejectsOtherColorEvenWithItsOldGuide() async throws {
+        let oldURL = try Self.historicalTShirtURL()
+        let alternateHTML = productHTML(
+            internalProductID: "545408873",
+            styleNumber: "04174325",
+            catentryID: "620145981",
+            section: "WOMAN",
+            family: "티셔츠",
+            subfamily: "C.CTAS BASICAS"
+        )
+        let events = Phase15ZARAFlowRecorder()
+        let parser = ZARAParser(
+            pageLoader: Phase15RecordingZARAPageLoader(
+                page: .init(url: oldURL, statusCode: 403, html: "Access Denied"),
+                event: "page:direct",
+                recorder: events
+            ),
+            sizeGuideLoader: Phase15FlowRecordingZARAGuideLoader(
+                data: verifiedUpperGuideData(),
+                recorder: events
+            ),
+            fallbackPageLoader: Phase15RecordingZARAPageLoader(
+                page: .init(url: oldURL, statusCode: 200, html: alternateHTML),
+                event: "page:webview",
+                recorder: events
+            )
+        )
+
+        await expectAutomaticParsingUnavailable(parser: parser, url: oldURL)
+        let requests = await events.values()
+        #expect(requests.filter { $0.hasPrefix("guide:") } == ["guide:547793140"])
+        #expect(requests.filter { $0.hasPrefix("page:") } == ["page:direct", "page:webview"])
+    }
+
+    private static func historicalTShirtURL() throws -> URL {
+        try #require(URL(string: "https://www.zara.com/kr/ko/item-p04174325.html?v1=547793140"))
+    }
+
+    private static func currentTShirtURL(variant: String) throws -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "www.zara.com"
+        components.path = "/kr/ko/슬림핏-반소매-티셔츠-p04174325.html".decomposedStringWithCanonicalMapping
+        components.queryItems = [.init(name: "v1", value: variant)]
+        return try #require(components.url)
+    }
+
+    private static func tShirtDetails(
+        _ response: FitMatchRetailerAPIResponseCapture,
+        parent: Int
+    ) throws -> [[String: Any]] {
+        try #require(response.httpStatus == 200)
+        let payload = try #require(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+        let product = try #require(payload["product"] as? [String: Any])
+        try #require(product["id"] as? Int == parent)
+        let detail = try #require(product["detail"] as? [String: Any])
+        let style = try #require(detail["reference"] as? String)
+        try #require(style.hasPrefix("04174325-"))
+        let colors = try #require(detail["colors"] as? [[String: Any]])
+        try #require(!colors.isEmpty)
+        return colors
     }
 
     @Test(.enabled(
@@ -1030,11 +1117,19 @@ struct ZARAParserPhase1_5Tests {
             gender: .unisex
         )
 
-        #expect(rows.count == 3)
-        #expect(rows.map(\.title) == ["가슴 둘레", "가슴 둘레(둘레)", "확인 필요 항목"])
-        #expect(rows.map(\.value) == [54, 108, 0])
-        #expect(rows.map(\.valueText) == ["54.0 cm", "108", "0"])
-        #expect(Set(rows.map(\.id)).count == 3)
+        // Source preservation and display eligibility have different contracts.
+        // Only MUSINSA displays a zero as a placeholder.
+        let retained = productSize.measurementRecords
+        #expect(retained.count == 3)
+        #expect(retained.contains {
+            $0.rawCode == "zone-name-unknown" && $0.value == 0 && $0.rawValueText == "0"
+                && $0.rawLabel == "확인 필요 항목" && !$0.isComparable
+        })
+        #expect(rows.count == 2)
+        #expect(rows.map(\.title) == ["가슴 둘레", "가슴 둘레(둘레)"])
+        #expect(rows.map(\.value) == [54, 108])
+        #expect(rows.map(\.valueText) == ["54.0 cm", "108"])
+        #expect(Set(rows.map(\.id)) == Set(retained.filter { $0.value > 0 }.map { $0.id.uuidString }))
         #expect(rows.filter(\.isCanonical).count == 1)
     }
 

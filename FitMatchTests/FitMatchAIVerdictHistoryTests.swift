@@ -94,6 +94,20 @@ final class FitMatchAIVerdictHistoryTests: XCTestCase {
         try run(FitMatchAIVerdictHistory(defaults: defaults), defaults)
     }
 
+    func testReadUsesTheOriginalVerifiedFactsWithoutRescoring() throws {
+        let historical = try snapshot(historicalPoints: true)
+        XCTAssertNoThrow(try historical.validateHistory(owner: owner))
+        XCTAssertThrowsError(try historical.validateHistory(owner: UUID()))
+        XCTAssertThrowsError(try historical.validate(owner: owner))
+        let original = FitMatchAIVerdictHistory.Entry(snapshot: historical, sizeID: sizes[1],
+                                                       focus: "shoulder_width", hold: true, tryOn: true)
+        for _ in 0..<10 {
+            let facts = try XCTUnwrap(original.savedFacts(in: historical, owner: owner))
+            XCTAssertEqual(facts.title, "AI 시착 후보 · 4XL")
+            XCTAssertEqual(facts.axes.first?.step, 4)
+        }
+    }
+
     func testRoundedMedianStillReplaysHold() throws {
         let receipt = try snapshot(centerOffset: 1e-12)
         let entry = FitMatchAIVerdictHistory.Entry(snapshot: receipt, sizeID: sizes[0],
@@ -101,7 +115,7 @@ final class FitMatchAIVerdictHistoryTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(entry.savedFacts(in: receipt, owner: owner)).hold)
     }
 
-    private func snapshot(variantID: UUID? = nil, saved: Bool = true, centerOffset: Double = 0) throws -> PersonalSizeSnapshot {
+    private func snapshot(variantID: UUID? = nil, saved: Bool = true, centerOffset: Double = 0, historicalPoints: Bool = false) throws -> PersonalSizeSnapshot {
         let labels = ["3XL", "4XL"]
         let specs = [
             ("chest_width", "chest_pit_to_pit", 70.0, [68.0, 74.0]),
@@ -117,7 +131,7 @@ final class FitMatchAIVerdictHistoryTests: XCTestCase {
             for (code, basis, owned, targets) in specs {
                 let value = targets[index]
                 let delta = value - (owned + centerOffset)
-                let score = Int((100 - 5 * abs(delta)).rounded())
+                let score = historicalPoints ? 94 : Int((100 - 5 * abs(delta)).rounded())
                 metrics.append(["code": code, "basis": basis, "center": owned + centerOffset, "target": value,
                                 "delta": delta, "weight": 1.0, "step": 4.0, "lo": owned, "hi": owned,
                                 "points": score, "warning": abs(delta) > 4])
@@ -141,7 +155,7 @@ final class FitMatchAIVerdictHistoryTests: XCTestCase {
         ]
         if saved { json["selected_size_id"] = sizes[0].uuidString }
         let receipt = try PersonalSizeService.decode(PersonalSizeSnapshot.self, data: JSONSerialization.data(withJSONObject: json))
-        try receipt.validate(owner: owner)
+        if !historicalPoints { try receipt.validate(owner: owner) }
         return receipt
     }
 }

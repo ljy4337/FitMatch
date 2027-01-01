@@ -1728,6 +1728,22 @@ final class ShoppingProductViewModel: ObservableObject {
         return authority
     }
 
+    /// The automatic fit analysis needs the exact observed variant even when
+    /// the direct-comparison endpoints cannot authorize a single Closet item.
+    var fitDecisionTarget: FitMatchFitDecisionTarget? {
+        guard let authority = confirmedServerAuthority
+                ?? (requestedComparisonGroupCode == nil ? nil : reviewRequiredServerAuthority),
+              let runtime = authority.runtime.vnext, let product = runtime.product,
+              product.id == authority.productID,
+              !["shoes", "accessories"].contains(product.categoryCode ?? ""),
+              let variant = selectedRuntimeVariant(in: runtime, observationVariantID: observationVariantID,
+                                                   preferredProductSizeID: nil),
+              !variant.sizes.isEmpty else { return nil }
+        let group = requestedComparisonGroupCode ?? runtime.comparisonGroup?.groupCode
+        return .init(productID: product.id, groupCode: group, requestedGroup: requestedComparisonGroupCode,
+                     variant: variant, singleVariant: runtime.variants.count == 1)
+    }
+
     /// Fetches the complete DB-issued reference plan. Local Closet rows are
     /// only a projection for the UI, so a missing projection is fail-closed
     /// rather than an opportunity to choose a different representative item.
@@ -2419,6 +2435,21 @@ final class ShoppingProductViewModel: ObservableObject {
         )
     }
 
+    // The all-size flow does not request a direct-comparison plan. Its server
+    // product is known even when the classification still requires a choice.
+    // Keep classification and submission eligibility independent of this ID.
+    private var reviewRegistrationProductID: UUID? {
+        guard reviewRequiredServerAuthority != nil,
+              let target = fitDecisionTarget, target.requestedGroup != nil else { return nil }
+        let linked = closetRegistrationIdentitiesByDisplaySizeID.values
+        let sizeIDs = Set(target.variant.sizes.map(\.id))
+        guard !linked.isEmpty, linked.allSatisfy({
+            $0.productID == target.productID && $0.productVariantID == target.variant.id
+                && sizeIDs.contains($0.productSizeID)
+        }) else { return nil }
+        return target.productID
+    }
+
     private func makeProduct(
         brand: Brand?,
         classificationWasUserConfirmed: Bool = false,
@@ -2428,6 +2459,7 @@ final class ShoppingProductViewModel: ObservableObject {
         let sessionGroup = validatedSessionComparisonGroup
         let serverProductID = confirmedServerAuthority?.productID
             ?? (sessionGroup == nil ? nil : reviewRequiredServerAuthority?.productID)
+            ?? (isClosetRegistration ? reviewRegistrationProductID : nil)
         let localHint = ParsedClosetClassification.resolve(
             category: category,
             detailCategory: detailCategory,

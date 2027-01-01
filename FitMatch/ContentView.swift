@@ -250,10 +250,22 @@ struct ContentView: View {
                     )
                     .id(signedInUserID)
                     .onDisappear { FitMatchRecentSizeGuide.shared.clear() }
+                    #if DEBUG && targetEnvironment(simulator)
+                    .sheet(isPresented: .constant(
+                        FitMatchFitDecisionFixture.showsLiveFixture
+                            && modelContext.container.configurations.allSatisfy { $0.isStoredInMemoryOnly }
+                    )) {
+                        if let owner = authSession.authenticatedUserID, let mode = FitMatchFitDecisionFixture.mode,
+                           let fixture = FitMatchFitDecisionFixture.make(owner: owner, mode: mode) {
+                            FitMatchFitDecisionFixture(result: fixture)
+                        }
+                    }
+                    #endif
                     #if DEBUG && FITMATCH_QA && targetEnvironment(simulator)
                     // Exercise the saved-result cards with injected data only, outside the History tab.
                     .sheet(isPresented: .constant(
                         ProcessInfo.processInfo.arguments.contains("-fitmatchUITesting")
+                            && FitMatchFitDecisionFixture.mode == nil
                             && !ProcessInfo.processInfo.arguments.contains("-qaUnifiedComparisonHistory")
                             && ProcessInfo.processInfo.environment["FITMATCH_UI_TEST_PERSONAL_SIZE_HISTORY"] != nil
                             && modelContext.container.configurations.allSatisfy { $0.isStoredInMemoryOnly }
@@ -1134,7 +1146,8 @@ private struct MainTabView: View {
                 NavigationStack {
                     CompareFlowSheet(
                         initialURL: request.initialURL,
-                        initialHistoricalProduct: request.initialHistoricalProduct
+                        initialHistoricalProduct: request.initialHistoricalProduct,
+                        reanalysis: request.reanalysis
                     )
                         .id(request.id)
                 }
@@ -1272,14 +1285,16 @@ private struct MainTabView: View {
 
     private func presentCompareFlow(
         initialURL: String?,
-        initialHistoricalProduct: Product? = nil
+        initialHistoricalProduct: Product? = nil,
+        reanalysis: FitMatchFitDecisionReanalysis? = nil
     ) {
         #if DEBUG
         print("[화면: 상품 비교][동작: 비교 시트 열기][상태: 요청] URL포함=\(initialURL != nil), 탭=\(selectedTab.logName)")
         #endif
         let request = CompareFlowRequest(
             initialURL: initialURL,
-            initialHistoricalProduct: initialHistoricalProduct
+            initialHistoricalProduct: initialHistoricalProduct,
+            reanalysis: reanalysis
         )
         enqueueEntryRequest(.compareFlow(request))
     }
@@ -1294,6 +1309,8 @@ private struct MainTabView: View {
         switch request {
         case .supportedURL(let urlString):
             presentCompareFlow(initialURL: urlString)
+        case .reanalyzeURL(let urlString, let identity):
+            presentCompareFlow(initialURL: urlString, reanalysis: identity)
         case .storedOfficialProduct(let product):
             presentCompareFlow(
                 initialURL: nil,
@@ -1415,12 +1432,14 @@ private struct CompareFlowRequest: Identifiable {
     let initialURL: String?
     let initialHistoricalProduct: Product?
     let handoff: SharedURLStore.PendingProductURLHandoff?
+    let reanalysis: FitMatchFitDecisionReanalysis?
 
     init(initialURL: String?, initialHistoricalProduct: Product?,
-         handoff: SharedURLStore.PendingProductURLHandoff? = nil) {
+         handoff: SharedURLStore.PendingProductURLHandoff? = nil, reanalysis: FitMatchFitDecisionReanalysis? = nil) {
         self.initialURL = initialURL
         self.initialHistoricalProduct = initialHistoricalProduct
         self.handoff = handoff
+        self.reanalysis = reanalysis
     }
 }
 

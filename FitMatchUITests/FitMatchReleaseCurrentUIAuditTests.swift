@@ -206,9 +206,36 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         capture(app, "detail-eight-seconds")
     }
 
+    // Check the original colour independently. A missing card alone cannot prove a sell-out.
+    private func liveShirtIsSoldOut() async throws -> Bool {
+        let slug = "스트라이프-셔츠".decomposedStringWithCanonicalMapping
+        let url = try XCTUnwrap(URL(string: "https://www.zara.com/kr/ko/\(slug)-p08618829.html?v1=589824734&ajax=true"))
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("FitMatch/1.0 (iPhone; iOS 18.0)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(response.url, url)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let product = try XCTUnwrap(payload["product"] as? [String: Any])
+        let detail = try XCTUnwrap(product["detail"] as? [String: Any])
+        XCTAssertEqual((detail["reference"] as? String)?.split(separator: "-").first, "08618829")
+        let colors = try XCTUnwrap(detail["colors"] as? [[String: Any]])
+        let matching = colors.filter { $0["productId"] as? Int == 589824734 && $0["id"] as? String == "330" }
+        XCTAssertEqual(matching.count, 1)
+        let color = try XCTUnwrap(matching.first)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(color["price"] as? Int), 1000)
+        let sizes = try XCTUnwrap(color["sizes"] as? [[String: Any]])
+        XCTAssertFalse(sizes.isEmpty)
+        let statuses = try sizes.map { try XCTUnwrap($0["availability"] as? String) }
+        XCTAssertTrue(statuses.allSatisfy { ["in_stock", "low_stock", "low_on_stock", "out_of_stock"].contains($0) })
+        return statuses.allSatisfy { $0 == "out_of_stock" }
+    }
+
     @MainActor
-    func testDiscoveryLiveStorefrontCards() throws {
+    func testDiscoveryLiveStorefrontCards() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FITMATCH_LIVE_DISCOVERY"] == "1")
+        let soldOut = try await liveShirtIsSoldOut()
         let app = XCUIApplication()
         app.launchArguments = ["-fitmatchUITesting", "-fitmatchLiveDiscovery",
                                "-FitMatch.hasCompletedOnboarding", "YES"]
@@ -216,17 +243,30 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["추천"].waitForExistence(timeout: 15))
         app.buttons["추천"].tap()
+        let shirt = app.buttons["discovery.product.08618829"]
+        let zara = ["00774360", "04424807"] + (soldOut ? [] : ["08618829"])
+        // Stop the scroll before tapping a shop. A fling past the header triggers refresh.
+        func revealFilters(_ filter: XCUIElement) {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.32))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.73))
+            for _ in 0..<12 {
+                if filter.exists && filter.isHittable && filter.frame.midY > app.frame.height * 0.17 { return }
+                from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.25)
+            }
+            XCTAssertTrue(filter.isHittable)
+        }
         for (shop, ids) in [("musinsa", ["996178", "854337"]), ("uniqlo", ["E482514", "E450259"]),
-                            ("zara", ["00774360", "08618829"])] {
+                            ("zara", zara)] {
             let filter = app.buttons["discovery.shop.\(shop)"]
-            XCTAssertTrue(filter.waitForExistence(timeout: 5))
-            filter.tap()
+            revealFilters(filter)
+            for _ in 0..<2 where !filter.isSelected {
+                filter.tap()
+                if filter.wait(for: \.isSelected, toEqual: true, timeout: 3) { break }
+            }
+            XCTAssertTrue(filter.isSelected, "Shop filter not selected: \(shop)")
             for id in ids {
                 let card = app.buttons["discovery.product.\(id)"]
-                for _ in 0..<8 {
-                    if filter.isHittable { break }
-                    app.swipeDown()
-                }
+                revealFilters(filter)
                 for _ in 0..<8 {
                     if card.exists && card.isHittable { break }
                     app.swipeUp(velocity: .slow)
@@ -234,18 +274,20 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
                 XCTAssertTrue(card.isHittable, "Product card is offscreen: \(id)")
                 let price = NSPredicate(format: "exists == true AND label CONTAINS %@", "원")
                 let visible = XCTNSPredicateExpectation(predicate: price, object: card)
-                let result = XCTWaiter.wait(for: [visible], timeout: 22)
+                let result = await XCTWaiter.fulfillment(of: [visible], timeout: 22)
                 if result != .completed { capture(app, "unverified-\(id)") }
                 XCTAssertEqual(result, .completed, "No verified price on \(id)")
+                if shop == "zara" && soldOut { XCTAssertFalse(shirt.exists) }
             }
             XCTAssertTrue(app.staticTexts["재고 있음"].exists)
             capture(app, "offers-\(shop)")
-            for _ in 0..<6 {
-                if filter.isHittable { break }
-                app.swipeDown()
-            }
+            revealFilters(filter)
         }
-        let shirt = app.buttons["discovery.product.08618829"]
+        if soldOut {
+            XCTAssertFalse(shirt.exists)
+            capture(app, "offers-zara-shirt-excluded")
+            return
+        }
         for _ in 0..<5 {
             if shirt.exists && shirt.isHittable && shirt.frame.maxY < app.frame.height - 80 { break }
             app.swipeUp(velocity: .slow)
@@ -423,17 +465,18 @@ final class FitMatchReleaseCurrentUIAuditTests: XCTestCase {
         for large in [false, true] {
             let app = launchHistory(largerText: large, scoped: true)
             defer { app.terminate() }
-            let layout = app.buttons["보기 방식 변경"]
-            XCTAssertTrue(layout.waitForExistence(timeout: 8))
-            if layout.identifier == "square.grid.2x2" { layout.tap() }
+            selectHistoryLayout("작은 목록", in: app)
             let product = app.staticTexts["기존 비교상품"].firstMatch
             XCTAssertTrue(product.waitForExistence(timeout: 8))
             product.tap()
             let explanation = app.staticTexts["sizeDecisionExplanation"].firstMatch
             XCTAssertTrue(explanation.waitForExistence(timeout: 8))
             capture(app, large ? "Scoped large" : "Scoped regular")
-            XCTAssertTrue(explanation.label.contains("옷 길이"))
-            XCTAssertTrue(app.buttons["AI로 비교 포인트 보기"].exists)
+            XCTAssertTrue(explanation.label.contains("가슴단면 0.5cm 큼"))
+            XCTAssertTrue(explanation.label.contains("어깨 1.5cm 큼"))
+            XCTAssertTrue(explanation.label.contains("옷 길이 제외"))
+            // Reading a saved comparison must not offer fresh advice over its saved evidence.
+            XCTAssertFalse(app.buttons["AI로 비교 포인트 보기"].exists)
             for text in ["L (KR 77)", "2항목 96점"] {
                 XCTAssertTrue(app.descendants(matching: .any).matching(
                     NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists)

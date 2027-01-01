@@ -1,5 +1,17 @@
 # FitMatch Behavior Map — Codex Edition
 
+## FLOW-FIT-DECISION · 2027-01-01 · 1.3 작업본
+
+신규 의류 판정은 링크 입력·공유·딥링크 → CompareFlowSheet → ShoppingProductViewModel.fitDecisionTarget → FitMatchFitDecisionService → fitmatch-advice/size_decision_v2 순서다. 판정 이전에 fitmatch_personal_size_v2/v4를 호출하지 않는다. 서버는 fitmatch_fit_evidence_v2, fit-evidence.mjs, fit-verdict.mjs, fit-analysis.mjs와 fit-store.mjs를 읽는다. 승인된 결과의 저장과 조회는 fitmatch_fit_save_v2와 fitmatch_fit_history_v2다. 화면은 FitMatchFitDecisionView와 FitMatchSavedFitDecisionView, 이력은 RecommendationHistoryView와 HomeView가 담당한다. FLOW-COMPARE-BEGIN은 한 벌 직접 비교를 별도로 실행할 때만 적용한다. 구버전 흐름은 아래의 과거 기준을 참조한다.
+
+그룹 직접 선택 → 전체 사이즈 비교 → 구매 완료에서는 직접 비교 계획이 없어도 원래 서버 상품과 동일한지 확인한다. 판매 옵션 연결과 분류 승인은 별개다. 서버가 분류 검토를 요구한 경우 그룹을 한 번 선택해도 상품의 분류를 확정하지 않는다.
+
+개발 QA v2는 fitmatch_fit_evidence_v2에서 소유자가 직접 지정한 선호(fitmatch_fit_preference_v2)와 옷의 착용 피드백을 분리한다. fitmatch_fit_allowed_v2 → reserve_v2 → settle_v2는 서비스 역할로만 호출한다. 사용자별 허용 모델·만료·토큰 예약과 기존 예산을 함께 검사하고, 검증된 판단만 캐시한다. staging은 공개 기록이 아니다. 세부 배포와 회귀 근거는 [개발 서버 검증](Docs/QA/FitMatch_AI_RealValidation/05_Server_Integration.md)을 본다.
+
+앱에서 연결 등록한 옷은 표준 실측과 판매처 원본이 따로 저장될 수 있다. 자동 비교의 옷장 측 검증은 fitmatch_vnext.fit_evidence_v2와 20270101131000_fit_linked_closet_evidence.sql에서 한다. 소유한 동일 상품·변형·사이즈의 등록 영수증, 보존된 원본, 등록 분류를 resolve_measurement로 대조한다. 검증된 단일 항목의 값·단위·측정 기준까지 일치해야 하며 오늘의 상품 실측을 대신 사용하지 않는다. 직접 비교 승인 및 저장된 판단 복원 경로와 분리한다.
+
+의류별 착용 역할과 차이 범위, 모델이 선택한 구조화 설명의 한국어 표시는 fit-wear.mjs다. 서비스 계약은 fit_decision_v2를 유지한다. fitmatch_fit_intent_v2는 의류 유형별 직접 선호와 목적, fitmatch_fit_area_v2는 소유 옷의 해당 수정 시점 부위 평가를 기록한다. fitmatch_fit_evidence_v2는 검증된 공식 속성과 일치하는 관측만 포함한다. [출시 전 검증](Docs/QA/FitMatch_AI_ReleaseHardening/00_Development_Progress.md)을 본다.
+
 - Historical navigation baseline: `ae69b30ed37386f6361882d36bafbd972235ebd4` / retired `connectDB`. New work starts from latest `main`; verify current owners rather than treating this historical baseline as current HEAD.
 - Updated: 2026-09-15. Adapted from the user-supplied map based on `a68c8496628eb0bc1223b34708fb88e8fe945de1`.
 - Supabase project: `hnkplvyegonlhumlejst`. This identifier is context, never write authorization.
@@ -67,6 +79,7 @@ ModelContainer/environment → session observation/recovery → authenticated or
 READ FIRST: `FitMatchShareExtension/ShareViewController.swift`, `FitMatch/Services/SharedURLStore.swift`, `FitMatch/ContentView.swift`.
 
 Safari의 한국 유니클로 상품은 `FitMatchShareExtension/FitMatchProductPage.js`가 페이지 주소에서 품번과 색상·기장·사이즈 코드만 전달한다. `Shared/FitMatchShareAttachmentExtractor.swift`가 공식 주소와 상품 경로를 대조한다. 다른 상품과 합성하거나 원문 페이지를 저장하지 않는다.
+Safari가 일반 URL 첨부 없이 웹페이지 처리 결과만 전달할 때는 지원 상품 페이지의 경로와 선택 정보만 pageURL로 받는다. Swift가 판매처와 경로, 옵션을 검증한다. 일반 URL과 텍스트에서 찾은 지원 링크가 있으면 그 링크를 우선하고 다른 페이지의 옵션을 붙이지 않는다.
 
 Read URL/plain text → App Group pending URL + destination (legacy default Compare) → active app reads SharedURLStore → Compare or linked Closet registration routing. The Share UI sets the destination against the exact URL/generation before opening its route. Closet entry passes that URL to the existing LinkClosetRegistrationView and begins its normal product load once; it does not create a separate parser or persistence path. Verify consumption/routing separately from physical Share Sheet handoff.
 

@@ -12,8 +12,7 @@ import UIKit
 @main
 struct FitMatchApp: App {
     @AppStorage(AtelierAppearance.storageKey) private var appearance = AtelierAppearance.system
-    private let modelContainer: ModelContainer?
-    private let modelContainerError: Error?
+    @State private var store: FitMatchStartupAction.ContainerOutcome
 
     init() {
         #if DEBUG
@@ -27,12 +26,24 @@ struct FitMatchApp: App {
         if arguments.contains("-fitmatchResetCategoryMappings") {
             UserDefaults.standard.removeObject(forKey: "FitMatch.sourceCategoryMappings")
         }
+        #if FITMATCH_QA && targetEnvironment(simulator)
+        if arguments.contains("-fitmatchUITesting"),
+           arguments.contains("-fitmatchUITestingStorageOutOfSpace"),
+           Self.argumentValue(after: "-fitmatchUITestingPersistentStore", in: arguments) != nil {
+            _store = State(initialValue: .failed(CocoaError(.fileWriteOutOfSpace)))
+            return
+        }
         #endif
+        #endif
+        _store = State(initialValue: Self.openStore())
+    }
 
-        switch FitMatchStartupAction.makeContainer({
+    private static func openStore() -> FitMatchStartupAction.ContainerOutcome {
+        FitMatchStartupAction.makeContainer {
             let schema = Schema(versionedSchema: FitMatchSchemaV2.self)
             let container: ModelContainer
             #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
             if let persistentStoreName = Self.argumentValue(
                 after: "-fitmatchUITestingPersistentStore",
                 in: arguments
@@ -83,16 +94,6 @@ struct FitMatchApp: App {
             }
             #endif
             return container
-        }) {
-        case .ready(let container):
-            modelContainer = container
-            modelContainerError = nil
-        case .failed(let error):
-            modelContainer = nil
-            modelContainerError = error
-            #if DEBUG
-            print("[FitMatch] model container creation failed: \(error.localizedDescription)")
-            #endif
         }
     }
 
@@ -212,7 +213,8 @@ struct FitMatchApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let modelContainer {
+                switch store {
+                case .ready(let modelContainer):
                 #if DEBUG
                     if let zaraAuditURL = ZARAWebViewAuditFeature.requestedURL {
                         ZARAWebViewAuditScreen(requestedURL: zaraAuditURL)
@@ -225,8 +227,10 @@ struct FitMatchApp: App {
                     ContentView()
                         .modelContainer(modelContainer)
                 #endif
-                } else {
-                    ModelContainerRecoveryView(error: modelContainerError)
+                case .failed(let error):
+                    ModelContainerRecoveryView(issue: FitMatchStartupAction.storeIssue(for: error)) {
+                        store = Self.openStore()
+                    }
                 }
             }
             .preferredColorScheme(appearance.colorScheme)
@@ -235,7 +239,8 @@ struct FitMatchApp: App {
 }
 
 private struct ModelContainerRecoveryView: View {
-    let error: Error?
+    let issue: FitMatchStartupAction.StoreIssue
+    let retry: () -> Void
 
     var body: some View {
         VStack(spacing: 18) {
@@ -246,27 +251,25 @@ private struct ModelContainerRecoveryView: View {
 
             Text("저장된 데이터를 불러오지 못했어요")
                 .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
 
-            Text("앱을 종료한 뒤 다시 실행해 주세요. 같은 문제가 계속되면 앱을 삭제하지 말고 고객 지원에 문의해 주세요.")
+            Text(issue.guidance)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
 
-            Text("진단 코드: DATA-STORE-001")
+            Button("저장소 다시 열기", action: retry)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("storeRecovery.retry")
+
+            Text("진단 코드 \(issue.code)")
                 .font(.caption.monospaced())
                 .foregroundStyle(.tertiary)
-                .accessibilityLabel("진단 코드 DATA STORE 001")
+                .accessibilityIdentifier("storeRecovery.code")
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .accessibilityElement(children: .contain)
-        .onAppear {
-            #if DEBUG
-            if let error {
-                print("[FitMatch] recovery screen presented: \(error.localizedDescription)")
-            }
-            #endif
-        }
     }
 }

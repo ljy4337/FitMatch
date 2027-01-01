@@ -48,8 +48,17 @@ struct FitMatchMetricsRecorderTests {
         #expect(report.contains("parser.failure|provider=uniqlo|reason=network=1"))
         #expect(report.range(of: "app.launch=1")!.lowerBound < report.range(of: "parser.failure")!.lowerBound)
         #expect(!report.localizedCaseInsensitiveContains("http"))
-        #expect(!report.localizedCaseInsensitiveContains("product"))
-        #expect(!report.localizedCaseInsensitiveContains("measurement"))
+        // Navigation and timing codes are fixed tokens. No product fields,
+        // actual measurements, links or identifiers may appear anywhere else.
+        let inspected = report.replacingOccurrences(
+            of: #" (?:event=product_prepared|operation=result_measurements)(?=\s|$)"#,
+            with: "", options: .regularExpression
+        )
+        #expect(!inspected.localizedCaseInsensitiveContains("product"))
+        #expect(!inspected.localizedCaseInsensitiveContains("measurement"))
+        #expect(!report.localizedCaseInsensitiveContains("user_id"))
+        #expect(report.range(of: #"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"#,
+                             options: .regularExpression) == nil)
     }
 
     @Test func zaraHostAndLookalikesRemainDistinct() {

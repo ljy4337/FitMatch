@@ -310,6 +310,65 @@ struct ParsedClosetClassification: Equatable {
                 constructionType: product.constructionType)
     }
 
+    enum LegacyHomewearShape: Equatable {
+        case top(ComparisonLengthType)
+        case pants(ComparisonLengthType)
+        case dress
+
+        var comparisonCategory: ClothingCategory {
+            switch self {
+            case .top: return .top
+            case .pants: return .bottom
+            case .dress: return .dress
+            }
+        }
+
+        var lowerLengthCode: String? {
+            guard case let .pants(length) = self else { return nil }
+            switch length {
+            case .short: return "short_length"
+            case .long: return "long_length"
+            case .cropped: return "cropped_length"
+            case .threeQuarter: return "three_quarter_length"
+            case .nineTenths: return "ankle_length"
+            case .sleeveless, .unknown: return nil
+            }
+        }
+    }
+
+    /// A legacy measurement comparison can use a single garment structure
+    /// stated in the retailer's homewear breadcrumbs. The homewear taxonomy,
+    /// persisted fields, and server authorization are independent of this view.
+    static func legacyHomewearShape(
+        sourcePath: String?,
+        productName: String
+    ) -> LegacyHomewearShape? {
+        guard let sourcePath, !isExplicitCompositeGarmentSet(productName) else { return nil }
+        let segments = sourcePath.split(separator: ">").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let homewear = segments.firstIndex(where: {
+            containsAny($0, ["홈웨어", "라운지", "파자마", "잠옷", "homewear", "loungewear", "pajama", "pyjama", "lounge"])
+        }) else { return nil }
+        let structure = segments[homewear...].joined(separator: " ").lowercased()
+        guard !containsAny(structure, ["세트", "상하의", "상·하의"]),
+              !containsEnglishWord("set", in: structure) else { return nil }
+
+        let pants = containsAny(structure, ["팬츠", "바지", "쇼츠", "pants", "trousers", "shorts"])
+        let top = containsAny(structure, ["상의", "티셔츠", "셔츠", "블라우스", "t-shirt", "tshirt", "shirt", "blouse"])
+            || containsEnglishWord("top", in: structure) || containsEnglishWord("tops", in: structure)
+        let dress = containsAny(structure, ["원피스", "dress", "nightgown"])
+        guard [pants, top, dress].filter({ $0 }).count == 1 else { return nil }
+        if pants {
+            if containsAny(structure, ["숏 팬츠", "숏팬츠", "쇼트 팬츠", "쇼트팬츠", "쇼츠", "반바지", "short pants", "shorts"]) {
+                return .pants(.short)
+            }
+            return .pants(inferredLength(from: structure, detailCode: "", categoryCode: "bottoms"))
+        }
+        if top {
+            return .top(inferredLength(from: structure, detailCode: "", categoryCode: "tops"))
+        }
+        return .dress
+    }
+
     /// Audits explicit product-name evidence after the normal classifier has
     /// made its decision. Product-name evidence may corroborate a trusted
     /// source fact, but it cannot silently replace an incompatible critical

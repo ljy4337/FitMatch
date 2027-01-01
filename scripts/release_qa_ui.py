@@ -72,6 +72,31 @@ def empty(client):
     return not db.list_rows(client, 'B') and client.rpc('B', 'comparison_history', {}) == []
 
 
+def saved_analyses(client):
+    # The dedicated account may have older automatic requests. Read, never reset them.
+    rows = {}
+    while True:
+        page = client.request('B', '/rest/v1/rpc/fitmatch_fit_history_v2', {'p_offset': len(rows)})
+        db.require(isinstance(page, list), 'Expected automatic history array')
+        for row in page:
+            key = str(uuid.UUID(row['requestId']))
+            db.require(row['ownerId'].lower() == client.config['users']['B']['id'] and key not in rows,
+                       'Foreign or repeated automatic analysis')
+            rows[key] = row
+        if not page:
+            return rows
+
+
+def verify_automatic(before, after, target):
+    db.require(all(after.get(key) == row for key, row in before.items()), 'Older analysis changed')
+    new = after.keys() - before.keys()
+    db.require(len(new) == 1, 'Expected exactly one independently saved automatic request')
+    result = after[new.pop()]
+    db.require((result['productId'], result['variantId']) == target[:2]
+               and result['origin'] == 'measurementsOnly' and result['decision'] is None
+               and result['directRecordIds'] == [], 'Automatic request or direct linkage mismatch')
+
+
 def exact_items(client, keys):
     result = {}
     for row in db.list_rows(client, 'B'):
@@ -163,6 +188,7 @@ def run(report, out):
             raise db.Blocked('QA session not established')
         if exercise(report, out, 'manual') != 'PASS' or not empty(client):
             raise db.Blocked('Manual journey incomplete, inspect exact account before retry')
+        earlier = saved_analyses(client)
         linked, observed, heads = linked_history(client, report, out)
         keys = product_keys(client)
         items = exact_items(client, keys)
@@ -173,6 +199,7 @@ def run(report, out):
                 raise db.Blocked('Linked journey incomplete')
             verify(client, items, histories)
             db.require(heads == histories[-1:], 'The final visible result must use the second selection')
+            verify_automatic(earlier, saved_analyses(client), keys['target'])
         finally:
             cleanup(client, items, histories, out)
     finally:

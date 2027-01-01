@@ -144,7 +144,9 @@ def main():
                        '-resultBundlePath', str(bundle), 'test']
             # The storefront test is part of this suite and is opt-in by default.
             fixture_env = dict(os.environ, TEST_RUNNER_FITMATCH_LIVE_DISCOVERY='1')
-            code = qa.logged(command, out / 'ui-fixture.log', 900, fixture_env)
+            # This is the whole serial test process, including the build and live stores.
+            # Keep the individual XCTest waits and all required checks unchanged.
+            code = qa.logged(command, out / 'ui-fixture.log', 1200, fixture_env)
             summary, _ = qa.test_results(bundle, out, 'ui-fixture')
             qa.item(report, 'gate.ui_fixture', qa.xcode_status(code, summary),
                     'Fixture screens only; exit=' + str(code) + '; ' + str(summary))

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import SwiftData
 import UIKit
@@ -24,6 +25,8 @@ struct HomeView: View {
     @ObservedObject private var favoriteStore = FavoriteProductStore.shared
     @State private var isTopChromeVisible = true
     @State private var recompareErrorMessage: String?
+    @State private var fitRecords: [FitMatchFitDecisionResult] = []
+    @State private var fitRevision = UUID()
     private var userFits: [UserFit] {
         cachedUserFits.filter(\.isActiveClosetItem)
     }
@@ -32,7 +35,7 @@ struct HomeView: View {
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if !recentHistories.isEmpty { recentComparisonSection }
+                    if !recentComparisonRecords.isEmpty { recentComparisonSection }
                     closetDashboardSection
                     if FitMatchClosetGuide.isEnabled { styleBriefing }
                     productRecommendations
@@ -58,6 +61,23 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             await discovery.refreshOffers()
+        }
+        .task(id: FitMatchHomeHistoryLoadKey(owner: session.authenticatedUserID, revision: fitRevision)) {
+            guard let owner = session.authenticatedUserID else { fitRecords = []; return }
+            let revision = fitRevision
+            do {
+                let results = try await FitMatchFitDecisionService.history(owner: owner, offset: 0)
+                if !Task.isCancelled, session.authenticatedUserID == owner, fitRevision == revision {
+                    fitRecords = results
+                }
+            } catch {
+                // Keep the last confirmed snapshots for the signed-in owner.
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .fitMatchPersonalSizeHistoryDidChange)) { notice in
+            if let owner = notice.object as? UUID, owner == session.authenticatedUserID {
+                fitRevision = UUID()
+            }
         }
         .alert("다시 비교할 수 없습니다", isPresented: Binding(
             get: { recompareErrorMessage != nil },
@@ -198,11 +218,45 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("최근 비교", actionTitle: "전체 보기", action: onOpenHistory)
             HomePreviewShelf {
-                ForEach(recentHistories.prefix(5)) { history in
-                    recentComparisonTile(history)
+                ForEach(recentComparisonRecords.prefix(5)) { record in
+                    switch record {
+                    case .direct(let history): recentComparisonTile(history)
+                    case .fit(let result, let direct): recentFitTile(result, direct: direct)
+                    }
                 }
             }
         }
+    }
+
+    private var recentComparisonRecords: [FitMatchHomeHistoryRow] {
+        let current = fitRecords.filter { $0.ownerId == session.authenticatedUserID }
+        let links = FitMatchFitHistoryGrouping.directToAnalysis(current)
+        let grouped = Dictionary(grouping: histories.filter {
+            $0.isServerBackedVNextHistory && links[$0.id] != nil
+        }, by: { links[$0.id] })
+        let direct = recentHistories.filter {
+            !$0.isServerBackedVNextHistory || links[$0.id] == nil
+        }.map(FitMatchHomeHistoryRow.direct)
+        let fit = current.map { FitMatchHomeHistoryRow.fit($0, direct: grouped[$0.id] ?? []) }
+        return (direct + fit).sorted { $0.date > $1.date }
+    }
+
+    private func recentFitTile(_ result: FitMatchFitDecisionResult, direct: [RecommendationHistory]) -> some View {
+        let presentation = FitMatchFitDecisionPresentation(result)
+        return NavigationLink {
+            FitMatchSavedFitDecisionView(result: result, directRecords: direct, onRecompare: onRecompare)
+        } label: {
+            HomePreviewTile(title: result.productName) {
+                AtelierProductImage(
+                    imageURLString: direct.first?.productImageURLStringForDisplay,
+                    category: presentation.category
+                )
+            } details: {
+                Text(presentation.summary).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.fit.\(result.id)")
     }
 
     private func recentComparisonTile(_ history: RecommendationHistory) -> some View {
@@ -278,6 +332,30 @@ struct HomeView: View {
             onRecompare(request)
         case .unavailable(let message):
             recompareErrorMessage = message
+        }
+    }
+}
+
+private struct FitMatchHomeHistoryLoadKey: Equatable {
+    let owner: UUID?
+    let revision: UUID
+}
+
+private enum FitMatchHomeHistoryRow: Identifiable {
+    case direct(RecommendationHistory)
+    case fit(FitMatchFitDecisionResult, direct: [RecommendationHistory])
+
+    var id: String {
+        switch self {
+        case .direct(let history): "direct." + history.id.uuidString
+        case .fit(let result, _): "fit." + result.id.uuidString
+        }
+    }
+
+    var date: Date {
+        switch self {
+        case .direct(let history): history.createdAt
+        case .fit(let result, _): result.date ?? .distantPast
         }
     }
 }

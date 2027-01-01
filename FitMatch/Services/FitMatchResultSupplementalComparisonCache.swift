@@ -24,7 +24,9 @@ final class FitMatchResultSupplementalComparisonCache {
         let input = Input(
             sizeID: productSize.id,
             referenceID: referenceItem.id,
-            category: productCategory,
+            category: MeasurementComparisonEngine.legacyPolicyCategory(
+                for: productCategory, product: productSize.product, reference: referenceItem
+            ),
             detailCategory: productDetailCategory,
             productRecords: productSize.measurementRecords.map(Record.init),
             referenceRecords: referenceItem.measurementRecords.map(Record.init)

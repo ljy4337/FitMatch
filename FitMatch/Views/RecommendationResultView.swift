@@ -112,7 +112,7 @@ struct RecommendationResultView: View {
                     reportRecommendationCard
                     reportMeasurementCard
                     reportDecisionDetail
-                    if currentResult.comparisonMode == .actualMeasurements,
+                    if onShowComparisonList != nil, currentResult.comparisonMode == .actualMeasurements,
                        let rows = displayedCalculationSnapshot?.usedMeasurements,
                        let request = FitMatchAI.comparison(rows, decision: displayedSizeDecision) {
                         AIComparisonAdvice(request: request)
@@ -772,7 +772,8 @@ struct RecommendationResultView: View {
     }
 
     private var displayedSizeDecision: SizeComparisonDecision {
-        SizeComparisonDecision.make(
+        guard temporarySizeAnalysis != nil else { return currentResult.sizeComparisonDecision }
+        return SizeComparisonDecision.report(
             group: currentResult.userFit.comparisonGroup,
             score: displayedRecommendationScore,
             status: temporarySizeAnalysis?.comparisonResult.status ?? currentResult.comparisonStatus,
@@ -945,7 +946,13 @@ struct RecommendationResultView: View {
         if size.id == currentResult.recommendedSize.id {
             return currentResult.sizeComparisonDecision
         }
-        return SizeComparisonDecision.make(group: currentResult.userFit.comparisonGroup, result: analysis?.comparisonResult)
+        let evidence = analysis.map { RecommendationCalculationSnapshot.make(comparison: $0.comparisonResult) }
+        return SizeComparisonDecision.report(
+            group: currentResult.userFit.comparisonGroup, score: analysis?.recommendationScore ?? 0,
+            status: analysis?.comparisonResult.status ?? .legacy,
+            measurements: evidence?.usedMeasurements ?? [],
+            additionalMeasurements: evidence?.additionalMeasurements ?? []
+        )
     }
 
     private func cachedAnalysis(for size: ProductSize) -> TemporarySizeAnalysis? {

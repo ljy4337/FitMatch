@@ -176,7 +176,7 @@ enum ClosetDetailCategory: String, CaseIterable, Identifiable, Codable, Hashable
 
     var id: String { rawValue }
 
-    static func fromTaxonomyCode(_ code: String) -> ClosetDetailCategory {
+    nonisolated static func fromTaxonomyCode(_ code: String) -> ClosetDetailCategory {
         switch code {
         case "sleeveless": return .sleeveless
         case "short_sleeve": return .shortSleeve

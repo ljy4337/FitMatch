@@ -75,6 +75,35 @@ struct EightSecondsStorefrontTests {
         #expect(preorderFacts.options.map(\.availability) == [.unknown, .soldOut])
     }
 
+    @Test func freshInventoryDoesNotRewritePreviousStockOrSizeChart() throws {
+        let html = productHTML()
+        let chart = try EightSecondsStorefront.parseSizeChart(
+            chartHTML().replacingOccurrences(of: "080", with: "078"), expectedProductID: id
+        )
+        func snapshot(_ source: String, at time: TimeInterval) throws -> ParsedProductInfo {
+            let product = try EightSecondsStorefront.parseProduct(source, expectedProductID: id)
+            return try EightSecondsParser.parsed(product: product, chart: chart, observedAt: Date(timeIntervalSince1970: time))
+        }
+        let previous = try snapshot(html, at: 1000)
+        let sold = try snapshot(html
+            .replacingOccurrences(of: "schema.org/InStock", with: "schema.org/OutOfStock")
+            .replacingOccurrences(of: #"id="liIT202508224659757""#, with: #"id="liIT202508224659757" class="disabled""#)
+            .replacingOccurrences(of: #"itmStatCd="SALE_PROGRS" onlineUsefulInvQty="18""#,
+                                  with: #"itmStatCd="SLDOUT" onlineUsefulInvQty="0""#), at: 1400)
+        let uncertain = try snapshot(html.replacingOccurrences(of: #"resveSaleGodYn="N""#, with: #"resveSaleGodYn="Y""#), at: 1800)
+
+        #expect(previous.sizes.map(\.availabilityStatus) == ["AVAILABLE", "SOLD_OUT"])
+        #expect(previous.sizes.first?.availabilityValidUntil == Date(timeIntervalSince1970: 1300))
+        #expect(sold.productMetadata.isOutOfStock)
+        #expect(sold.sizes.map(\.availabilityStatus) == ["SOLD_OUT", "SOLD_OUT"])
+        #expect(sold.sizes.map(\.id) == previous.sizes.map(\.id))
+        #expect(sold.sizes.map(\.measurementRecords) == previous.sizes.map(\.measurementRecords))
+        #expect(!uncertain.productMetadata.isOutOfStock)
+        #expect(uncertain.sizes.map(\.availabilityStatus) == ["UNKNOWN", "SOLD_OUT"])
+        #expect(uncertain.sizes.first?.availabilityValidUntil == nil)
+        #expect(uncertain.sizes.map(\.measurementRecords) == previous.sizes.map(\.measurementRecords))
+    }
+
     @Test func matchesGarmentColumnsByLabelKeepingLeadingZerosAndRawMeaning() throws {
         let chart = try EightSecondsStorefront.parseSizeChart(chartHTML(), expectedProductID: id)
         #expect(chart.sizes.map(\.label) == ["076", "080"])

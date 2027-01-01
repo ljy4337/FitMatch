@@ -1,5 +1,15 @@
 # FitMatch Swift Feature Map
 
+## 2027-01-01 · 1.3 신규 의류 판단
+
+- 일반·공유·딥링크는 CompareFlowSheet.loadFitDecision으로 합친다. FitMatchSizeAIConsent에서 계정별 동의 토큰을 확인한 뒤 FitMatchFitDecisionService가 전체 옵션과 요청 ID를 대조하고 저장을 확정한다. QA 진단 활성 여부에 의존하지 않는다.
+- 최초와 다시 열기는 FitMatchFitDecisionResult, FitMatchFitDecisionPresentation, FitMatchFitDecisionView를 공유한다. previewSizeID는 실측 표시용이다. RecommendationHistoryView와 HomeView는 소유자의 당시 결과만 연다. 다시 분석하기는 FitMatchHistoryRecompareAction.StartRequest.reanalyzeURL과 정확한 상품·옵션 식별자를 사용한다.
+- 판정의 선택형 guidance는 구형 기록과 호환하며 FitMatchFitDecisionPresentation과 FitMatchFitDecisionView가 표시한다. 분석 뒤 저장 응답이 불명확한 경우 CompareFlowSheet의 pendingFitSave와 FitMatchFitDecisionSaveAttempt에서 같은 ID의 저장만 다시 시도한다.
+- ShoppingProductViewModel.reviewRegistrationProductID는 직접 고른 그룹의 실측 대상과 상품·변형·사이즈 연결을 대조한다. CompareFlowSheet의 하단 구매 동작과 등록 화면이 이 상품 ID를 함께 쓴다. FitMatchHeadlessUserJourneyTests와 Share400UITests에서 검증한다.
+- 홈과 기록의 FitMatchSavedFitDecisionView에서 스크롤 끝의 다시 분석하기가 하단 탭 위로 올라와야 한다. 전용 QA에서 testSavedReanalysisButtonClearsTabBarWithoutSubmitting으로 먼저 확인한다. 실제 재분석은 별도 허용과 원장 확인이 필요하다.
+- FitMatchLiveFitDecisionSessionTests는 전용 QA 계정에서 fitmatch_vnext_get_product_runtime의 상품·색상 ID와 저장 결과를 대조한다. FitMatchLiveFitDecisionUITests는 같은 분석 ID의 홈·기록·상세·재진입 경로를 검사한다. FitMatchFitDecisionTests.testRealServerReceiptCorpus는 보호된 실서버 기록 내보내기를 로컬에서 읽는다.
+- 아래의 QA 전용 v1 및 임시 기록 정책은 과거 구현이다. PersonalSizeService는 과거 결과 조회·숨기기만 담당한다. FitMatchAIVerdictHistory는 기존 기기 기록의 식별자가 일치할 때만 결합한다.
+
 2026-12-30 · 1.3(38) 이후 로컬 수정본
 
 - QA 전용 사이즈 판단은 FitMatchShoppingDecision.candidates/request/evaluate/decoded가 맡는다. CompareFlowSheet.requestConsent로 이번 요청 동의를 확인한 뒤 개발 fitmatch-advice의 size_decision_v1에 요약만 전달한다. 미동의·실패 시 원래 계산과 질문을 유지한다. 기기 모델 관련 과거 기록은 이 결정으로 대체한다.
@@ -149,6 +159,7 @@ Retailer implementations include:
 ### QA400 · 판매 옵션
 
 • FitMatchProductPage.js → FitMatchShareAttachmentExtractor → UniqloURLResolver.selectedURL. Safari 선택값과 직접 공유 주소의 동일 상품 검증은 SharedSelectionTests에서 확인한다.
+• Safari 단독 웹페이지 입력은 FitMatchShareExtension/FitMatchProductPage.js → Shared/FitMatchShareAttachmentExtractor.swift → FitMatchProductURLRouting 순서로 검사한다. 주소 필터는 scripts/tests/share_product_page.test.mjs와 SharedSelectionTests, 실제 앱 이동은 Share400UITests에서 확인한다.
 • FitMatchDiscoveryCatalog.refreshOpened / refreshZaraPage → ZARAParser의 동일 공식 색상 검증 → SKU·전체 사이즈 라벨 대조. 무신사의 옵션 번호·판매 변형·국내 배송 검증은 musinsaInventory에서 처리한다.
 • CompareFlowSheet.trackPersonalStock → PersonalSizeStock → PersonalSizeCard.purchaseHeading. 추천 응답과 vNext 런타임의 상품·변형·사이즈 UUID, 요청·소유자, 관측 기한을 대조한다. 품절과 미확인 안내는 현재 화면에서만 제공한다. 비교 점수나 이력에는 반영하지 않는다.
 

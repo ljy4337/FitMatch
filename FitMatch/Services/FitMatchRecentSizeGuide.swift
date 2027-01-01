@@ -31,72 +31,23 @@ final class FitMatchRecentSizeGuide: ObservableObject {
         let heading: String
         let explanation: String
     }
-    // A validated measurement-only comparison is not a saved recommendation.
-    // Keep the original evidence in memory, never a transient fit answer or a new selection.
-    @Published private var comparisons: [PersonalSizeSnapshot] = []
     @Published private var verdictRevision = 0
-    private var sessionVerdicts: [UUID: (entry: FitMatchAIVerdictHistory.Entry, facts: FitMatchAIVerdictHistory.Facts)] = [:]
     private let verdictHistory = FitMatchAIVerdictHistory()
 
-    func recordVerdict(_ guide: FitMatchSizeGuide, owner: UUID) {
-        let snapshot = guide.snapshot
-        guard guide.isAI, snapshot.ownerId == owner,
-              (try? snapshot.validate(owner: owner)) != nil else { return }
-        let entry = FitMatchAIVerdictHistory.Entry(
-            snapshot: snapshot, sizeID: guide.choice.id, focus: guide.choice.focus, hold: guide.hold, tryOn: guide.tryOn
-        )
-        if snapshot.status.offersSize {
-            guard let facts = entry.savedFacts(in: snapshot, owner: owner),
-                  facts.matches(guide.axes(guide.choice)) else { return }
-            do {
-                try verdictHistory.save(entry, in: snapshot, owner: owner)
-            } catch {
-                return
-            }
-        } else {
-            guard let facts = entry.facts(in: snapshot, owner: owner, axes: guide.axes(guide.choice)) else { return }
-            recordSessionResult(snapshot, owner: owner)
-            guard comparisons.contains(where: { $0.id == snapshot.id && $0.ownerId == owner }) else { return }
-            sessionVerdicts[entry.request] = (entry, facts)
-        }
-        verdictRevision &+= 1
-    }
-
+    // Only previously persisted legacy verdicts are replayed here. New
+    // comparisons read a server-confirmed FitMatchFitDecisionResult instead.
     func verdict(for snapshot: PersonalSizeSnapshot, owner: UUID) -> FitMatchAIVerdictHistory.Lookup {
         guard snapshot.ownerId == owner else { return .unavailable }
-        if let recent = sessionVerdicts[snapshot.requestId] {
-            guard recent.entry.matches(snapshot, owner: owner) else { return .unavailable }
-            return .available(recent.facts)
-        }
-        guard snapshot.status.offersSize else { return .absent }
         return verdictHistory.lookup(in: snapshot, owner: owner)
     }
 
     func removeVerdict(owner: UUID, requestID: UUID) {
-        if sessionVerdicts[requestID]?.entry.owner == owner { sessionVerdicts[requestID] = nil }
         try? verdictHistory.remove(owner: owner, requestID: requestID)
         verdictRevision &+= 1
     }
 
     static func clearStoredVerdicts(owner: UUID, defaults: UserDefaults = .standard) {
         FitMatchAIVerdictHistory(defaults: defaults).clear(owner: owner)
-    }
-
-    func sessionResults(owner: UUID) -> [PersonalSizeSnapshot] {
-        comparisons.filter { $0.ownerId == owner }
-    }
-
-    func recordSessionResult(_ result: PersonalSizeSnapshot, owner: UUID) {
-        guard result.ownerId == owner, !result.status.offersSize,
-              !comparisons.contains(where: { $0.requestId == result.requestId }) else { return }
-        comparisons = [result] + sessionResults(owner: owner).prefix(39)
-        let retained = Set(comparisons.map(\.id))
-        sessionVerdicts = sessionVerdicts.filter { retained.contains($0.key) }
-    }
-
-    func removeSessionResult(owner: UUID, requestID: UUID) {
-        comparisons.removeAll { $0.ownerId == owner && $0.requestId == requestID }
-        if sessionVerdicts[requestID]?.entry.owner == owner { sessionVerdicts[requestID] = nil }
     }
 
     private var ownerID: UUID?
@@ -107,14 +58,7 @@ final class FitMatchRecentSizeGuide: ObservableObject {
         items.filter(\.isActiveClosetItem).map(Revision.init).sorted { $0.id < $1.id }
     }
 
-    func clear() {
-        if !comparisons.isEmpty { comparisons = [] }
-        if !sessionVerdicts.isEmpty {
-            sessionVerdicts.removeAll()
-            verdictRevision &+= 1
-        }
-        clearNotes()
-    }
+    func clear() { clearNotes() }
 
     private func clearNotes() {
         ownerID = nil
@@ -127,6 +71,31 @@ final class FitMatchRecentSizeGuide: ObservableObject {
               let owner, owner == ownerID, let url = item.shop.retainedProductURL(item.url),
               let note = notes[url], revision == revisions(closet) else { return nil }
         return note
+    }
+
+    func update(for url: URL, owner: UUID, closet: [UserFit], result: FitMatchFitDecisionResult,
+                singleVariant: Bool, variantKey: String?) {
+        guard result.ownerId == owner, result.sourceVariantKey == nil || result.sourceVariantKey == variantKey,
+              let key = FitMatchFitDecisionResult.replayURL(url, variantKey: result.sourceVariantKey) else { return }
+        let current = revisions(closet)
+        if ownerID != owner || current != revision {
+            clearNotes()
+            ownerID = owner
+            revision = current
+        }
+        let selectors = (URLComponents(url: key, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+            .filter { ["colorDisplayCode", "v1", "item_code"].contains($0.name) }
+        let exact = selectors.count == 1 && selectors.first?.value != nil && selectors.first?.value == variantKey
+        guard selectors.isEmpty ? singleVariant : exact else { return }
+        guard result.origin == .ai else {
+            notes[key] = nil
+            return
+        }
+        let content = FitMatchFitDecisionPresentation(result)
+        let explanation = content.reasons.first.map { content.sentence($0) }
+            ?? content.uncertainties.first ?? content.missingEvidence.joined(separator: ", ")
+        if notes.count >= 40, notes[key] == nil { notes.removeAll() }
+        notes[key] = Note(summary: content.summary, heading: content.title, explanation: explanation)
     }
 
     func update(for url: URL, owner: UUID, closet: [UserFit], guide: FitMatchSizeGuide?,
@@ -197,17 +166,13 @@ struct FitMatchAIVerdictHistory {
                   let row = snapshot.results.first(where: { $0.id == sizeID }),
                   snapshot.sizes.contains(where: { $0.id == row.id && $0.label == row.label })
             else { return nil }
-            let codes = Set(row.metrics.map(\.code))
-            let table = FitMatchSizeAdvice.tableFor(snapshot, items: snapshot.used, codes: codes)
-            guard let chosen = table.first(where: { $0.id == sizeID }),
-                  chosen.axes.count == row.metrics.count,
-                  chosen.axes.allSatisfy({ axis in
-                      row.metrics.contains {
-                          $0.code == axis.code && $0.basis == axis.basis && $0.weight == axis.weight &&
-                              $0.target == axis.target && abs($0.center - axis.owned) < 0.000001
-                      }
-                  }) else { return nil }
-            return facts(in: snapshot, owner: owner, axes: chosen.axes)
+            // Do not run today's candidate table, comparison policy or size
+            // spacing over a receipt. The stored row has its original axes.
+            let axes = row.metrics.map {
+                FitMatchSizeAdvice.Axis(code: $0.code, basis: $0.basis, weight: $0.weight,
+                                        step: $0.step, owned: $0.center, target: $0.target)
+            }
+            return facts(in: snapshot, owner: owner, axes: axes)
         }
     }
 
